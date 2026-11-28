@@ -230,6 +230,7 @@ import {
   applyRunRuntimeSecretRetirementPending,
   capsuleApplyRunAdmissionFence,
   capsuleLifecycleExpected,
+  assertCapsulePlanCreationFence,
   CapsuleApplyRunAdmissionConflictError,
   CapsuleStateVersionGuardConflict,
   CapsulePlanCreationFenceConflictError,
@@ -2953,6 +2954,15 @@ export class RunEngine {
       this.#requireCapsule(capsuleId),
     );
     assertCapsuleAcceptsOperation(capsule, destroy ? "destroy" : "update");
+    if (internal.autoApplyRequested && internal.expectedCapsulePlanAuthority) {
+      // Compatibility preparation can update the Capsule's current report.
+      // Refuse stale automatic work before preparation as well as at Plan save.
+      assertCapsulePlanCreationFence(
+        capsule,
+        compatibilityExecutionAuthorityEpoch,
+        internal.expectedCapsulePlanAuthority,
+      );
+    }
     // Refuse early (before any preparation) when a system flow's owner read
     // is already stale; #preparePlanRun checks again where it stamps the epoch.
     if (context.actorOwnershipEpoch !== undefined) {
