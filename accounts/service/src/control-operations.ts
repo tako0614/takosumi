@@ -45,6 +45,7 @@ import type {
 } from "takosumi-contract/sources";
 import type {
   CapsuleAdoptedSourceRevision,
+  CapsuleAppVersion,
   CapsuleCompatibilityReport,
   CapsuleCompatibilityReportResponse,
   CapsuleUninstallRequester,
@@ -747,6 +748,9 @@ export interface ControlPlaneOperations {
   getCapsuleAdoptedSourceRevision(
     capsuleId: string,
   ): Promise<CapsuleAdoptedSourceRevision | undefined>;
+  readDestroyedCapsuleReinstallSource?(
+    capsule: Capsule,
+  ): Promise<CapsuleAppVersion["reinstall"]>;
   /** Read whether repository settings still await an Apply. */
   readPendingRepositoryReAdoptionReceipt?(
     capsule: Capsule,

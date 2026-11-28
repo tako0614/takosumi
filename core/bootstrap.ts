@@ -146,6 +146,7 @@ import type {
 } from "takosumi-contract/sources";
 import type {
   CapsuleAdoptedSourceRevision,
+  CapsuleAppVersion,
   CapsuleCompatibilityReport,
   CapsuleCompatibilityReportResponse,
   CreateSourceCompatibilityCheckRequest,
@@ -861,6 +862,9 @@ export interface TakosumiOperations {
   getCapsuleAdoptedSourceRevision(
     capsuleId: string,
   ): Promise<CapsuleAdoptedSourceRevision | undefined>;
+  readDestroyedCapsuleReinstallSource?(
+    capsule: Capsule,
+  ): Promise<CapsuleAppVersion["reinstall"]>;
   /** Read whether repository settings still await an Apply. */
   readPendingRepositoryReAdoptionReceipt?(
     capsule: Capsule,
@@ -2128,6 +2132,8 @@ export async function createTakosumiService(
     getCapsule: (id) => opentofuController.getCapsule(id),
     getCapsuleAdoptedSourceRevision: (capsuleId) =>
       opentofuController.getCapsuleAdoptedSourceRevision(capsuleId),
+    readDestroyedCapsuleReinstallSource: (capsule) =>
+      opentofuController.readDestroyedCapsuleReinstallSource(capsule),
     readPendingRepositoryReAdoptionReceipt: (capsule, config) =>
       opentofuController.readPendingRepositoryReAdoptionReceipt(capsule, config),
     listCapsuleAppliedDestroyConnectionIds: (...args) =>

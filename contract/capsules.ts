@@ -847,6 +847,13 @@ export interface CapsuleAppRunSummary {
 export interface CapsuleAppVersion {
   /** Terminal apps have no installed version, even after Source archives retire. */
   readonly uninstalled?: boolean;
+  /** Git coordinates of the last installed version, for a new install review. */
+  readonly reinstall?: {
+    readonly url: string;
+    readonly commit: string;
+    readonly sourcePath: string;
+    readonly modulePath: string;
+  };
   /** The Git repository (credential-free URL) and the Source's default ref. */
   readonly repository?: {
     readonly url: string;

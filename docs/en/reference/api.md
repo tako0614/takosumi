@@ -661,6 +661,11 @@ commit of the reviewed snapshot. The revision coordinator uses that exact
 snapshot when the requested ref matches, even if the branch has moved.
 Review and Apply use the ordinary Plan.
 
+For a removed app, `version.reinstall` carries the Git URL, exact commit,
+source subtree and relative module path when the retained history can identify
+the last applied version. It prefills a new install review. The former
+connections and inputs are not carried forward.
+
 `GET /api/v1/capsules/{capsuleId}/app` returns one view of an installed app.
 The control plane computes `state` and `primaryAction` from the Capsule, this
 Capsule's newest plan/apply Run, the revision and install coordinators, its

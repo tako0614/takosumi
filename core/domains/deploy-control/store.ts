@@ -4067,6 +4067,12 @@ export interface OpenTofuControlStore extends ControlIdentityReconciliationStore
   ): Promise<BeginSourceSyncRunResult>;
   putSourceSyncRun(run: SourceSyncRun): Promise<SourceSyncRun>;
   getSourceSyncRun(id: string): Promise<SourceSyncRun | undefined>;
+  /** Read the unique producing Run even after its Source and Snapshot retire. */
+  findSourceSyncRunForSnapshot(
+    workspaceId: string,
+    sourceId: string,
+    snapshotId: string,
+  ): Promise<SourceSyncRun | undefined>;
   getSourceSyncAutoUpdateTargets(run: SourceSyncRun): Promise<readonly SourceSyncAutoUpdateTarget[]>;
   listSourceSyncRuns(sourceId: string): Promise<readonly SourceSyncRun[]>;
   putCompatibilityCheckRun(run: Run): Promise<Run>;
@@ -5783,6 +5789,24 @@ export class InMemoryOpenTofuControlStore implements OpenTofuControlStore {
   getSourceSyncRun(id: string): Promise<SourceSyncRun | undefined> {
     const run = this.#runs.get(id);
     return Promise.resolve(run && isSourceSyncRunRecord(run) ? publicStoredRun(run) : undefined);
+  }
+
+  async findSourceSyncRunForSnapshot(
+    workspaceId: string,
+    sourceId: string,
+    snapshotId: string,
+  ): Promise<SourceSyncRun | undefined> {
+    let match: readonly [string, SourceSyncRun] | undefined;
+    for (const [id, run] of this.#runs) {
+      if (
+        !isSourceSyncRunRecord(run) || run.workspaceId !== workspaceId ||
+        run.sourceId !== sourceId || run.status !== "succeeded" ||
+        run.snapshotId !== snapshotId || run.requestedSnapshotId !== undefined
+      ) continue;
+      if (match !== undefined) return undefined;
+      match = [id, run];
+    }
+    return match && readSourceSyncSnapshotProducer(match[1], match[0], workspaceId, sourceId, snapshotId);
   }
 
   async getSourceSyncAutoUpdateTargets(run: SourceSyncRun): Promise<readonly SourceSyncAutoUpdateTarget[]> {
@@ -10027,6 +10051,47 @@ export function isApplyRunRecord(row: StoredRunRecord): row is ApplyRun {
 
 export function isSourceSyncRunRecord(row: StoredRunRecord): row is SourceSyncRun {
   return "kind" in row && row.kind === "source_sync";
+}
+
+function isSourceSyncSnapshotProducer(
+  value: unknown,
+  id: string,
+  workspaceId: string,
+  sourceId: string,
+  snapshotId: string,
+): value is SourceSyncRun {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const run = value as Record<string, unknown>;
+  if (
+    run.id !== id || run.kind !== "source_sync" || run.workspaceId !== workspaceId ||
+    run.sourceId !== sourceId || run.status !== "succeeded" || run.snapshotId !== snapshotId ||
+    run.requestedSnapshotId !== undefined
+  ) return false;
+  for (const field of [
+    "url", "ref", "path", "archiveRef", "createdAt", "updatedAt", "resolvedCommit",
+  ]) {
+    const text = run[field];
+    if (typeof text !== "string" || text.length === 0) return false;
+  }
+  const { finishedAt, archiveDigest, archiveSizeBytes } = run;
+  return (finishedAt === undefined || typeof finishedAt === "string") &&
+    (archiveDigest === undefined || typeof archiveDigest === "string") &&
+    (archiveSizeBytes === undefined || (
+      typeof archiveSizeBytes === "number" && Number.isSafeInteger(archiveSizeBytes) && archiveSizeBytes >= 0
+    ));
+}
+
+/** Verify a uniquely selected producer against the indexed identity before projecting it. */
+export function readSourceSyncSnapshotProducer(
+  value: unknown,
+  id: string,
+  workspaceId: string,
+  sourceId: string,
+  snapshotId: string,
+): SourceSyncRun | undefined {
+  return isSourceSyncSnapshotProducer(value, id, workspaceId, sourceId, snapshotId)
+    ? publicStoredRun(value)
+    : undefined;
 }
 
 function isPublicRunRecord(row: StoredRunRecord): row is Run {

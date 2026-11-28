@@ -250,6 +250,85 @@ test("destroyed Capsule GET and Workspace list survive retired Source row with a
   expect(app.incomplete ?? []).not.toContain("version");
 });
 
+test("reinstall reads the last applied Git coordinates after Source retirement", async () => {
+  const h = await fixture();
+  const { capsule } = h.seeded;
+  const now = Date.now();
+  const url = h.seeded.source.url;
+  const commit = "a".repeat(40);
+  const snapshotId = "snap_retired_applied";
+  const stateId = "sv_last_applied";
+  const finalStateId = "sv_destroyed";
+  const applied = planRun("plan_applied_reinstall", now - 3_000, {
+    operation: "create",
+    source: { kind: "git", url, commit, modulePath: "deploy/opentofu" },
+    sourceSnapshotId: snapshotId,
+    appliedApplyRunId: "apply_reinstall_original",
+    baseStateGeneration: 0,
+  });
+  const destroy = planRun("plan_destroy_reinstall", now - 1_000, {
+    operation: "destroy",
+    source: { kind: "git", url, commit: "b".repeat(40), modulePath: "recovery-module" },
+    sourceSnapshotId: "snap_recovery",
+    appliedApplyRunId: "apply_reinstall_destroy",
+    capsuleCurrentStateVersionId: stateId,
+    baseStateGeneration: 1,
+  });
+  for (const [plan, id, generation] of [[applied, stateId, 1], [destroy, finalStateId, 2]] as const) {
+    const apply = applyRun(plan.appliedApplyRunId!, plan.id, plan.createdAt);
+    await h.ledger.putPlanRun(plan);
+    await h.ledger.putApplyRun({
+      ...apply, operation: plan.operation, stateVersionId: id,
+      expected: { ...apply.expected, capsuleId: CAPSULE, currentStateVersionId: plan.capsuleCurrentStateVersionId ?? null },
+    });
+    await h.ledger.putStateVersion({
+      id, workspaceId: WORKSPACE, capsuleId: CAPSULE, environment: capsule.environment,
+      generation, stateRef: "fixture-state", digest: "sha256:fixture",
+      createdByRunId: apply.id, createdAt: new Date(plan.createdAt).toISOString(),
+    });
+  }
+  await h.ledger.putCapsule({
+    ...capsule, status: "destroyed", currentStateVersionId: finalStateId, currentStateGeneration: 2,
+  });
+  await h.ledger.putInstallConfig({
+    ...h.seeded.installConfig, modulePath: "pending-change",
+    sourceSelector: { url, path: "apps/pending-change" },
+  });
+  await h.ledger.deleteSource(capsule.sourceId);
+  expect(await h.ledger.getSourceSnapshot(snapshotId)).toBeUndefined();
+  expect((await h.app()).version.reinstall).toBeUndefined();
+
+  const sync = {
+    id: "run_sync_reinstall", kind: "source_sync" as const, workspaceId: WORKSPACE,
+    sourceId: capsule.sourceId, url, ref: "old-release", path: "apps/selected",
+    status: "succeeded" as const, snapshotId, resolvedCommit: commit, archiveRef: "internal-ref",
+    archiveDigest: "sha256:fixture-archive", archiveSizeBytes: 64,
+    createdAt: new Date(now - 4_000).toISOString(), updatedAt: new Date(now - 4_000).toISOString(),
+    finishedAt: new Date(now - 4_000).toISOString(),
+  };
+  await h.ledger.putSourceSyncRun({ ...sync, id: "run_other_workspace", workspaceId: "ws_other" });
+  expect((await h.app()).version.reinstall).toBeUndefined();
+  await h.ledger.putSourceSyncRun(sync);
+
+  const app = await h.app();
+  expect(app.primaryAction).toBe("reinstall");
+  expect(app.version).toEqual({
+    uninstalled: true, updateAvailable: false, stale: false, autoUpdate: false,
+    reinstall: { url, commit, sourcePath: "apps/selected", modulePath: "deploy/opentofu" },
+  });
+  expect(await (await h.request("/app")).text()).not.toContain("internal-ref");
+  expect((await h.request("/app", h.stranger)).status).toBe(403);
+
+  const teardown = (await h.ledger.getApplyRun(destroy.appliedApplyRunId!))!;
+  await h.ledger.putApplyRun({
+    ...teardown, expected: { ...teardown.expected, currentStateVersionId: "sv_other_predecessor" },
+  });
+  expect((await h.app()).version.reinstall).toBeUndefined();
+  await h.ledger.putApplyRun(teardown);
+  await h.ledger.putPlanRun({ ...destroy, status: "failed" });
+  expect((await h.app()).version.reinstall).toBeUndefined();
+});
+
 function planRun(id: string, createdAt: number, over: Partial<PlanRun> = {}): PlanRun {
   return {
     id,

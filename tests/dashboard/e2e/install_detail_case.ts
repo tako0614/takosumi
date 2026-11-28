@@ -2276,7 +2276,10 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       await expect(page.getByRole("link", { name: "Open", exact: true })).toBeVisible();
       f.destroy(); await page.reload();
       await expect(appPage).toHaveAttribute("data-app-state", "uninstalled");
-      await expect(page.getByTestId("app-header").getByRole("link", { name: "Install again", exact: true })).toBeVisible();
+      // This fixture has no retained Git coordinates for the removed app.
+      const header = page.getByTestId("app-header");
+      await expect(header.getByRole("link", { name: "Store", exact: true })).toHaveAttribute("href", "/new");
+      await expect(header.getByRole("link", { name: "Install again", exact: true })).toHaveCount(0);
     });
     test("a changed reservation identity requests a refresh before sending a cancellation", async ({ page }) => {
       const f = await detailFixture(page, base); f.finish();
