@@ -546,6 +546,7 @@ function requiredStoredBoolean(value: unknown, field: string): boolean {
 export interface PlanRunInputs {
   readonly planRunId: string;
   readonly variables: Readonly<Record<string, JsonValue>>;
+  readonly rollbackInstallConfig?: PlanRun["rollbackInstallConfig"];
   /**
    * Private Plan-time fence for host-materialized, non-secret module values.
    * Apply re-runs the materializer with this exact digest before dispatch.
@@ -1392,6 +1393,7 @@ function planRunPreparationIdentity(run: PlanRun) {
     runnerProfileId: run.runnerProfileId,
     variablesDigest: run.variablesDigest,
     executionInputsDigest: run.executionInputsDigest,
+    rollbackInstallConfig: run.rollbackInstallConfig,
     requiredProviders: run.requiredProviders,
     requiredProviderRequirements: run.requiredProviderRequirements,
     policy: { status: run.policy.status, reasons: run.policy.reasons },

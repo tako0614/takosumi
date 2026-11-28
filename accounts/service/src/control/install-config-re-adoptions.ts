@@ -769,6 +769,16 @@ export async function capsuleInstallConfigReAdoptionAuthoritySnapshot(
 
 export { reAdoptionTargetInstallConfigId };
 
+export function readPendingRepositoryReAdoptionReceipt(
+  operations: ControlPlaneOperations,
+  capsule: Capsule,
+  config: InstallConfig,
+) {
+  return operations.readPendingRepositoryReAdoptionReceipt
+    ? operations.readPendingRepositoryReAdoptionReceipt(capsule, config)
+    : pendingRepositoryReAdoptionReceipt(capsule, config);
+}
+
 /** The exact source of a repository re-adoption that still awaits its Apply. */
 export async function readPendingRepositoryReAdoption(
   operations: ControlPlaneOperations,
@@ -777,7 +787,7 @@ export async function readPendingRepositoryReAdoption(
   source: Source,
   executionEpoch?: number,
 ): Promise<SourceSnapshot | undefined> {
-  const receipt = await pendingRepositoryReAdoptionReceipt(capsule, config);
+  const receipt = await readPendingRepositoryReAdoptionReceipt(operations, capsule, config);
   if (!receipt) return undefined;
 
   const epoch = executionEpoch ?? await operations.capsules.getCapsuleExecutionAuthorityEpoch(capsule.id);

@@ -7086,6 +7086,147 @@ async function seedRetainedStateRestore(
   return restored.generation;
 }
 
+test.each(["verified", "damaged history", "damaged after review", "different runtime declarations", "write-only input"] as const)(
+  "rollback resolves the selected StateVersion's inputs with %s",
+  async (scenario) => {
+    const suffix = `rollback-applied-inputs-${scenario.replaceAll(" ", "-")}`;
+    const writeOnlyInput = scenario === "write-only input";
+    const { fixture, database } = await d1ReAdoptionRouteFixture(suffix, writeOnlyInput ? {
+      repositoryInputs: [
+        { name: "public_url", source: { kind: "user" }, type: "string", required: true, label: { ja: "公開URL", en: "Public URL" } },
+        { name: "api_token", source: { kind: "user" }, type: "string", required: false, label: { ja: "試験用入力", en: "Fixture input" } },
+      ],
+    } : {});
+    await applyRevisedSourceSnapshot(fixture, suffix);
+    const { operations, deployStore, runner, seeded } = fixture;
+    const capsulePath = `/api/v1/capsules/${seeded.capsule.id}`;
+    const initial = await operations.capsules.getCapsule(seeded.capsule.id);
+    const authority = { operations, store: fixture.accountStore, cookie: fixture.cookie };
+    const save = async (publicUrl: string, key: string, sourceSnapshotId = seeded.snapshot.id) => controlJson({
+      ...authority, method: "POST", path: `${capsulePath}/install-config-re-adoptions`,
+      headers: { "idempotency-key": key },
+      body: {
+        ...reAdoptionBody(fixture, await readReAdoptionGuard(fixture)),
+        sourceSnapshotId,
+        reviewedUserVariables: { public_url: publicUrl, ...(writeOnlyInput ? { api_token: key } : {}) },
+      },
+    }, 200);
+    const applySettings = async (publicUrl: string, key: string, sourceSnapshotId?: string) => {
+      await save(publicUrl, key, sourceSnapshotId);
+      const { planRun } = await operations.createCapsulePlan(seeded.capsule.id, { actor: "user_test" });
+      expect(runner.planJobs.at(-1)?.variables.public_url).toBe(publicUrl);
+      return await operations.createApplyRun({
+        planRunId: planRun.id,
+        expected: applyExpectedGuardFromPlanRun(planRun),
+      });
+    };
+    const targetUrl = "https://selected-version.example.test";
+    const target = await applySettings(targetUrl, "save-rollback-fixture-target-settings");
+    expect(target.applyRun.status).toBe("succeeded");
+    expect(target.capsule?.currentStateGeneration).toBe(2);
+    const originalSnapshot = await operations.getSourceSnapshot(seeded.snapshot.id);
+    if (originalSnapshot.repositoryManifest?.status !== "present") throw new Error("fixture manifest required");
+    const newerSnapshotId = `snap_rollback_new_module_${suffix}`;
+    const manifest = originalSnapshot.repositoryManifest.document;
+    const newerModule = "deploy/reviewed";
+    await deployStore.putSourceSnapshot({
+      ...originalSnapshot,
+      id: newerSnapshotId,
+      resolvedCommit: "a".repeat(40),
+      repositoryModules: repositoryModules([newerModule]),
+      repositoryManifest: {
+        status: "present", digest: await stableJsonDigest({ fixture: newerModule }),
+        document: { ...manifest, install: { modules: { [newerModule]: manifest.install.modules["."]! } } },
+      },
+    });
+    const updated = await applySettings("https://updated.example.test", "save-rollback-fixture-updated-settings", newerSnapshotId);
+    expect(updated.applyRun.status).toBe("succeeded");
+    expect(updated.capsule?.currentStateGeneration).toBe(3);
+    expect(runner.planJobs.at(-1)?.planRun.source).toMatchObject({ modulePath: newerModule });
+
+    await save("https://not-applied.example.test", "save-rollback-fixture-pending-settings", newerSnapshotId);
+    const before = await operations.capsules.getCapsule(seeded.capsule.id);
+    const readCurrent = () => operations.capsules.getCapsule(seeded.capsule.id);
+    const retainedState = {
+      installConfigId: before.installConfigId,
+      currentStateVersionId: before.currentStateVersionId,
+      currentStateGeneration: before.currentStateGeneration,
+      currentOutputId: before.currentOutputId,
+    };
+    const incompatible = scenario === "different runtime declarations";
+    const stateVersionId = incompatible ? initial.currentStateVersionId! : target.capsule!.currentStateVersionId!;
+    const reviewInput = {
+      ...authority, method: "POST" as const,
+      path: `/api/v1/state-versions/${stateVersionId}/rollback-plan`,
+      headers: { "idempotency-key": "review-original-rollback-settings" },
+    };
+    const damageTarget = async () => {
+      const amended = await database.prepare(
+        "update install_configs set record_json = json_set(record_json, '$.variableMapping.public_url', ?) where id = ?",
+      ).bind("https://damaged.example.test", target.capsule!.installConfigId).run();
+      expect(amended.meta?.changes).toBe(1);
+    };
+    if (scenario === "damaged history") await damageTarget();
+    if (scenario === "damaged history" || incompatible || writeOnlyInput) {
+      const refusal = await controlJson<{ error: { details: { reason: string } } }>(reviewInput, 409);
+      expect(refusal.error.details.reason).toBe(incompatible
+        ? "rollback_runtime_declarations_changed" : "rollback_applied_variables_unproven");
+      expect(runner.planJobs).toHaveLength(3);
+      expect(runner.applyJobs).toHaveLength(3);
+      expect(await readCurrent()).toMatchObject(retainedState);
+      return;
+    }
+    const review = () => controlJson<{ run: { id: string } }>(reviewInput, 201);
+    const { run } = await review();
+    expect((await review()).run.id).toBe(run.id);
+    expect(runner.planJobs).toHaveLength(4);
+    const rollbackJob = runner.planJobs.at(-1)!;
+    expect(rollbackJob.planRun.sourceSnapshotId).toBe((await deployStore.getPlanRun(target.applyRun.planRunId))?.sourceSnapshotId);
+    expect(rollbackJob.planRun.source).toEqual((await deployStore.getPlanRun(target.applyRun.planRunId))?.source);
+    expect(rollbackJob.variables.public_url).toBe(targetUrl);
+    expect(await readCurrent()).toMatchObject(retainedState);
+    expect(runner.applyJobs).toHaveLength(3);
+
+    const rollback = (await deployStore.getPlanRun(run.id))!;
+    const applyRollback = () => operations.createApplyRun({
+      planRunId: rollback.id,
+      expected: applyExpectedGuardFromPlanRun(rollback),
+    });
+    if (scenario === "damaged after review") {
+      await damageTarget();
+      await expect(applyRollback()).rejects.toMatchObject({
+        code: "failed_precondition", details: { reason: "rollback_applied_variables_unproven" },
+      });
+      expect(runner.applyJobs).toHaveLength(3);
+      expect(await readCurrent()).toMatchObject(retainedState);
+      return;
+    }
+    const restored = await applyRollback();
+    expect(restored.applyRun.status).toBe("succeeded");
+    expect(restored.capsule?.currentStateGeneration).toBe(4);
+    expect(restored.capsule?.installConfigId).toBe(before.installConfigId);
+    const currentSettings = await operations.capsules.getInstallConfig(before.installConfigId);
+    expect(await operations.readPendingRepositoryReAdoptionReceipt?.(restored.capsule!, currentSettings)).toMatchObject({
+      sourceSnapshotId: newerSnapshotId,
+    });
+    await expect(operations.createCapsulePlan(seeded.capsule.id, {
+      actor: "user_test", sourceSnapshotId: originalSnapshot.id,
+    })).rejects.toMatchObject({ details: { reason: "re_adoption_target_changed" } });
+    const manualReview = await operations.createCapsulePlan(seeded.capsule.id, { actor: "user_test" });
+    expect(manualReview.planRun.sourceSnapshotId).toBe(newerSnapshotId);
+    expect(runner.planJobs.at(-1)?.variables.public_url).toBe("https://not-applied.example.test");
+    expect(runner.applyJobs).toHaveLength(4);
+    const removed = await controlJson<{ run: { id: string } }>({
+      ...authority, method: "DELETE", path: `${capsulePath}?immediate=true`,
+      headers: { "idempotency-key": "review-removal-after-rollback" },
+    }, 202);
+    const destroyJob = runner.planJobs.at(-1)!;
+    expect(destroyJob.planRun.id).toBe(removed.run.id);
+    expect(destroyJob.variables.public_url).toBe(targetUrl);
+    expect(runner.destroyJobs).toHaveLength(0);
+  },
+);
+
 test.each(["complete", "restored", "restored-older", "partial", "restored-partial", "policy-baked", "unproven"] as const)("uninstall uses the applied settings for a %s deletion", async (outcome) => {
   const suffix = `pending-re-adoption-uninstall-${outcome}`;
   const { database, fixture } = await d1ReAdoptionRouteFixture(suffix);

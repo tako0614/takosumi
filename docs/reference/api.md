@@ -1177,6 +1177,11 @@ Apply が新しい InstallConfig を認可することはありません。
 | GET      | `/api/v1/state-versions/{stateVersionId}`               | StateVersion を読む             |
 | POST     | `/api/v1/state-versions/{stateVersionId}/rollback-plan` | 以前の状態に戻す計画を作る      |
 
+切り戻しPlanは、選んだStateVersionに対応するSourceSnapshotとモジュールを使います。
+リポジトリ設定が変わっている場合は、照合できた当時の非秘密入力と、現在の接続・ポリシーを使います。
+入力の来歴を確認できない場合や、実行時の宣言に互換性がない場合はRunnerへの送信前に409を返します。
+反映には別途レビューとApplyが必要です。未適用の新しいリポジトリ設定は引き続きレビューが必要です。
+
 ポリシーで止まった計画と承認が必要な計画の Run には `policyReasons` が付きます。各要素は
 `{ code, layer, provider?, resourceType? }` で、`code` と `layer` は決まった値だけを取ります
 （例: `provider_not_allowed` / `provider`、`approval_required_change` / `action`）。

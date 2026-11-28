@@ -37,14 +37,24 @@ export async function reAdoptionTargetInstallConfigId(input: {
 }
 
 /** Repository settings stay pending until their base StateVersion advances. */
-export async function pendingRepositoryReAdoptionReceipt(capsule: Capsule, config: InstallConfig) {
+export async function pendingRepositoryReAdoptionReceipt(
+  capsule: Capsule,
+  config: InstallConfig,
+  readAppliedRollbackConfigId?: () => Promise<string | undefined>,
+) {
   const receipt = config.internal?.reAdoption;
   if (!receipt || !capsule.currentStateVersionId ||
     config.id !== capsule.installConfigId ||
     receipt.capsuleId !== capsule.id ||
-    receipt.previousStateVersionId !== capsule.currentStateVersionId ||
-    receipt.previousStateGeneration !== capsule.currentStateGeneration ||
     config.installExperience?.repositoryInstallUx?.status !== "accepted") return undefined;
+  const matchesOriginalState = receipt.previousStateVersionId === capsule.currentStateVersionId &&
+    receipt.previousStateGeneration === capsule.currentStateGeneration;
+  if (!matchesOriginalState) {
+    // A rollback can advance state while using older inputs. The saved
+    // settings still need their own review when the applied config differs.
+    const rollbackConfigId = await readAppliedRollbackConfigId?.();
+    if (!rollbackConfigId || rollbackConfigId === config.id) return undefined;
+  }
   const targetId = await reAdoptionTargetInstallConfigId({
     scopeRef: capsuleScopeRef(capsule), capsuleId: capsule.id,
     actorSubject: receipt.actorSubject, idempotencyKeyHash: receipt.idempotencyKeyHash,

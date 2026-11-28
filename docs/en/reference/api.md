@@ -999,6 +999,13 @@ management is temporary and stays retryable with
 | GET | `/api/v1/state-versions/{stateVersionId}` | Read a StateVersion projection |
 | POST | `/api/v1/state-versions/{stateVersionId}/rollback-plan` | Create a StateVersion rollback plan |
 
+A rollback Plan takes the saved Snapshot and module path from the selected
+StateVersion. When repository settings have changed, it uses the verified
+historical non-secret inputs with the app's current connections and policies.
+Unverifiable inputs or incompatible runtime declarations return 409 before
+dispatch. Creating the Plan still requires a separate review and Apply.
+Newer unapplied repository settings continue to require their own review.
+
 A plan Run that policy blocked or that requires approval carries
 `policyReasons`: `{ code, layer, provider?, resourceType? }` items whose `code`
 and `layer` come from a closed set (for example `provider_not_allowed` /

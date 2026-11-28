@@ -14,6 +14,7 @@ import { readCommittedApplyReceiptCommand, readCommittedApplyReceiptProbeCommand
  */
 import { scheduledUninstallAuthorizationFailure, UNINSTALL_AUTHORIZATION_REASONS } from "../../capsules/uninstall_authorization.ts";
 import { hasValidDerivedTargetSeal, pendingRepositoryReAdoptionReceipt } from "../../capsules/repository_re_adoption.ts";
+import { redactedInstallConfigVariableMapping } from "../../capsules/public_install_config.ts";
 import {
   planScopeSelectors,
   type JsonValue,
@@ -2565,6 +2566,7 @@ export class RunEngine {
     const planRunInputs: PlanRunInputs = {
       planRunId,
       variables,
+      ...(internal.rollbackInstallConfig ? { rollbackInstallConfig: internal.rollbackInstallConfig } : {}),
       ...(generatedRoot ? { generatedRoot } : {}),
       ...(operatorModule ? { operatorModule } : {}),
       ...(workspaceOutputAllowlist ? { workspaceOutputAllowlist } : {}),
@@ -2629,6 +2631,7 @@ export class RunEngine {
       ...(internal.destroyConnectionRecovery ? { destroyConnectionRecovery: internal.destroyConnectionRecovery } : {}),
       ...(internal.driftCheck ? { driftCheck: true as const } : {}),
       ...(internal.origin ? { origin: internal.origin } : {}),
+      ...(internal.rollbackInstallConfig ? { rollbackInstallConfig: internal.rollbackInstallConfig } : {}),
       ...(internal.refreshOnly ? { refreshOnly: true as const } : {}),
       ...(internal.autoApplyRequested
         ? { autoApplyRequested: true as const }
@@ -2977,7 +2980,7 @@ export class RunEngine {
       );
     }
     const pendingReAdoption = !destroy && internal.origin?.kind !== "rollback"
-      ? await pendingRepositoryReAdoptionReceipt(capsule, installConfig) : undefined;
+      ? await this.readPendingRepositoryReAdoptionReceipt(capsule, installConfig) : undefined;
     if (pendingReAdoption && (
       internal.autoApplyRequested ||
       pendingReAdoption.previousExecutionAuthorityEpoch + 1 !== compatibilityExecutionAuthorityEpoch ||
@@ -3040,9 +3043,40 @@ export class RunEngine {
         { reason: "destroy_source_snapshot_missing" },
       );
     }
-    const destroyVariableConfig = appliedState
-      ? await this.#destroyVariableConfiguration(capsule, installConfig, appliedState, compatibilityExecutionAuthorityEpoch)
+    const rollbackTarget = internal.origin?.kind === "rollback" ? internal.origin : undefined;
+    const rollbackState = rollbackTarget
+      ? await this.#rollbackStatePlan(capsule, rollbackTarget.stateVersionId, internal.sourceSnapshotId)
       : undefined;
+    const reviewedState = rollbackState ?? appliedState;
+    const variableConfig = reviewedState
+      ? await this.#stateVariableConfiguration(
+          capsule,
+          installConfig,
+          reviewedState,
+          compatibilityExecutionAuthorityEpoch,
+          rollbackState ? "rollback" : "destroy",
+        )
+      : undefined;
+    const rollbackInstallConfig = rollbackState && variableConfig && variableConfig.id !== installConfig.id
+      ? { id: variableConfig.id, digest: await stableJsonDigest(variableConfig) }
+      : undefined;
+    if (rollbackInstallConfig && variableConfig) {
+      if (!sameRollbackRuntimeDeclarations(installConfig, variableConfig)) {
+        throw new OpenTofuControllerError(
+          "failed_precondition",
+          "The earlier version uses different runtime declarations. Review and adopt its settings before applying.",
+          { reason: "rollback_runtime_declarations_changed" },
+        );
+      }
+      if (variableConfig.workspaceId !== capsule.workspaceId ||
+        !rollbackChangedInputsAreNonSecret(installConfig, variableConfig)) {
+        throw new OpenTofuControllerError(
+          "failed_precondition",
+          "The earlier version changes inputs that cannot be safely recovered. Review and adopt its settings before applying.",
+          { reason: "rollback_applied_variables_unproven" },
+        );
+      }
+    }
     let destroyConnectionRecovery: PlanRun["destroyConnectionRecovery"];
     const canRetryWithOriginalConnections =
       appliedPlan?.operation === "destroy" && appliedPlan.destroyConnectionRecovery !== undefined &&
@@ -3170,7 +3204,8 @@ export class RunEngine {
         : undefined;
     const appliedModulePath =
       destroy && appliedPlan && appliedSourceSnapshot
-        ? this.#assertDestroyAppliedPlanSource({
+        ? this.#assertAppliedPlanSource({
+            operation: "destroy",
             capsule,
             source,
             snapshot: appliedSourceSnapshot,
@@ -3334,6 +3369,9 @@ export class RunEngine {
       : capsule.currentStateVersionId
         ? "update"
         : "create";
+    const modulePath = rollbackState
+      ? this.#assertAppliedPlanSource({ operation: "rollback", capsule, source, snapshot, planRun: rollbackState.plan })
+      : destroy && appliedPlan ? appliedModulePath : installConfig.modulePath;
     const compatibilityReportFromHint =
       !destroy && Boolean(internal.compatibilityReportId);
     const compatibilityReport = destroy
@@ -3346,7 +3384,7 @@ export class RunEngine {
               source,
               snapshot,
               internal.compatibilityReportId,
-              installConfig.modulePath,
+              modulePath,
               compatibilityExecutionAuthorityEpoch,
               workspaceManagementAuthority ?? null,
             ),
@@ -3357,7 +3395,7 @@ export class RunEngine {
               capsule,
               source,
               snapshot,
-              installConfig.modulePath,
+              modulePath,
               workspaceManagementAuthority ?? null,
               compatibilityExecutionAuthorityEpoch,
             ),
@@ -3376,14 +3414,13 @@ export class RunEngine {
       this.#capsulePlanRequest({
         capsule,
         installConfig,
-        destroyVariableConfig,
+        variableConfig,
         source,
         snapshot,
         operation,
         ...appliedDestroyProviderScope,
         ...(destroyConnectionRecovery ? { destroyConnectionRecovery } : {}),
-        modulePath:
-          destroy && appliedPlan ? appliedModulePath : installConfig.modulePath,
+        modulePath,
         ...(runnerProfileId ? { runnerProfileId } : {}),
         ...(destroyProviderRequirements
           ? destroyProviderRequirements
@@ -3446,6 +3483,7 @@ export class RunEngine {
           : {}),
         ...(internal.driftCheck ? { driftCheck: true as const } : {}),
         ...(internal.origin ? { origin: internal.origin } : {}),
+        ...(rollbackInstallConfig ? { rollbackInstallConfig } : {}),
         ...(internal.autoApplyRequested
           ? { autoApplyRequested: true as const }
           : {}),
@@ -3567,10 +3605,11 @@ export class RunEngine {
 
   /**
    * Validates and returns the module coordinate that the applied PlanRun used.
-   * A mutable InstallConfig may be edited after Apply, but teardown must still
-   * restore the exact child module selected by that applied StateVersion.
+   * A mutable InstallConfig may be edited after Apply. Uninstall and rollback
+   * restore the exact child module selected by the relevant StateVersion.
    */
-  #assertDestroyAppliedPlanSource(input: {
+  #assertAppliedPlanSource(input: {
+    readonly operation: "destroy" | "rollback";
     readonly capsule: Capsule;
     readonly source: Source;
     readonly snapshot: SourceSnapshot;
@@ -3617,7 +3656,7 @@ export class RunEngine {
       throw new OpenTofuControllerError(
         "failed_precondition",
         `capsule ${input.capsule.id} applied PlanRun has invalid Git source provenance`,
-        { reason: "destroy_source_provenance_invalid" },
+        { reason: `${input.operation}_source_provenance_invalid` },
       );
     }
     if (
@@ -3634,7 +3673,7 @@ export class RunEngine {
       throw new OpenTofuControllerError(
         "failed_precondition",
         `capsule ${input.capsule.id} applied PlanRun SourceSnapshot provenance is invalid`,
-        { reason: "destroy_source_provenance_invalid" },
+        { reason: `${input.operation}_source_provenance_invalid` },
       );
     }
     const expectedSource = snapshotModuleSource(
@@ -3645,13 +3684,13 @@ export class RunEngine {
     if (
       plannedSource.url !== expectedSource.url ||
       plannedSource.commit.toLowerCase() !== expectedSource.commit ||
-      normalizeDestroyModulePath(modulePath) !==
+      normalizeAppliedModulePath(modulePath) !==
         expectedSource.modulePath
     ) {
       throw new OpenTofuControllerError(
         "failed_precondition",
         `capsule ${input.capsule.id} applied PlanRun source does not match its SourceSnapshot`,
-        { reason: "destroy_source_provenance_invalid" },
+        { reason: `${input.operation}_source_provenance_invalid` },
       );
     }
     return expectedSource.modulePath;
@@ -4045,7 +4084,7 @@ export class RunEngine {
   async #capsulePlanRequest(input: {
     readonly capsule: Capsule;
     readonly installConfig: InstallConfig;
-    readonly destroyVariableConfig?: InstallConfig;
+    readonly variableConfig?: InstallConfig;
     readonly source: Source;
     readonly snapshot: SourceSnapshot;
     readonly operation: "create" | "update" | "destroy";
@@ -4079,8 +4118,41 @@ export class RunEngine {
     };
   }
 
-  /** Resolve the input mapping before any saved settings that were never applied. */
-  async #destroyVariableConfiguration(
+  readPendingRepositoryReAdoptionReceipt(capsule: Capsule, config: InstallConfig) {
+    return pendingRepositoryReAdoptionReceipt(capsule, config, async () => {
+      const applied = await this.#currentStatePlanProvenance(capsule);
+      return applied?.plan.origin?.kind === "rollback" ? applied.plan.rollbackInstallConfig?.id : undefined;
+    });
+  }
+
+  async #rollbackStatePlan(capsule: Capsule, stateVersionId: string, snapshotId: string | undefined) {
+    const target = await this.#store.getStateVersion(stateVersionId);
+    const provenance = target && target.id === stateVersionId &&
+        target.generation <= capsule.currentStateGeneration
+      ? await this.#validatedPlanRunForStateVersion(capsule, target, new Set())
+      : undefined;
+    if (!provenance || !snapshotId || provenance.plan.sourceSnapshotId !== snapshotId) {
+      throw new OpenTofuControllerError(
+        "failed_precondition",
+        "The selected StateVersion has no verified applied Plan and SourceSnapshot.",
+        { reason: "rollback_source_provenance_invalid" },
+      );
+    }
+    return provenance;
+  }
+
+  async #verifiedRollbackInstallConfig(plan: PlanRun): Promise<InstallConfig | undefined> {
+    const reference = plan.rollbackInstallConfig;
+    if (!reference || plan.origin?.kind !== "rollback") return undefined;
+    // Workspace-owned settings are insert-only. Shared templates can be
+    // patched after detachment and cannot serve as durable rollback evidence.
+    const config = await this.#store.getInstallConfig(reference.id);
+    return config?.id === reference.id && config.workspaceId === plan.workspaceId &&
+      await stableJsonDigest(config) === reference.digest ? config : undefined;
+  }
+
+  /** Resolve the saved mapping used to produce the selected state. */
+  async #stateVariableConfiguration(
     capsule: Capsule,
     currentConfig: InstallConfig,
     appliedState: {
@@ -4088,15 +4160,16 @@ export class RunEngine {
       readonly producer: StateVersion;
     },
     executionEpoch: number | undefined,
+    operation: "destroy" | "rollback",
   ): Promise<InstallConfig | undefined> {
     const receipt = currentConfig.internal?.reAdoption;
-    if (!currentConfig.internal?.workspacePolicyBake &&
-      (!receipt?.previousStateVersionId || receipt.capsuleId !== capsule.id)) return;
+    if (!appliedState.plan.rollbackInstallConfig && !currentConfig.internal?.workspacePolicyBake &&
+      !receipt?.previousStateVersionId) return;
 
     const unavailable = () => new OpenTofuControllerError(
       "failed_precondition",
-      "The applied input mapping for this app cannot be verified for deletion.",
-      { reason: "destroy_applied_variables_unproven" },
+      "The applied input mapping for this app cannot be verified.",
+      { reason: `${operation}_applied_variables_unproven` },
     );
     let state = appliedState;
     // A partial destroy advances state without adopting any saved settings.
@@ -4112,6 +4185,12 @@ export class RunEngine {
       });
       if (!previous) throw unavailable();
       state = previous;
+    }
+
+    if (state.plan.rollbackInstallConfig) {
+      const historical = await this.#verifiedRollbackInstallConfig(state.plan);
+      if (!historical) throw unavailable();
+      return historical;
     }
 
     // Restore can return to a different generation than the one named by a
@@ -4160,7 +4239,7 @@ export class RunEngine {
     input: {
       readonly capsule: Capsule;
       readonly installConfig: InstallConfig;
-      readonly destroyVariableConfig?: InstallConfig;
+      readonly variableConfig?: InstallConfig;
       readonly operation: "create" | "update" | "destroy";
       readonly appliedDestroyProviderScope?: true;
       readonly destroyConnectionRecovery?: PlanRun["destroyConnectionRecovery"];
@@ -4253,7 +4332,7 @@ export class RunEngine {
     // The module's `workspace_id` context input is the Capsule's frozen
     // derivation scope: apps build storage paths, cookie contexts and resource
     // names from it, so it must never move when Workspace goes away.
-    const variableConfig = input.destroyVariableConfig ?? input.installConfig;
+    const variableConfig = input.variableConfig ?? input.installConfig;
     const explicitVariables = mergeInstallContextVariables(
       variableConfig.variableMapping,
       variableConfig.installContextVariableMapping,
@@ -5300,7 +5379,7 @@ export class RunEngine {
     // check. An explicit Apply can only use the source of the saved settings.
     if (plannedCapsule && planRun.operation === "update" && planRun.origin?.kind !== "rollback") {
       const config = await this.#store.getInstallConfig(plannedCapsule.installConfigId);
-      const pending = config && await pendingRepositoryReAdoptionReceipt(plannedCapsule, config);
+      const pending = config && await this.readPendingRepositoryReAdoptionReceipt(plannedCapsule, config);
       if (pending && (internal.requireAutoUpdate ||
         pending.sourceSnapshotId !== planRun.sourceSnapshotId ||
         pending.previousExecutionAuthorityEpoch + 1 !== planRun.capsuleExecutionAuthorityEpoch)) {
@@ -6577,6 +6656,15 @@ export class RunEngine {
         "failed_precondition",
         `plan_run_inputs_corrupt: plan run ${planRun.id} exact preparation digest changed`,
         { reason: "plan_run_inputs_corrupt" },
+      );
+    }
+    if (stableStringify(planRun.rollbackInstallConfig ?? null) !==
+      stableStringify(inputs.rollbackInstallConfig ?? null) ||
+      (planRun.rollbackInstallConfig && !await this.#verifiedRollbackInstallConfig(planRun))) {
+      throw new OpenTofuControllerError(
+        "failed_precondition",
+        "The earlier version's verified input mapping is no longer available.",
+        { reason: "rollback_applied_variables_unproven" },
       );
     }
     return normalizedInputs;
@@ -13808,7 +13896,38 @@ function isEligibleLegacySourcelessPlan(planRun: PlanRun): boolean {
   );
 }
 
-function normalizeDestroyModulePath(
+function rollbackChangedInputsAreNonSecret(current: InstallConfig, historical: InstallConfig): boolean {
+  const keys = new Set([...Object.keys(current.variableMapping), ...Object.keys(historical.variableMapping)]);
+  const currentPublic = redactedInstallConfigVariableMapping(current);
+  const historicalPublic = redactedInstallConfigVariableMapping(historical);
+  const isReviewed = (config: InstallConfig, name: string) =>
+    Boolean(config.internal?.repositoryInstallUxDigest &&
+      config.variablePresentation?.some(input => input.name === name && input.secret !== true));
+  for (const key of keys) {
+    const currentValue = stableStringify([current.variableMapping[key]]);
+    const historicalValue = stableStringify([historical.variableMapping[key]]);
+    if (currentValue === historicalValue) continue;
+    if (!isReviewed(current, key) || !isReviewed(historical, key) ||
+      currentValue !== stableStringify([currentPublic[key]]) ||
+      historicalValue !== stableStringify([historicalPublic[key]])) return false;
+  }
+  return true;
+}
+
+/** Rollback never revives an earlier grant or private runtime wiring. */
+function sameRollbackRuntimeDeclarations(current: InstallConfig, historical: InstallConfig): boolean {
+  const declarations = (config: InstallConfig) => [
+    config.sourceBuild ?? null,
+    config.privateRunFiles ?? [],
+    config.lifecycleActions ?? [],
+    config.interfaceBlueprints ?? [],
+    config.requiredInterfaces ?? [],
+    config.runtimeBindingMaterialization ?? null,
+  ];
+  return stableStringify(declarations(current)) === stableStringify(declarations(historical));
+}
+
+function normalizeAppliedModulePath(
   path: string | undefined,
 ): string | undefined {
   const value = path?.trim();

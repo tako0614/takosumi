@@ -47,7 +47,7 @@ import {
 } from "./shared.ts";
 import { requireResourceAccess } from "./app-authorization.ts";
 import { declaredRepositoryManifestModulePath } from "./repo-owned-install-config.ts";
-import { readPendingRepositoryReAdoption } from "./install-config-re-adoptions.ts";
+import { readPendingRepositoryReAdoption, readPendingRepositoryReAdoptionReceipt } from "./install-config-re-adoptions.ts";
 
 const MAX_IDEMPOTENCY_KEY_BYTES = 256;
 const MAX_DIAGNOSTIC_CODE = 64;
@@ -991,6 +991,9 @@ async function successfulApplyForTarget(
     reAdoption.previousStateVersionId === capsule.currentStateVersionId &&
     reAdoption.previousStateGeneration === capsule.currentStateGeneration
   ) {
+    return undefined;
+  }
+  if (await readPendingRepositoryReAdoptionReceipt(operations, capsule, identity.installConfig)) {
     return undefined;
   }
   const { stateVersion } = await operations.getStateVersion(

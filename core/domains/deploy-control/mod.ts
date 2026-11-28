@@ -1,5 +1,4 @@
 import { capsuleWithOwnershipForAdmission } from "./store.ts";
-import { pendingRepositoryReAdoptionReceipt } from "../capsules/repository_re_adoption.ts";
 import type { CommittedApplyReceiptCommand, CommittedApplyReceiptProbeCommand } from "./committed_apply_receipt.ts";
 /**
  * OpenTofu-native deployment-control-plane domain.
@@ -346,6 +345,7 @@ export function publicCapsule(capsule: Capsule): PublicCapsule {
 export function publicPlanRun(planRun: PlanRun): PublicPlanRun {
   const {
     executionInputsDigest: _executionInputsDigest,
+    rollbackInstallConfig: _rollbackInstallConfig,
     providerLockArtifact: _providerLockArtifact,
     pendingAutoApplyRunId: _pendingAutoApplyRunId,
     ...publicRecord
@@ -1337,6 +1337,7 @@ export interface GenericRootDispatchContext {
  * it empty.
  */
 export interface PlanRunInternalContext {
+  readonly rollbackInstallConfig?: PlanRun["rollbackInstallConfig"];
   readonly destroyConnectionRecovery?: PlanRun["destroyConnectionRecovery"];
   readonly capsuleContext?: PlanRunCapsuleContext;
   readonly sourceSnapshotId?: string;
@@ -2154,6 +2155,10 @@ export class OpenTofuController {
       : undefined;
   }
 
+  readPendingRepositoryReAdoptionReceipt(...args: Parameters<RunEngine["readPendingRepositoryReAdoptionReceipt"]>) {
+    return this.#runEngine.readPendingRepositoryReAdoptionReceipt(...args);
+  }
+
   async listCapsuleAppliedDestroyConnectionIds(...args: Parameters<RunEngine["listCapsuleAppliedDestroyConnectionIds"]>) {
     return await this.#runEngine.listCapsuleAppliedDestroyConnectionIds(...args);
   }
@@ -2413,7 +2418,7 @@ export class OpenTofuController {
       );
       if (epoch === undefined) return;
       const config = await this.#store.getInstallConfig(capsule.installConfigId);
-      if (!config || await pendingRepositoryReAdoptionReceipt(capsule, config)) return;
+      if (!config || await this.#runEngine.readPendingRepositoryReAdoptionReceipt(capsule, config)) return;
       const claim = await this.#store.updateCapsuleLifecycle({
         capsuleId: capsule.id,
         expected: capsuleLifecycleExpected(capsule, epoch),

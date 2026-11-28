@@ -861,6 +861,11 @@ export interface TakosumiOperations {
   getCapsuleAdoptedSourceRevision(
     capsuleId: string,
   ): Promise<CapsuleAdoptedSourceRevision | undefined>;
+  /** Read whether repository settings still await an Apply. */
+  readPendingRepositoryReAdoptionReceipt?(
+    capsule: Capsule,
+    config: InstallConfig,
+  ): Promise<NonNullable<NonNullable<InstallConfig["internal"]>["reAdoption"]> | undefined>;
   listCapsuleAppliedDestroyConnectionIds(
     ...args: Parameters<OpenTofuController["listCapsuleAppliedDestroyConnectionIds"]>
   ): ReturnType<OpenTofuController["listCapsuleAppliedDestroyConnectionIds"]>;
@@ -2123,6 +2128,8 @@ export async function createTakosumiService(
     getCapsule: (id) => opentofuController.getCapsule(id),
     getCapsuleAdoptedSourceRevision: (capsuleId) =>
       opentofuController.getCapsuleAdoptedSourceRevision(capsuleId),
+    readPendingRepositoryReAdoptionReceipt: (capsule, config) =>
+      opentofuController.readPendingRepositoryReAdoptionReceipt(capsule, config),
     listCapsuleAppliedDestroyConnectionIds: (...args) =>
       opentofuController.listCapsuleAppliedDestroyConnectionIds(...args),
     listStateVersions: (capsuleId, params) =>
