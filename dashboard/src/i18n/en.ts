@@ -165,6 +165,8 @@ export const en: Record<keyof typeof ja, string> = {
   "installStore.costRatedZero": "The estimate is {amount}.",
   "installStore.costNotApplicable": "No estimate. Cloud usage charges may apply.",
   "run.cost.unavailable": "Could not load costs. Check pricing with the connected cloud.",
+  "run.cost.loading": "Checking costs…",
+  "run.cost.retry": "Reload costs",
   "installStore.moduleTitle": "Choose a configuration",
   "installStore.moduleHint": "Choose the configuration to use.",
   "installStore.name": "Internal name",

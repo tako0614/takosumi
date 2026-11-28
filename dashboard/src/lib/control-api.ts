@@ -3443,10 +3443,12 @@ export async function getRunLogs(
  */
 export async function getRunCostInfo(
   id: string,
-  options: Pick<RequestOpts, "isCurrent"> = {},
+  options: ControlReadScope = {},
 ): Promise<RunCostInfo> {
-  const body = await controlFetch<{ cost: RunCostInfo }>(
-    `${BASE}/runs/${encodeURIComponent(id)}/cost`, { ...options, reuseRecentSharedAuthProbe: true },
+  const body = await withControlDeadline("Run cost read", options, (scope) =>
+    controlFetch<{ cost: RunCostInfo }>(
+      `${BASE}/runs/${encodeURIComponent(id)}/cost`, { ...scope, reuseRecentSharedAuthProbe: true },
+    ),
   );
   return body.cost;
 }
