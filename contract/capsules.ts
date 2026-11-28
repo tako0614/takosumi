@@ -223,6 +223,10 @@ export interface Capsule {
    * of public reads.
    */
   readonly autoUpdateAttemptSourceSnapshotId?: string;
+  /** Internal Plan reserved by the exact active automatic-update attempt. */
+  readonly autoUpdateAttemptPlanRunId?: string | null;
+  /** Internal opt-out revision that invalidates pending source observations. */
+  readonly autoUpdateRevision?: string;
   /**
    * Host-reserved public origin for this Capsule's Worker.
    *
@@ -324,6 +328,8 @@ export type PublicCapsule = Omit<
   | "storageRoot"
   | "currentOutputId"
   | "autoUpdateAttemptSourceSnapshotId"
+  | "autoUpdateAttemptPlanRunId"
+  | "autoUpdateRevision"
   | "installingPrincipalId"
   | "publicOriginReservation"
   | "uninstall"

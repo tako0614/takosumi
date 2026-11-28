@@ -352,6 +352,16 @@ import {
   storeRunManagementAuthority,
   restoreRunCreationIdentityMatches,
   publicStoredRun,
+  readSourceSyncAutoUpdateTargets,
+  sourceSyncAutoUpdateTarget,
+  assertSourceSyncPlanAdmission,
+  sourceSyncPlanPreparationDigest,
+  storePreparedPlan,
+  storedSourceSyncPlanPreparation,
+  sourceSyncPlanAdmissionMatches,
+  type SourceSyncPlanAdmission,
+  type SourceSyncPlanPreparation,
+  type SourceSyncAutoUpdateTarget,
   capsuleWithoutOwnership,
   capsuleWithOwnershipForAdmission,
   storeSourceSyncRun,
@@ -2133,8 +2143,8 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
           run.workspaceId,
           expectedWorkspaceManagementAuthority,
         );
-        storedRun = storeRunManagementAuthority(
-          run,
+        storedRun = storePreparedPlan(
+          input,
           expectedWorkspaceManagementAuthority,
         );
         if (run.capsuleId) {
@@ -2186,6 +2196,11 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
                 : Number(row.executionAuthorityEpoch),
               input.expectedCapsulePlanAuthority,
             );
+          }
+          if (input.sourceSyncPlan) {
+            const reader = new SqlOpenTofuControlStore({ client: transaction });
+            const latest = await reader.getLatestSourceSnapshotForLane(input.sourceSyncPlan.snapshot);
+            assertSourceSyncPlanAdmission(capsule, run, input.sourceSyncPlan, latest?.id);
           }
           if (!appPlanAdmission(pgCapsuleForAppAdmission(capsule, row), run)) {
             throw new CapsulePlanCreationFenceConflictError(run.capsuleId);
@@ -2239,7 +2254,8 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
             currentRun,
             currentInputs,
             input,
-          )
+          ) && (!input.sourceSyncPlan ||
+            sourceSyncPlanPreparationDigest(parsedCurrentRun, input.sourceSyncPlan.sourceSyncRunId) === run.executionInputsDigest)
         ) {
           return {
             status: "existing" as const,
@@ -2266,6 +2282,10 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
     return coerceRunRowStatus(
       run && isPlanRunRecord(run) ? publicStoredRun(run) : undefined,
     );
+  }
+
+  async getSourceSyncPlanPreparation(planRunId: string): Promise<SourceSyncPlanPreparation | undefined> {
+    return storedSourceSyncPlanPreparation(await this.#getRun<StoredRunRecord>(planRunId, RUN_KINDS_PLAN));
   }
 
   async getPlanRunsByIds(ids: readonly string[]): Promise<readonly PlanRun[]> {
@@ -3090,6 +3110,7 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
               readonly workspaceId: string;
               readonly status: string;
               readonly currentStateVersionId: string | null;
+              readonly executionAuthorityEpoch: number;
             }>(
               `select ${PG_CAPSULE_ADMISSION_JSON} as "capsuleJson",
                       owner_account_id as "ownerAccountId",
@@ -3098,7 +3119,8 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
                       management_epoch as "managementEpoch",
                       space_id as "workspaceId",
                       status,
-                      current_state_version_id as "currentStateVersionId"
+                      current_state_version_id as "currentStateVersionId",
+                      execution_authority_epoch as "executionAuthorityEpoch"
                  from takosumi_capsules where id = $1 for update`,
               [observedCapsuleId],
             );
@@ -3145,6 +3167,17 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
             let plan: PlanRun | undefined;
             if (isPlanRunRecord(current)) {
               plan = current;
+              if (input.setLeaseToken !== undefined && current.status === "queued" && current.startedAt === undefined) {
+                const stored = storedSourceSyncPlanPreparation(current);
+                if (stored) {
+                  const reader = new SqlOpenTofuControlStore({ client: transaction });
+                  const latest = await reader.getLatestSourceSnapshotForLane(stored.admission.snapshot);
+                  if (!sourceSyncPlanAdmissionMatches(capsule, stored.admission, latest?.id, current.id) ||
+                      Number(capsuleRows.rows[0]?.executionAuthorityEpoch) !== stored.admission.target.executionAuthorityEpoch) {
+                    return undefined;
+                  }
+                }
+              }
             } else if (isApplyRunRecord(current)) {
               const planRows = await transaction.query<{ readonly runJson: unknown }>(
                 `select run_json as "runJson" from takosumi_runs where id = $1 and kind in ('plan', 'destroy_plan', 'drift_check') for update`,
@@ -3260,11 +3293,12 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
 
         // Take only this Source owner's Capsule lock before its Run lock,
         // matching transfer admission order while keeping other apps independent.
-        const lockedCapsules = await pgLockSourceSyncSettlementCapsules(
+        const lockedCapsuleRows = await pgLockSourceSyncSettlementCapsules(
           transaction,
           input.terminalRun.workspaceId,
           input.terminalRun.sourceId,
         );
+        const lockedCapsules = lockedCapsuleRows.map(({ capsule }) => capsule);
 
         // The locked reread preserves same-lease heartbeat semantics and
         // observes a takeover that won the row lock as an ordinary CAS loss.
@@ -3382,7 +3416,7 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
         if (
           !sourceSyncSettlementCensusMatches(
             observation.capsules,
-            currentCapsules,
+            currentCapsules.map(({ capsule }) => capsule),
           )
         ) {
           throw new SourceSyncSettlementConflictError();
@@ -3405,12 +3439,17 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
         if (!readsMatch) throw new SourceSyncSettlementConflictError();
 
         const committedRun = publicStoredRun(terminalRun);
+        const changedIds = new Set(observation.changes.map(({ capsule }) => capsule.id));
+        const targets = terminalRun.intent === "manual_plan" ? [] :
+          lockedCapsuleRows.flatMap(({ capsule, target }) =>
+            target && changedIds.has(capsule.id) ? [target] : []);
         const terminalCommitted = await pgUpdateTerminalRunWithLease(
           db,
           RUN_KIND_SOURCE_SYNC,
           [RUN_KIND_SOURCE_SYNC],
           committedRun,
           input.leaseToken,
+          targets,
         );
         if (!terminalCommitted) return { won: false as const };
         if (reusableRow) {
@@ -3694,6 +3733,13 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
   async getSourceSyncRun(id: string): Promise<SourceSyncRun | undefined> {
     const run = await this.#getRun<StoredRunRecord>(id, RUN_KIND_SOURCE_SYNC);
     return run && isSourceSyncRunRecord(run) ? publicStoredRun(run) : undefined;
+  }
+
+  async getSourceSyncAutoUpdateTargets(run: SourceSyncRun): Promise<readonly SourceSyncAutoUpdateTarget[]> {
+    return readSourceSyncAutoUpdateTargets(
+      await this.#getRun<StoredRunRecord>(run.id, RUN_KIND_SOURCE_SYNC),
+      run,
+    );
   }
 
   async putCompatibilityCheckRun(run: Run): Promise<Run> {
@@ -8411,6 +8457,12 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
             expectedCompatibilityReport,
             expectedCompatibilityStatus,
             claimNotAlreadyApplied,
+            input.mutation.kind === "auto-update-claim" && input.mutation.sourceSyncPlan
+              ? pgSourceSyncClaimWhere(db, input.mutation.sourceSyncPlan)
+              : undefined,
+            input.mutation.kind === "auto-update-retire"
+              ? sql`${pgSchema.capsules.capsuleJson} ->> 'autoUpdateAttemptPlanRunId' = ${input.mutation.planRunId}`
+              : undefined,
           ),
         )
         .returning({ json: pgSchema.capsules.capsuleJson });
@@ -13161,6 +13213,14 @@ function runJsonPreservingManagementAuthority(
       ${pgSchema.runs.runJson} -> 'workspaceManagementAuthority'
     )
     ELSE '{}'::jsonb
+  END || CASE
+    WHEN ${pgSchema.runs.runJson} ? 'sourceSyncAutoUpdateTargets'
+    THEN jsonb_build_object('sourceSyncAutoUpdateTargets', ${pgSchema.runs.runJson} -> 'sourceSyncAutoUpdateTargets')
+    ELSE '{}'::jsonb
+  END || CASE
+    WHEN ${pgSchema.runs.runJson} ? 'sourceSyncPlanPreparation'
+    THEN jsonb_build_object('sourceSyncPlanPreparation', ${pgSchema.runs.runJson} -> 'sourceSyncPlanPreparation')
+    ELSE '{}'::jsonb
   END`;
 }
 
@@ -13315,8 +13375,10 @@ async function pgUpdateTerminalRunWithLease(
   allowedKinds: readonly string[],
   run: PlanRun | ApplyRun | SourceSyncRun | Run,
   leaseToken: string,
+  autoUpdateTargets?: readonly SourceSyncAutoUpdateTarget[],
 ): Promise<boolean> {
   const publicRun = publicStoredRun(run as StoredRunRecord);
+  const runJson = runJsonPreservingManagementAuthority(publicRun);
   const values = {
     kind,
     workspaceId: publicRun.workspaceId,
@@ -13329,7 +13391,9 @@ async function pgUpdateTerminalRunWithLease(
     runJson: kind === "plan" || kind === "destroy_plan" || kind === "drift_check" ||
         kind === "apply" || kind === "destroy_apply"
       ? runJsonPreservingAuditEvents(publicRun as PlanRun | ApplyRun)
-      : runJsonPreservingManagementAuthority(publicRun as StoredRunRecord),
+      : autoUpdateTargets?.length
+        ? sql`${runJson} || jsonb_build_object('sourceSyncAutoUpdateTargets', ${JSON.stringify(autoUpdateTargets)}::jsonb)`
+        : runJson,
   };
   const rows = await db
     .update(pgSchema.runs)
@@ -13428,7 +13492,36 @@ async function pgMergeSourceSyncCursor(
     );
 }
 
-interface PgSourceSyncSettlementCapsuleRow extends Record<string, unknown> {
+function pgSourceSyncClaimWhere(db: PgRemoteDatabase<typeof pgSchema>, admission: SourceSyncPlanAdmission) {
+  const { snapshot, target } = admission;
+  const capsules = pgSchema.capsules;
+  const snapshots = pgSchema.sourceSnapshots;
+  const latest = db.select({ id: snapshots.id }).from(snapshots)
+    .where(and(
+      eq(snapshots.sourceId, snapshot.sourceId),
+      sql`${snapshots.snapshotJson} ->> 'workspaceId' = ${snapshot.workspaceId}`,
+      sql`${snapshots.snapshotJson} ->> 'url' = ${snapshot.url}`,
+      sql`${snapshots.snapshotJson} ->> 'ref' = ${snapshot.ref}`,
+      sql`${snapshots.snapshotJson} ->> 'path' = ${snapshot.path}`,
+    )).orderBy(desc(snapshots.fetchedAt), desc(snapshots.id)).limit(1);
+  const owner = target.appAuthority;
+  return and(
+    eq(capsules.workspaceId, snapshot.workspaceId),
+    eq(capsules.sourceId, snapshot.sourceId),
+    eq(capsules.installConfigId, target.installConfigId),
+    sql`${capsules.capsuleJson} ->> 'autoUpdateRevision' IS NOT DISTINCT FROM ${target.autoUpdateRevision}`,
+    sql`(${latest}) = ${snapshot.id}`,
+    owner.kind === "legacy" ? isNull(capsules.ownerAccountId) : and(
+      eq(capsules.ownerAccountId, owner.ownerAccountId),
+      eq(capsules.ownershipEpoch, owner.ownershipEpoch),
+      eq(capsules.managementState, "active"),
+      eq(capsules.managementEpoch, owner.managementEpoch),
+    ),
+  );
+}
+
+interface PgSourceSyncSettlementCapsuleRow extends Record<string, unknown>, PgCapsuleAdmissionOwnershipRow {
+  readonly executionAuthorityEpoch: number | string | null;
   readonly id: string;
   readonly workspaceId: string;
   readonly projectId: string;
@@ -13455,7 +13548,10 @@ async function pgLockSourceSyncSettlementCapsules(
   transaction: SqlTransaction,
   workspaceId: string,
   sourceId: string,
-): Promise<readonly Capsule[]> {
+): Promise<readonly {
+  readonly capsule: Capsule;
+  readonly target: SourceSyncAutoUpdateTarget | undefined;
+}[]> {
   const rows = await transaction.query<PgSourceSyncSettlementCapsuleRow>(
     `select id,
             space_id as "workspaceId",
@@ -13465,6 +13561,11 @@ async function pgLockSourceSyncSettlementCapsules(
             source_id as "sourceId",
             install_config_id as "installConfigId",
             current_state_version_id as "currentStateVersionId",
+            execution_authority_epoch as "executionAuthorityEpoch",
+            owner_account_id as "ownerAccountId",
+            ownership_epoch as "ownershipEpoch",
+            management_state as "managementState",
+            management_epoch as "managementEpoch",
             status,
             installation_json as "capsuleJson",
             created_at as "createdAt",
@@ -13505,7 +13606,13 @@ async function pgLockSourceSyncSettlementCapsules(
     ) {
       throw new SourceSyncSettlementConflictError();
     }
-    return capsule;
+    return {
+      capsule,
+      target: sourceSyncAutoUpdateTarget(
+        pgCapsuleForAppAdmission(capsule, row),
+        Number(row.executionAuthorityEpoch),
+      ),
+    };
   });
 }
 

@@ -194,6 +194,9 @@ import type {
 import type {
   CommitSourceSyncSuccessInput,
   CommitSourceSyncSuccessResult,
+  SourceSyncAutoUpdateTarget,
+  SourceSyncPlanAdmission,
+  SourceSyncPlanPreparation,
   CommitRunStateInput,
   CommitRunStateResult,
   CommitRestoredStateInput,
@@ -341,6 +344,10 @@ import {
   sourceSyncRunImmutableIdentityMatches,
   sourceSyncRunStoredIdentityMatches,
   publicStoredRun,
+  readSourceSyncAutoUpdateTargets,
+  sourceSyncPlanPreparationDigest,
+  storePreparedPlan,
+  storedSourceSyncPlanPreparation,
   withoutPendingAutoApply,
   preserveStoredRunManagementAuthority,
   restoreRunCreationIdentityMatches,
@@ -3102,7 +3109,8 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
           existingRun,
           existingInputs,
           input,
-        )
+        ) && (!input.sourceSyncPlan ||
+          sourceSyncPlanPreparationDigest(rawExistingRun, input.sourceSyncPlan.sourceSyncRunId) === run.executionInputsDigest)
       ) {
         return { status: "existing", run: publicStoredRun(existingRun) };
       }
@@ -3111,8 +3119,8 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
     if (input.expectedWorkspaceManagementAuthority === undefined) {
       throw new WorkspaceManagementAdmissionConflictError(run.workspaceId);
     }
-    const persistedRun = storeRunManagementAuthority(
-      run,
+    const persistedRun = storePreparedPlan(
+      input,
       input.expectedWorkspaceManagementAuthority,
     );
     const statements = [
@@ -3130,6 +3138,8 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
               run.capsuleId,
               run.id,
               input.expectedCapsulePlanAuthority,
+              input.sourceSyncPlan,
+              appOwnershipPhysical,
             ),
           ]
         : []),
@@ -3194,7 +3204,8 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
           currentRun,
           currentInputs,
           input,
-        )
+        ) && (!input.sourceSyncPlan ||
+          sourceSyncPlanPreparationDigest(rawCurrentRun, input.sourceSyncPlan.sourceSyncRunId) === run.executionInputsDigest)
       ) {
         return { status: "existing", run: publicStoredRun(currentRun) };
       }
@@ -3206,6 +3217,10 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
       }
       throw error;
     }
+  }
+
+  async getSourceSyncPlanPreparation(planRunId: string): Promise<SourceSyncPlanPreparation | undefined> {
+    return storedSourceSyncPlanPreparation(await this.#getRawRun<StoredRunRecord>(planRunId));
   }
 
   async getPlanRun(id: string): Promise<PlanRun | undefined> {
@@ -3639,6 +3654,20 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
         (input.kind === "plan" || input.kind === "apply")
       ? d1AppClaimAdmissionWhere(this.#orm, input, appOwnershipPhysical)
       : undefined;
+    const automaticPreparation = input.setLeaseToken && input.kind === "plan" &&
+        input.expectFrom.includes("queued") && (input.run as PlanRun).autoApplyRequested
+      ? await this.getSourceSyncPlanPreparation(input.id) : undefined;
+    const automaticClaim = automaticPreparation ? or(
+      ne(schema.runs.status, "queued"),
+      sql`json_extract(${schema.runs.runJson}, '$.startedAt') IS NOT NULL`,
+      and(
+        sql`json_extract(${schema.runs.runJson}, '$.sourceSyncPlanPreparation') = json(${JSON.stringify(automaticPreparation)})`,
+        sql`json_extract(${schema.runs.runJson}, '$.executionInputsDigest') = ${automaticPreparation.executionInputsDigest}`,
+        exists(this.#orm.select({ one: sql`1` }).from(schema.capsules).where(
+          d1SourceSyncCandidateWhere(this.#orm, automaticPreparation.admission, appOwnershipPhysical, input.id),
+        )),
+      ),
+    ) : undefined;
     const currentPlanBase = input.requireCurrentPlanBase !== true
       ? undefined
       : !isPlanRunRecord(candidate) || !candidate.capsuleId ||
@@ -3723,6 +3752,7 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
               : sql`json_extract(${schema.runs.runJson}, '$.startedAt') = ${input.expectStartedAt}`,
           activeWorkspace,
           appClaim,
+          automaticClaim,
           currentPlanBase,
           d1RunStoredIdentityWhere(persisted, types),
           drainSettlement !== undefined
@@ -3885,6 +3915,9 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
       sourceSnapshotsExactlyMatch(observedSnapshot, reusableSnapshot ?? snapshot)
         ? observedSnapshot
         : snapshot;
+    const persistAutoUpdateTargets = terminalRun.intent !== "manual_plan" &&
+      settlement.changes.some(({ capsule }) => capsule.autoUpdate === true);
+    const physicalAppOwnership = persistAutoUpdateTargets && await this.#v77Column("capsules", "owner_account_id");
     const statements = [
       d1SourceSyncSettlementGuardStmt(this.db, settlement.serialized),
       d1PreparedStatementFromDrizzle(
@@ -3934,6 +3967,9 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
       ...(settlement.changes.length === 0
         ? []
         : [d1BulkSourceSyncStaleCapsulesStmt(this.db, settlement.serialized)]),
+      ...(persistAutoUpdateTargets
+        ? [d1StoreSourceSyncAutoUpdateTargets(this.db, settlement.serialized, physicalAppOwnership)]
+        : []),
       ...(settlement.changes.length === 0
         ? []
         : [d1BulkSourceSyncActivityStmt(this.db, settlement.serialized)]),
@@ -4157,6 +4193,14 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
 
   async getSourceSyncRun(id: string): Promise<SourceSyncRun | undefined> {
     return await this.#getRun<SourceSyncRun>(id, [RUN_KIND_SOURCE_SYNC]);
+  }
+
+  async getSourceSyncAutoUpdateTargets(run: SourceSyncRun): Promise<readonly SourceSyncAutoUpdateTarget[]> {
+    await this.#ensureSchema();
+    const row = await d1ReadSourceSyncSettlementRunRow(this.#orm, run.id);
+    if (!row || row.type !== RUN_KIND_SOURCE_SYNC || row.status !== "succeeded" ||
+        row.workspaceId !== run.workspaceId || row.sourceId !== run.sourceId) return [];
+    return readSourceSyncAutoUpdateTargets(d1StoredRunFromD1Value(row.runJson, true), run);
   }
 
   async putCompatibilityCheckRun(run: Run): Promise<Run> {
@@ -8487,6 +8531,8 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
         ? { kind: "conflict", current }
         : { kind: "not-found" };
     }
+    const sourceSyncPlan = input.mutation.kind === "auto-update-claim" ? input.mutation.sourceSyncPlan : undefined;
+    const physicalSourceSyncOwnership = sourceSyncPlan !== undefined && await this.#v77Column("capsules", "owner_account_id");
     const patch = capsuleLifecycleMutationPatch(
       input.mutation,
       input.updatedAt,
@@ -8601,6 +8647,10 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
           input.mutation.kind === "auto-update-claim"
             ? sql`COALESCE(json_extract(${schema.capsules.recordJson}, '$.autoUpdateAttemptSourceSnapshotId'), '') <> ${input.mutation.sourceSnapshotId}`
             : sql`true`,
+          input.mutation.kind === "auto-update-retire"
+            ? sql`json_extract(${schema.capsules.recordJson}, '$.autoUpdateAttemptPlanRunId') = ${input.mutation.planRunId}`
+            : undefined,
+          sourceSyncPlan ? d1SourceSyncCandidateWhere(this.#orm, sourceSyncPlan, physicalSourceSyncOwnership) : undefined,
           workspaceManagementAuthority,
         ),
       )
@@ -13130,6 +13180,46 @@ function d1BulkSourceSyncStaleCapsulesStmt(
   );
 }
 
+/** Capture app authority from the same rows changed by the guarded settlement batch. */
+function d1StoreSourceSyncAutoUpdateTargets(
+  db: D1Database,
+  serialized: string,
+  physicalAppOwnership: boolean,
+): D1PreparedStatement {
+  const owner = physicalAppOwnership ? `CASE WHEN c.owner_account_id IS NULL THEN
+      json_object('kind', 'legacy')
+    ELSE json_object('kind', 'owned', 'ownerAccountId', c.owner_account_id,
+      'ownershipEpoch', c.ownership_epoch, 'managementEpoch', c.management_epoch,
+      'managementState', c.management_state) END` : "json_object('kind', 'legacy')";
+  const activeApp = physicalAppOwnership ? `c.owner_account_id IS NULL OR (
+      length(trim(c.owner_account_id)) > 0 AND c.management_state = 'active'
+      AND c.ownership_epoch >= 0 AND c.management_epoch >= 0
+    )` : "1";
+  return d1SourceSyncSettlementPreparedStatement(db, `
+WITH envelope AS (SELECT ${D1_SOURCE_SYNC_SETTLEMENT_BIND_MARKER} AS payload)
+UPDATE runs AS r
+SET run_json = json_set(r.run_json, '$.sourceSyncAutoUpdateTargets', json((
+  SELECT json_group_array(json_object(
+    'capsuleId', c.id,
+    'installConfigId', c.install_config_id,
+    'autoUpdateRevision', json_extract(c.record_json, '$.autoUpdateRevision'),
+    'currentStateGeneration', c.current_state_generation,
+    'currentStateVersionId', c.current_state_version_id,
+    'executionAuthorityEpoch', c.execution_authority_epoch,
+    'appAuthority', json(${owner})
+  ))
+  FROM json_each(envelope.payload, '$.changes') AS ch
+  JOIN capsules AS c ON c.id = json_extract(ch.value, '$.id')
+  WHERE c.space_id = r.space_id AND c.status = 'stale'
+    AND json_type(c.record_json, '$.autoUpdate') = 'true'
+    AND c.execution_authority_epoch >= 1
+    AND (${activeApp})
+)))
+FROM envelope
+WHERE r.id = json_extract(envelope.payload, '$.terminalRun.id')
+  AND r.type = 'source_sync' AND r.status = 'succeeded'`, serialized);
+}
+
 const D1_BULK_SOURCE_SYNC_ACTIVITY_SQL = `
 WITH envelope AS (
   SELECT ${D1_SOURCE_SYNC_SETTLEMENT_BIND_MARKER} AS payload
@@ -13918,6 +14008,8 @@ function d1CapsulePlanCreationFenceGuardStmt(
   capsuleId: string,
   planRunId: string,
   expected: CapsulePlanCreationFence,
+  sourceSyncPlan?: SourceSyncPlanAdmission,
+  physicalAppOwnership = false,
 ) {
   const expectedCapsule = orm
     .select({ one: sql`1` })
@@ -13925,6 +14017,9 @@ function d1CapsulePlanCreationFenceGuardStmt(
     .where(
       and(
         eq(schema.capsules.id, capsuleId),
+        sourceSyncPlan
+          ? d1SourceSyncCandidateWhere(orm, sourceSyncPlan, physicalAppOwnership, planRunId)
+          : undefined,
         eq(schema.capsules.installConfigId, expected.installConfigId),
         eq(
           schema.capsules.executionAuthorityEpoch,
@@ -13948,6 +14043,49 @@ function d1CapsulePlanCreationFenceGuardStmt(
       .select(d1InvalidCapsuleGuardRow(capsuleId))
       .from(sql`(select 1) as configuration_plan_guard_source`)
       .where(and(notExists(expectedCapsule), notExists(existingRun))),
+  );
+}
+
+function d1SourceSyncCandidateWhere(
+  orm: DrizzleD1Database<typeof schema>,
+  admission: SourceSyncPlanAdmission,
+  physicalAppOwnership: boolean,
+  planRunId?: string,
+) {
+  const { snapshot, target } = admission;
+  const latest = orm.select({ id: schema.sourceSnapshots.id }).from(schema.sourceSnapshots)
+    .where(and(
+      eq(schema.sourceSnapshots.sourceId, snapshot.sourceId),
+      sql`json_extract(${schema.sourceSnapshots.recordJson}, '$.workspaceId') = ${snapshot.workspaceId}`,
+      sql`json_extract(${schema.sourceSnapshots.recordJson}, '$.url') = ${snapshot.url}`,
+      sql`json_extract(${schema.sourceSnapshots.recordJson}, '$.ref') = ${snapshot.ref}`,
+      sql`json_extract(${schema.sourceSnapshots.recordJson}, '$.path') = ${snapshot.path}`,
+    )).orderBy(desc(schema.sourceSnapshots.fetchedAt), desc(schema.sourceSnapshots.id)).limit(1);
+  const capsules = schema.capsules;
+  const owner = target.appAuthority;
+  return and(
+    eq(capsules.id, target.capsuleId),
+    eq(capsules.workspaceId, snapshot.workspaceId),
+    eq(capsules.sourceId, snapshot.sourceId),
+    eq(capsules.installConfigId, target.installConfigId),
+    eq(capsules.executionAuthorityEpoch, target.executionAuthorityEpoch),
+    eq(capsules.currentStateGeneration, target.currentStateGeneration),
+    sql`${capsules.currentStateVersionId} IS ${target.currentStateVersionId}`,
+    eq(capsules.status, "stale"),
+    sql`json_type(${capsules.recordJson}, '$.autoUpdate') = 'true'`,
+    sql`json_extract(${capsules.recordJson}, '$.autoUpdateRevision') IS ${target.autoUpdateRevision}`,
+    sql`(${latest}) = ${snapshot.id}`,
+    planRunId === undefined ? undefined : and(
+      sql`json_extract(${capsules.recordJson}, '$.autoUpdateAttemptSourceSnapshotId') = ${snapshot.id}`,
+      sql`json_extract(${capsules.recordJson}, '$.autoUpdateAttemptPlanRunId') = ${planRunId}`,
+    ),
+    !physicalAppOwnership ? sql`${owner.kind === "legacy" ? 1 : 0}` :
+      owner.kind === "legacy" ? isNull(capsules.ownerAccountId) : and(
+        eq(capsules.ownerAccountId, owner.ownerAccountId),
+        eq(capsules.ownershipEpoch, owner.ownershipEpoch),
+        eq(capsules.managementState, "active"),
+        eq(capsules.managementEpoch, owner.managementEpoch),
+      ),
   );
 }
 
@@ -14664,7 +14802,7 @@ function d1RunJsonPreservingAuthority(
   }
   const publicRun = publicStoredRun(run);
   const serialized = JSON.stringify(publicRun);
-  return sql`CASE
+  const withAuthority = sql`CASE
     WHEN json_valid(${schema.runs.runJson}) = 1 THEN CASE
       WHEN json_type(${schema.runs.runJson}, '$.workspaceManagementAuthority') IS NULL
         THEN json(${serialized})
@@ -14675,6 +14813,14 @@ function d1RunJsonPreservingAuthority(
       )
     END
     ELSE json(${serialized})
+  END`;
+  // Keep the exact witness object, including intentional nulls inside it.
+  return sql`CASE
+    WHEN json_valid(${schema.runs.runJson}) = 1 AND
+      json_type(${schema.runs.runJson}, '$.sourceSyncPlanPreparation') = 'object'
+    THEN json_set(${withAuthority}, '$.sourceSyncPlanPreparation',
+      json_extract(${schema.runs.runJson}, '$.sourceSyncPlanPreparation'))
+    ELSE ${withAuthority}
   END`;
 }
 
@@ -14707,7 +14853,7 @@ function d1SourceSyncRunJsonPreservingAuthority(run: SourceSyncRun): SQL {
   const publicRun = publicStoredRun(run);
   const serialized = JSON.stringify(publicRun);
   const runJson = schema.runs.runJson;
-  return sql`CASE
+  const withAuthority = sql`CASE
     WHEN json_valid(${runJson}) = 1 THEN CASE
       WHEN json_type(${runJson}, '$.workspaceManagementAuthority') IS NOT NULL
         THEN json_set(
@@ -14737,6 +14883,11 @@ function d1SourceSyncRunJsonPreservingAuthority(run: SourceSyncRun): SQL {
     END
     ELSE json(${serialized})
   END`;
+  return sql`json_patch(${withAuthority}, CASE
+    WHEN json_type(${runJson}, '$.sourceSyncAutoUpdateTargets') = 'array'
+    THEN json_object('sourceSyncAutoUpdateTargets', json_extract(${runJson}, '$.sourceSyncAutoUpdateTargets'))
+    ELSE '{}'
+  END)`;
 }
 
 /**

@@ -237,6 +237,8 @@ import {
   WorkspaceManagementAdmissionConflictError,
   PlanRunPreparationConflictError,
   planRunPreparationExactlyMatches,
+  type SourceSyncPlanAdmission,
+  sourceSyncPlanAdmissionMatches,
   assertWorkspaceFreezeExpectation,
   assertWorkspaceManagementAuthorityInput,
   runCanCancelDuringDrain,
@@ -2693,6 +2695,7 @@ export class RunEngine {
     const preparation = {
       run: planRun,
       inputs: storedPlanRunInputs,
+      ...(internal.sourceSyncPlan ? { sourceSyncPlan: internal.sourceSyncPlan } : {}),
       ...(expectedWorkspaceManagementAuthority
         ? { expectedWorkspaceManagementAuthority }
         : {}),
@@ -2734,6 +2737,11 @@ export class RunEngine {
       if (!planRunPreparationExactlyMatches(storedRun, storedInputs, preparation) ||
           stableStringify(storedRun) !== stableStringify(planRun) ||
           stableStringify(storedAuthority) !== stableStringify(expectedWorkspaceManagementAuthority)) throw error;
+      if (internal.sourceSyncPlan) {
+        const witness = await this.#store.getSourceSyncPlanPreparation(planRun.id);
+        if (witness?.executionInputsDigest !== planRun.executionInputsDigest ||
+            stableStringify(witness?.admission) !== stableStringify(internal.sourceSyncPlan)) throw error;
+      }
       prepared = { status: "existing" as const, run: storedRun };
     }
     planRun = prepared.run;
@@ -2809,6 +2817,69 @@ export class RunEngine {
       return { planRun: publicPlanRun(dispatched ?? planRun) };
     }
     return { planRun: publicPlanRun(planRun) };
+  }
+
+  /** Redispatch only a queued Plan sealed by this SourceSync's original preparation. */
+  async resumePreparedSourceSyncPlan(input: {
+    readonly sourceSyncPlan: SourceSyncPlanAdmission;
+    readonly planRunId: string;
+    readonly expectedWorkspaceManagementAuthority: WorkspaceManagementAuthority;
+  }): Promise<boolean> {
+    const { planRunId, sourceSyncPlan, expectedWorkspaceManagementAuthority } = input;
+    const planRun = await this.#store.getPlanRun(planRunId);
+    if (!planRun) return false;
+    if (planRun.status !== "queued") return true;
+    const { snapshot, target } = sourceSyncPlan;
+    const owner = target.appAuthority;
+    const stored = await this.#store.getSourceSyncPlanPreparation(planRunId);
+    const storedAuthority = await this.#store.getRunManagementAuthority({
+      id: planRunId, workspaceId: snapshot.workspaceId, kind: "plan",
+    });
+    if (!stored || stored.executionInputsDigest !== planRun.executionInputsDigest ||
+        stableStringify(stored.admission) !== stableStringify(sourceSyncPlan) ||
+        planRun.workspaceId !== snapshot.workspaceId ||
+        planRun.capsuleId !== target.capsuleId || planRun.sourceSnapshotId !== snapshot.id ||
+        planRun.operation !== "update" || planRun.autoApplyRequested !== true ||
+        planRun.origin?.kind !== "revision" || planRun.origin.ref !== snapshot.ref ||
+        planRun.capsuleExecutionAuthorityEpoch !== target.executionAuthorityEpoch ||
+        planRun.capsuleCurrentStateVersionId !== target.currentStateVersionId ||
+        planRun.baseStateGeneration !== target.currentStateGeneration ||
+        planRun.createdBy !== (owner.kind === "owned" ? owner.ownerAccountId : "system:auto-update") ||
+        planRun.ownershipEpoch !== (owner.kind === "owned" ? owner.ownershipEpoch : undefined) ||
+        planRun.appManagementEpoch !== (owner.kind === "owned" ? owner.managementEpoch : undefined) ||
+        storedAuthority?.workspaceId !== expectedWorkspaceManagementAuthority.workspaceId ||
+        storedAuthority.managementEpoch !== expectedWorkspaceManagementAuthority.managementEpoch) {
+      throw new PlanRunPreparationConflictError(planRunId);
+    }
+    await this.#requirePreparedPlanRunInputs(planRun);
+    const profile = await this.#requireRunnerProfile(planRun.runnerProfileId);
+    const stale = await this.#staleQueuedSourceSyncPlan(planRun);
+    if (stale) {
+      await this.#failUnclaimedPlanRun(planRun, stale);
+    } else {
+      await this.#dispatchPreparedPlanRun({ planRun, profile });
+    }
+    return true;
+  }
+
+  async #staleQueuedSourceSyncPlan(planRun: PlanRun): Promise<Error | undefined> {
+    if (planRun.status !== "queued" || planRun.startedAt !== undefined || !planRun.autoApplyRequested) return undefined;
+    const stored = await this.#store.getSourceSyncPlanPreparation(planRun.id);
+    if (!stored) return undefined;
+    const { admission } = stored;
+    const [capsule, latest, epoch] = await Promise.all([
+      this.#store.getCapsule(admission.target.capsuleId),
+      this.#store.getLatestSourceSnapshotForLane(admission.snapshot),
+      this.#store.getCapsuleExecutionAuthorityEpoch(admission.target.capsuleId),
+    ]);
+    if (stored.executionInputsDigest === planRun.executionInputsDigest &&
+        epoch === admission.target.executionAuthorityEpoch &&
+        sourceSyncPlanAdmissionMatches(capsule, admission, latest?.id, planRun.id)) return undefined;
+    return new OpenTofuControllerError(
+      "failed_precondition",
+      "The app or source changed before its automatic Plan started.",
+      { reason: "automatic_source_plan_superseded" },
+    );
   }
 
   async createCapsulePlan(
@@ -3494,6 +3565,7 @@ export class RunEngine {
         ...(destroyConnectionRecovery ? { destroyConnectionRecovery } : {}),
         ...(destroyReceiptBindingProof ? { destroyReceiptBindingProof } : {}),
         ...(internal.planRunId ? { planRunId: internal.planRunId } : {}),
+        ...(internal.sourceSyncPlan ? { sourceSyncPlan: internal.sourceSyncPlan } : {}),
         baseStateGeneration,
         ...(compatibilityReport
           ? { compatibilityReportId: compatibilityReport.id }
@@ -6201,6 +6273,8 @@ export class RunEngine {
     if (!this.#shouldProcessRun(planRun.status, planRun.heartbeatAt)) {
       return await this.#continuePendingAutoApply(planRun);
     }
+    const stale = await this.#staleQueuedSourceSyncPlan(planRun);
+    if (stale) return (await this.#failUnclaimedPlanRun(planRun, stale)).run;
     let inputs: PlanRunInputs;
     try {
       inputs = await this.#requirePreparedPlanRunInputs(planRun);
@@ -6242,6 +6316,8 @@ export class RunEngine {
     const claim = await this.#markPlanRunning(planRun);
     const claimMs = finiteElapsedMs(claimStartedAt, performance.now());
     if (!claim.won) {
+      const stale = await this.#staleQueuedSourceSyncPlan(claim.run);
+      if (stale) return (await this.#failUnclaimedPlanRun(claim.run, stale)).run;
       // A sibling consumer already claimed this run (or a cancel won the row).
       // Never replay the Plan; the winner may have left a pending Apply.
       return await this.#continuePendingAutoApply(claim.run);

@@ -930,7 +930,7 @@ test("source_sync continues stale finalization when the first auto-update gate r
   runner.onSourceSync = async () => {
     store.rejectNextWorkspaceManagementRead();
   };
-  await controller.runQueuedSourceSync(run.id);
+  await expect(controller.runQueuedSourceSync(run.id)).rejects.toThrow("transient Workspace management read failure");
 
   const finished = await store.getSourceSyncRun(run.id);
   expect(finished?.status).toBe("succeeded");

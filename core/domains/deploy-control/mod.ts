@@ -1,4 +1,4 @@
-import { capsuleWithOwnershipForAdmission } from "./store.ts";
+import { capsuleWithOwnershipForAdmission, sourceSyncAutoUpdateTarget, type SourceSyncAutoUpdateTarget, type SourceSyncPlanAdmission } from "./store.ts";
 import type { CommittedApplyReceiptCommand, CommittedApplyReceiptProbeCommand } from "./committed_apply_receipt.ts";
 /**
  * OpenTofu-native deployment-control-plane domain.
@@ -22,7 +22,6 @@ import type {
   PlanScopeSelector,
   ProviderConfigurationsEnvelope,
 } from "takosumi-contract";
-import { appRunAuthority } from "./app_run_admission.ts";
 import type {
   ApplyExpectedGuard,
   ApplyRun,
@@ -125,12 +124,14 @@ import type {
   SourceSyncRun,
 } from "takosumi-contract/sources";
 import type { PageParams } from "takosumi-contract/pagination";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest, stableStringify } from "../../adapters/source/digest.ts";
 import { log } from "../../shared/log.ts";
 import {
   capsuleLifecycleExpected,
   InMemoryOpenTofuControlStore,
   CapsuleStateVersionGuardConflict,
+  CapsulePlanCreationFenceConflictError,
+  WorkspaceManagementAdmissionConflictError,
   CapsuleStateGenerationGuardConflict,
   PlanRunPreparationConflictError,
   type OpenTofuControlStore,
@@ -142,7 +143,7 @@ import {
 } from "./store.ts";
 import type { AppListViewer } from "../app-ownership/list-visibility.ts";
 export type { CapsulePlanCreationFence } from "./store.ts";
-import { OpenTofuControllerError, requireNonEmptyString } from "./errors.ts";
+import { OpenTofuControllerError, requireNonEmptyString, structuredErrorReason } from "./errors.ts";
 import {
   type ActivityRecorder,
   NOOP_ACTIVITY_RECORDER,
@@ -333,6 +334,8 @@ export function publicCapsule(capsule: Capsule): PublicCapsule {
     storageRoot: _storageRoot,
     currentOutputId: _currentOutputId,
     autoUpdateAttemptSourceSnapshotId: _autoUpdateAttemptSourceSnapshotId,
+    autoUpdateAttemptPlanRunId: _autoUpdateAttemptPlanRunId,
+    autoUpdateRevision: _autoUpdateRevision,
     installingPrincipalId: _installingPrincipalId,
     uninstall,
     ...publicRecord
@@ -1337,6 +1340,7 @@ export interface GenericRootDispatchContext {
  * it empty.
  */
 export interface PlanRunInternalContext {
+  readonly sourceSyncPlan?: SourceSyncPlanAdmission;
   readonly rollbackInstallConfig?: PlanRun["rollbackInstallConfig"];
   readonly destroyConnectionRecovery?: PlanRun["destroyConnectionRecovery"];
   readonly capsuleContext?: PlanRunCapsuleContext;
@@ -1420,6 +1424,7 @@ export interface CreateCapsulePlanRequest {
  * carry `runGroupId`, which reads project unchanged.)
  */
 export interface CreateCapsulePlanInternal {
+  readonly sourceSyncPlan?: SourceSyncPlanAdmission;
   /** Explicit selection for new destroy Plans only; never modifies app bindings. */
   readonly destroyProviderConnectionReplacements?: readonly import("takosumi-contract/connections").DestroyProviderConnectionReplacement[];
   /** Private management authority retained from outer configuration preparation. */
@@ -2383,98 +2388,112 @@ export class OpenTofuController {
    * are recorded as Activity and never fail the source sync.
    */
   async #maybeAutoUpdateStaleCapsule(input: {
-    readonly capsule: Capsule;
+    readonly target: SourceSyncAutoUpdateTarget;
+    readonly sourceSyncRunId: string;
     readonly snapshot: SourceSnapshot;
-    /** Original SourceSync admission tuple; never recapture current state. */
     readonly expectedWorkspaceManagementAuthority: WorkspaceManagementAuthority;
   }): Promise<void> {
+    const { target, snapshot, sourceSyncRunId, expectedWorkspaceManagementAuthority } = input;
+    const planIdDigest = await stableJsonDigest([sourceSyncRunId, target.capsuleId, snapshot.id]);
+    const planRunId = `plan_auto_${planIdDigest.slice("sha256:".length)}`;
+    const sourceSyncPlan: SourceSyncPlanAdmission = {
+      sourceSyncRunId,
+      target,
+      snapshot: {
+        id: snapshot.id, workspaceId: snapshot.workspaceId, sourceId: snapshot.sourceId,
+        url: snapshot.url, ref: snapshot.ref, path: snapshot.path,
+      },
+    };
     try {
-      // Re-read: the stale patch just rewrote the row, and the opt-in /
-      // attempt marker must be judged against the current record.
-      const capsule = await this.#store.getCapsule(input.capsule.id);
-      if (
-        !capsule || capsule.autoUpdate !== true || capsule.status !== "stale" ||
-        capsule.installConfigId !== input.capsule.installConfigId ||
-        capsule.currentStateGeneration !== input.capsule.currentStateGeneration ||
-        capsule.currentStateVersionId !== input.capsule.currentStateVersionId
-      ) return;
-      if (appRunAuthority(capsuleWithOwnershipForAdmission(capsule,
-        await this.#appOwnership?.getOwnership(capsule.id))) === undefined) return;
-      if (capsule.autoUpdateAttemptSourceSnapshotId === input.snapshot.id) {
+      const capsule = await this.#store.getCapsule(target.capsuleId);
+      if (!capsule || capsule.status !== "stale" || capsule.sourceId !== snapshot.sourceId ||
+          capsule.workspaceId !== expectedWorkspaceManagementAuthority.workspaceId) return;
+      const currentTarget = sourceSyncAutoUpdateTarget(
+        capsuleWithOwnershipForAdmission(capsule, await this.#appOwnership?.getOwnership(capsule.id)),
+        await this.#store.getCapsuleExecutionAuthorityEpoch(capsule.id),
+      );
+      if (stableStringify(currentTarget ?? null) !== stableStringify(target)) return;
+      if ((await this.#store.getLatestSourceSnapshotForLane(snapshot))?.id !== snapshot.id) return;
+
+      if (capsule.autoUpdateAttemptSourceSnapshotId !== snapshot.id) {
+        const config = await this.#store.getInstallConfig(capsule.installConfigId);
+        if (!config || await this.#runEngine.readPendingRepositoryReAdoptionReceipt(capsule, config)) return;
+        const claim = await this.#store.updateCapsuleLifecycle({
+          capsuleId: capsule.id,
+          expected: capsuleLifecycleExpected(capsule, target.executionAuthorityEpoch),
+          mutation: {
+            kind: "auto-update-claim",
+            sourceSnapshotId: snapshot.id,
+            planRunId,
+            sourceSyncPlan,
+            expectedWorkspaceManagementAuthority,
+          },
+          updatedAt: new Date(this.#now()).toISOString(),
+        });
+        if (claim.kind !== "updated" && claim.kind !== "unchanged") return;
+        if (claim.capsule.autoUpdateAttemptPlanRunId !== planRunId) return;
+      } else if (capsule.autoUpdateAttemptPlanRunId !== planRunId) {
+        // A legacy marker or a different SourceSync already owns this attempt.
         return;
       }
-      const expectedWorkspaceManagementAuthority =
-        input.expectedWorkspaceManagementAuthority;
-      if (
-        expectedWorkspaceManagementAuthority.workspaceId !==
-        capsule.workspaceId
-      ) return;
-      const management = await this.#store.getWorkspaceManagement(capsule.workspaceId);
-      if (
-        management?.workspaceId !== capsule.workspaceId ||
-        management.managementState !== "active" ||
-        management.managementEpoch !==
-          expectedWorkspaceManagementAuthority.managementEpoch
-      ) return;
-      // This read avoids a known-stopped attempt. The store's atomic claim
-      // still decides admission if draining begins after this observation.
-      const epoch = await this.#store.getCapsuleExecutionAuthorityEpoch(
-        capsule.id,
-      );
-      if (epoch === undefined) return;
-      const config = await this.#store.getInstallConfig(capsule.installConfigId);
-      if (!config || await this.#runEngine.readPendingRepositoryReAdoptionReceipt(capsule, config)) return;
-      const claim = await this.#store.updateCapsuleLifecycle({
-        capsuleId: capsule.id,
-        expected: capsuleLifecycleExpected(capsule, epoch),
-        mutation: {
-          kind: "auto-update-claim",
-          sourceSnapshotId: input.snapshot.id,
-          expectedWorkspaceManagementAuthority,
-        },
-        updatedAt: new Date(this.#now()).toISOString(),
-      });
-      if (claim.kind !== "updated") return;
-      const appAuthority = appRunAuthority(capsuleWithOwnershipForAdmission(claim.capsule,
-        await this.#appOwnership?.getOwnership(claim.capsule.id)));
-      if (appAuthority === undefined) return;
+
+      if (await this.#runEngine.resumePreparedSourceSyncPlan({
+        sourceSyncPlan, planRunId, expectedWorkspaceManagementAuthority,
+      })) return;
+
+      const owner = target.appAuthority;
       await this.createCapsulePlan(
-        claim.capsule.id,
-        { actor: appAuthority.kind === "owned" ? appAuthority.ownerAccountId : "system:auto-update" },
+        capsule.id,
+        owner.kind === "owned"
+          ? { actor: owner.ownerAccountId, actorOwnershipEpoch: owner.ownershipEpoch }
+          : { actor: "system:auto-update" },
         {
+          planRunId,
+          sourceSyncPlan,
           autoApplyRequested: true,
-          sourceSnapshotId: input.snapshot.id,
+          sourceSnapshotId: snapshot.id,
           expectedWorkspaceManagementAuthority,
-          // The claim response can lag a newer Apply. Fence the observed
-          // state at Plan persistence so the old snapshot cannot use that Apply's state.
           expectedCapsulePlanAuthority: {
-            installConfigId: capsule.installConfigId,
-            executionAuthorityEpoch: epoch,
-            currentStateGeneration: capsule.currentStateGeneration,
-            currentStateVersionId: capsule.currentStateVersionId,
+            installConfigId: target.installConfigId,
+            executionAuthorityEpoch: target.executionAuthorityEpoch,
+            currentStateGeneration: target.currentStateGeneration,
+            currentStateVersionId: target.currentStateVersionId ?? undefined,
           },
-          // An automatic update moves the app to its tracked ref's new commit.
-          origin: { kind: "revision", ref: input.snapshot.ref },
+          origin: { kind: "revision", ref: snapshot.ref },
         },
       );
     } catch (error) {
+      const knownRefusal =
+        (error instanceof OpenTofuControllerError && structuredErrorReason(error) !== "capsule_plan_creation_timeout") ||
+        error instanceof CapsulePlanCreationFenceConflictError ||
+        error instanceof WorkspaceManagementAdmissionConflictError ||
+        error instanceof PlanRunPreparationConflictError;
       log.warn("service.deploy_control.auto_update_enqueue_failed", {
-        capsuleId: input.capsule.id,
-        sourceSnapshotId: input.snapshot.id,
-        error,
+        capsuleId: target.capsuleId, sourceSnapshotId: snapshot.id, error,
       });
-      await this.#activity
-        .record({
-          workspaceId: input.capsule.workspaceId,
-          action: "capsule.auto_update_failed",
-          targetType: "capsule",
-          targetId: input.capsule.id,
-          metadata: {
-            sourceSnapshotId: input.snapshot.id,
-            message: error instanceof Error ? error.message : String(error),
-          },
-        })
-        .catch(() => {});
+      // A transport may have lost the claim, Plan, or dispatch acknowledgement.
+      // Leave the id reserved and let the same SourceSync delivery resume it.
+      if (!knownRefusal) throw error;
+      const current = await this.#store.getCapsule(target.capsuleId);
+      if (current?.autoUpdateAttemptPlanRunId !== planRunId ||
+          await this.#store.getPlanRun(planRunId) !== undefined) return;
+      const retired = await this.#store.updateCapsuleLifecycle({
+        capsuleId: current.id,
+        expected: capsuleLifecycleExpected(current, target.executionAuthorityEpoch),
+        mutation: { kind: "auto-update-retire", planRunId, expectedWorkspaceManagementAuthority },
+        updatedAt: new Date(this.#now()).toISOString(),
+      });
+      if (retired.kind !== "updated") return;
+      await this.#activity.record({
+        workspaceId: snapshot.workspaceId,
+        action: "capsule.auto_update_failed",
+        targetType: "capsule",
+        targetId: target.capsuleId,
+        metadata: {
+          sourceSnapshotId: snapshot.id,
+          message: error instanceof Error ? error.message : String(error),
+        },
+      }).catch(() => {});
     }
   }
 
