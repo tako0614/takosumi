@@ -1133,7 +1133,8 @@ export async function retryCapsuleInterfaceMaterializationFailure(
 ): Promise<CapsuleInterfaceMaterializationRetryReceipt | undefined> {
   let response: { readonly retry?: CapsuleInterfaceMaterializationRetryReceipt } | undefined;
   try {
-    response = await controlFetch<typeof response>(
+    response = await submitBoundedControlWrite<typeof response>(
+      "Screen retry",
       `${BASE}/capsules/${encodeURIComponent(capsuleId)}/interface-materialization-failures/${encodeURIComponent(intentId)}/retries`,
       {
         ...scope,
