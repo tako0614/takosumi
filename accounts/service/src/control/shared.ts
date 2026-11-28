@@ -215,6 +215,8 @@ type PublicCapsuleInput = PublicCapsule &
       Capsule,
       | "currentOutputId"
       | "autoUpdateAttemptSourceSnapshotId"
+      | "autoUpdateAttemptPlanRunId"
+      | "autoUpdateRevision"
       | "installingPrincipalId"
       | "ownerAccountId"
       | "ownershipEpoch"
@@ -232,6 +234,8 @@ export function publicCapsule(capsule: PublicCapsuleInput): PublicCapsule {
     delegateCapsuleId: _delegateCapsuleId,
     currentOutputId: _currentOutputId,
     autoUpdateAttemptSourceSnapshotId: _autoUpdateAttempt,
+    autoUpdateAttemptPlanRunId: _autoUpdateAttemptPlanRunId,
+    autoUpdateRevision: _autoUpdateRevision,
     installingPrincipalId: _installingPrincipalId,
     ownerAccountId: _ownerAccountId,
     ownershipEpoch: _ownershipEpoch,

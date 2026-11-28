@@ -126,7 +126,13 @@ test("Capsule GET uses the App name for a direct Git install with a generated te
   const h = await fixture({ sourceUrl: url });
   const rawName = "app-11111111-1111-4111-8111-111111111111";
   const capsule = await h.core.capsules.getCapsule(CAPSULE);
-  await h.ledger.putCapsule({ ...capsule, name: rawName });
+  await h.ledger.putCapsule({
+    ...capsule,
+    name: rawName,
+    autoUpdateAttemptSourceSnapshotId: "snap_private",
+    autoUpdateAttemptPlanRunId: "plan_private",
+    autoUpdateRevision: "revision_private",
+  });
   await h.ledger.putInstallConfig({
     ...h.seeded.installConfig,
     sourceSelector: { url, path },
@@ -138,6 +144,9 @@ test("Capsule GET uses the App name for a direct Git install with a generated te
   const body = await response.json();
   const name = { ja: "takosumi", en: "takosumi" };
   expect(body.capsule).toMatchObject({ id: CAPSULE, name: rawName, displayName: name });
+  expect(body.capsule).not.toHaveProperty("autoUpdateAttemptSourceSnapshotId");
+  expect(body.capsule).not.toHaveProperty("autoUpdateAttemptPlanRunId");
+  expect(body.capsule).not.toHaveProperty("autoUpdateRevision");
   expect((await h.app()).displayName).toEqual(name);
   expect(JSON.stringify(body)).not.toContain(path);
 

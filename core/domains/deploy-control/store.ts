@@ -42,7 +42,7 @@ import {
   workspaceBillingBindingMatches, workspaceBillingIntentMatches,
 } from "takosumi-contract";
 import { planRunAwaitsApproval } from "./projection_run.ts";
-import { appApplyAdmission, appClaimAdmission, appPlanAdmission, planApprovalBaseMatches } from "./app_run_admission.ts";
+import { appApplyAdmission, appClaimAdmission, appPlanAdmission, appRunAuthority, planApprovalBaseMatches } from "./app_run_admission.ts";
 import {
   assertRecoveryCommitCandidate,
   exactRecoveryReplay,
@@ -997,9 +997,16 @@ export type DeleteSourceWithActivityResult =
  * representation (possibly sealed); the Run's `executionInputsDigest` pins
  * the canonical plaintext bundle.
  */
+export interface SourceSyncPlanAdmission {
+  readonly sourceSyncRunId: string;
+  readonly target: SourceSyncAutoUpdateTarget;
+  readonly snapshot: Pick<SourceSnapshot, "id" | "workspaceId" | "sourceId" | "url" | "ref" | "path">;
+}
+
 export interface PreparePlanRunInput {
   readonly run: PlanRun;
   readonly inputs: PlanRunInputs;
+  readonly sourceSyncPlan?: SourceSyncPlanAdmission;
   /**
    * Optional exact Capsule authority fence for a configuration Plan.  The
    * store validates this in the same transaction that publishes the Run row;
@@ -1300,6 +1307,19 @@ export function assertPlanRunPreparation(input: PreparePlanRunInput): void {
   }
   if (input.inputs.planRunId !== input.run.id) {
     throw new TypeError("PlanRunInputs must reference the prepared PlanRun");
+  }
+  if (input.sourceSyncPlan) {
+    const { snapshot, target } = input.sourceSyncPlan;
+    const owner = target.appAuthority;
+    if (!input.run.autoApplyRequested || input.run.capsuleId !== target.capsuleId ||
+        !input.expectedCapsulePlanAuthority || input.run.operation !== "update" ||
+        snapshot.id !== input.run.sourceSnapshotId || snapshot.workspaceId !== input.run.workspaceId ||
+        input.run.origin?.kind !== "revision" || input.run.origin.ref !== snapshot.ref ||
+        input.run.createdBy !== (owner.kind === "owned" ? owner.ownerAccountId : "system:auto-update") ||
+        input.run.ownershipEpoch !== (owner.kind === "owned" ? owner.ownershipEpoch : undefined) ||
+        input.run.appManagementEpoch !== (owner.kind === "owned" ? owner.managementEpoch : undefined)) {
+      throw new CapsulePlanCreationFenceConflictError(target.capsuleId);
+    }
   }
   if (input.run.dependencySnapshotId !== undefined) {
     throw new TypeError(
@@ -1988,11 +2008,18 @@ export type CapsuleLifecycleMutation =
   | {
       readonly kind: "auto-update-claim";
       readonly sourceSnapshotId: string;
+      readonly planRunId?: string;
+      readonly sourceSyncPlan?: SourceSyncPlanAdmission;
       /**
        * Original Workspace-management authority captured by the source
        * preparation. The auto-update marker is a new management admission,
        * so a caller must confirm that exact tuple is still active.
        */
+      readonly expectedWorkspaceManagementAuthority: WorkspaceManagementAuthority;
+    }
+  | {
+      readonly kind: "auto-update-retire";
+      readonly planRunId: string;
       readonly expectedWorkspaceManagementAuthority: WorkspaceManagementAuthority;
     }
   | {
@@ -2158,6 +2185,8 @@ export function capsuleLifecycleMutationPatch(
     | "status"
     | "autoUpdate"
     | "autoUpdateAttemptSourceSnapshotId"
+    | "autoUpdateAttemptPlanRunId"
+    | "autoUpdateRevision"
     | "compatibilityReportId"
     | "compatibilityStatus"
     | "publicOriginReservation"
@@ -2176,13 +2205,21 @@ export function capsuleLifecycleMutationPatch(
         updatedAt,
       };
     case "auto-update":
-      return { autoUpdate: mutation.enabled, updatedAt };
+      return mutation.enabled ? { autoUpdate: true, updatedAt } : {
+        autoUpdate: false,
+        autoUpdateAttemptPlanRunId: null,
+        autoUpdateRevision: crypto.randomUUID(),
+        updatedAt,
+      };
+    case "auto-update-retire":
+      return { autoUpdateAttemptPlanRunId: null, updatedAt };
     case "auto-update-claim":
       if (mutation.sourceSnapshotId.trim().length === 0) {
         throw new TypeError("sourceSnapshotId must be a non-empty string");
       }
       return {
         autoUpdateAttemptSourceSnapshotId: mutation.sourceSnapshotId,
+        ...(mutation.planRunId ? { autoUpdateAttemptPlanRunId: mutation.planRunId } : {}),
         updatedAt,
       };
     case "compatibility":
@@ -2283,7 +2320,8 @@ export function capsuleLifecycleMutationAlreadyApplied(
   if (
     input.mutation.kind !== "auto-update-claim" ||
     capsule.autoUpdateAttemptSourceSnapshotId !==
-      input.mutation.sourceSnapshotId
+      input.mutation.sourceSnapshotId ||
+    (input.mutation.planRunId !== undefined && capsule.autoUpdateAttemptPlanRunId !== input.mutation.planRunId)
   ) {
     return false;
   }
@@ -3170,6 +3208,50 @@ export interface CommitSourceSyncSuccessInput {
   readonly snapshot: SourceSnapshot;
 }
 
+/** Internal authority for one app that opted in during SourceSync settlement. */
+export interface SourceSyncAutoUpdateTarget {
+  readonly capsuleId: string;
+  readonly installConfigId: string;
+  readonly autoUpdateRevision: string | null;
+  readonly currentStateGeneration: number;
+  readonly currentStateVersionId: string | null;
+  readonly executionAuthorityEpoch: number;
+  readonly appAuthority: NonNullable<ReturnType<typeof appRunAuthority>>;
+}
+
+export function sourceSyncAutoUpdateTarget(
+  capsule: Capsule | undefined,
+  executionAuthorityEpoch: number | undefined,
+): SourceSyncAutoUpdateTarget | undefined {
+  if (!capsule || capsule.autoUpdate !== true ||
+      typeof executionAuthorityEpoch !== "number" ||
+      !Number.isSafeInteger(executionAuthorityEpoch) || executionAuthorityEpoch < 1) return undefined;
+  const appAuthority = appRunAuthority(capsule);
+  if (!appAuthority || (appAuthority.kind === "owned" && appAuthority.managementState !== "active")) return undefined;
+  return {
+    capsuleId: capsule.id,
+    installConfigId: capsule.installConfigId,
+    autoUpdateRevision: capsule.autoUpdateRevision ?? null,
+    currentStateGeneration: capsule.currentStateGeneration,
+    currentStateVersionId: capsule.currentStateVersionId ?? null,
+    executionAuthorityEpoch,
+    appAuthority,
+  };
+}
+
+export function readSourceSyncAutoUpdateTargets(
+  row: StoredRunRecord | undefined,
+  run: SourceSyncRun,
+): readonly SourceSyncAutoUpdateTarget[] {
+  if (!row || !isSourceSyncRunRecord(row) || row.status !== "succeeded" ||
+      row.intent === "manual_plan" || row.snapshotId === undefined ||
+      row.snapshotId !== run.snapshotId || !sourceSyncRunImmutableIdentityMatches(row, run)) return [];
+  const targets = (row as StoredManagedRun).sourceSyncAutoUpdateTargets;
+  return Array.isArray(targets) ? structuredClone(targets.filter(target =>
+    target && typeof target.capsuleId === "string" && target.capsuleId !== ""
+  )) : [];
+}
+
 export interface CommitSourceSyncSuccessResult {
   readonly won: boolean;
   /** Current SourceSyncRun on a lost lease race, when the row still exists. */
@@ -3401,6 +3483,8 @@ export function preserveStoredInstallConfigManagementAuthority(
 /** Private persistence metadata; never part of a public Run or queue payload. */
 type RunManagementMetadata = {
   readonly workspaceManagementAuthority?: WorkspaceManagementAuthority;
+  readonly sourceSyncAutoUpdateTargets?: readonly SourceSyncAutoUpdateTarget[];
+  readonly sourceSyncPlanPreparation?: SourceSyncPlanPreparation;
 };
 export type StoredManagedRun = StoredRunRecord & RunManagementMetadata;
 export type StoredSourceSyncRun = SourceSyncRun & StoredManagedRun;
@@ -3475,6 +3559,63 @@ export function sourceSyncRunManagementAuthority(
   return runManagementAuthority(run);
 }
 
+export interface SourceSyncPlanPreparation {
+  readonly admission: SourceSyncPlanAdmission;
+  readonly executionInputsDigest: string;
+}
+
+export function storedSourceSyncPlanPreparation(run: StoredRunRecord | undefined): SourceSyncPlanPreparation | undefined {
+  return run && isPlanRunRecord(run) ? (run as StoredManagedRun).sourceSyncPlanPreparation : undefined;
+}
+
+export function sourceSyncPlanPreparationDigest(
+  run: StoredRunRecord | undefined,
+  sourceSyncRunId: string,
+): string | undefined {
+  const stored = storedSourceSyncPlanPreparation(run);
+  return stored?.admission.sourceSyncRunId === sourceSyncRunId ? stored.executionInputsDigest : undefined;
+}
+
+export function storePreparedPlan(input: PreparePlanRunInput, authority: WorkspaceManagementAuthority): StoredManagedRun {
+  return {
+    ...storeRunManagementAuthority(input.run, authority),
+    ...(input.sourceSyncPlan ? { sourceSyncPlanPreparation: {
+      admission: input.sourceSyncPlan,
+      executionInputsDigest: input.run.executionInputsDigest!,
+    } } : {}),
+  };
+}
+
+export function sourceSyncPlanAdmissionMatches(
+  capsule: Capsule | undefined,
+  admission: SourceSyncPlanAdmission,
+  latestSnapshotId: string | undefined,
+  planRunId?: string,
+): boolean {
+  const { snapshot, target } = admission;
+  return capsule !== undefined && capsule.id === target.capsuleId &&
+    capsule.status === "stale" && capsule.autoUpdate === true &&
+    capsule.workspaceId === snapshot.workspaceId && capsule.sourceId === snapshot.sourceId &&
+    capsule.installConfigId === target.installConfigId &&
+    capsule.currentStateGeneration === target.currentStateGeneration &&
+    (capsule.currentStateVersionId ?? null) === target.currentStateVersionId &&
+    (capsule.autoUpdateRevision ?? null) === target.autoUpdateRevision &&
+    latestSnapshotId === snapshot.id &&
+    (planRunId === undefined || (capsule.autoUpdateAttemptSourceSnapshotId === snapshot.id &&
+      capsule.autoUpdateAttemptPlanRunId === planRunId));
+}
+
+export function assertSourceSyncPlanAdmission(
+  capsule: Capsule | undefined,
+  run: PlanRun,
+  admission: SourceSyncPlanAdmission,
+  latestSnapshotId: string | undefined,
+): void {
+  if (!sourceSyncPlanAdmissionMatches(capsule, admission, latestSnapshotId, run.id)) {
+    throw new CapsulePlanCreationFenceConflictError(run.capsuleId ?? "unknown");
+  }
+}
+
 export function withoutPendingAutoApply(run: PlanRun): PlanRun {
   const { pendingAutoApplyRunId: _pending, ...settled } = run;
   return settled;
@@ -3484,6 +3625,8 @@ export function withoutPendingAutoApply(run: PlanRun): PlanRun {
 export function publicStoredRun<T extends StoredRunRecord>(run: T): T {
   const {
     workspaceManagementAuthority: _workspaceManagementAuthority,
+    sourceSyncAutoUpdateTargets: _sourceSyncAutoUpdateTargets,
+    sourceSyncPlanPreparation: _sourceSyncPlanPreparation,
     ...publicRun
   } = run as StoredManagedRun;
   return publicRun as T;
@@ -3506,6 +3649,12 @@ export function preserveStoredRunManagementAuthority<T extends StoredRunRecord>(
     ...publicRun,
     workspaceManagementAuthority:
       (current as StoredManagedRun).workspaceManagementAuthority,
+    ...((current as StoredManagedRun).sourceSyncAutoUpdateTargets !== undefined
+      ? { sourceSyncAutoUpdateTargets: (current as StoredManagedRun).sourceSyncAutoUpdateTargets }
+      : {}),
+    ...((current as StoredManagedRun).sourceSyncPlanPreparation !== undefined
+      ? { sourceSyncPlanPreparation: (current as StoredManagedRun).sourceSyncPlanPreparation }
+      : {}),
   } as T;
 }
 
@@ -3867,6 +4016,7 @@ export interface OpenTofuControlStore extends ControlIdentityReconciliationStore
   // the typed accessors stay so the controller keeps its internal shapes.
   putPlanRun(run: PlanRun): Promise<PlanRun>;
   getPlanRun(id: string): Promise<PlanRun | undefined>;
+  getSourceSyncPlanPreparation(planRunId: string): Promise<SourceSyncPlanPreparation | undefined>;
   getPlanRunsByIds(ids: readonly string[]): Promise<readonly PlanRun[]>;
   /** Internal-only observation of a Run's saved original Workspace authority. */
   getRunManagementAuthority(
@@ -3917,6 +4067,7 @@ export interface OpenTofuControlStore extends ControlIdentityReconciliationStore
   ): Promise<BeginSourceSyncRunResult>;
   putSourceSyncRun(run: SourceSyncRun): Promise<SourceSyncRun>;
   getSourceSyncRun(id: string): Promise<SourceSyncRun | undefined>;
+  getSourceSyncAutoUpdateTargets(run: SourceSyncRun): Promise<readonly SourceSyncAutoUpdateTarget[]>;
   listSourceSyncRuns(sourceId: string): Promise<readonly SourceSyncRun[]>;
   putCompatibilityCheckRun(run: Run): Promise<Run>;
   beginCompatibilityCheckRun(
@@ -5030,7 +5181,8 @@ export class InMemoryOpenTofuControlStore implements OpenTofuControlStore {
           currentRun,
           currentInputs,
           input,
-        )
+        ) && (!input.sourceSyncPlan ||
+          sourceSyncPlanPreparationDigest(current, input.sourceSyncPlan.sourceSyncRunId) === input.run.executionInputsDigest)
       ) {
         return { status: "existing", run: publicStoredRun(currentRun) };
       }
@@ -5062,13 +5214,21 @@ export class InMemoryOpenTofuControlStore implements OpenTofuControlStore {
       !appPlanAdmission(this.#capsuleForAppAdmission(input.run.capsuleId), input.run)) {
       throw new CapsulePlanCreationFenceConflictError(input.run.capsuleId);
     }
+    if (input.sourceSyncPlan) {
+      assertSourceSyncPlanAdmission(
+        input.run.capsuleId ? this.#capsules.get(input.run.capsuleId) : undefined,
+        input.run,
+        input.sourceSyncPlan,
+        this.#latestSourceSnapshotForLane(input.sourceSyncPlan.snapshot)?.id,
+      );
+    }
     // No await or externally observable callback exists between these writes.
     // Publish the queue-visible Run last so even an in-process observer cannot
     // see it before the exact private inputs are present.
     if (planRunPreparationPersistsInputs(input.run)) {
       this.#planRunInputs.set(input.run.id, input.inputs);
     }
-    this.#runs.set(input.run.id, storeRunManagementAuthority(input.run, input.expectedWorkspaceManagementAuthority));
+    this.#runs.set(input.run.id, storePreparedPlan(input, input.expectedWorkspaceManagementAuthority));
     return { status: "created", run: publicStoredRun(input.run) };
   }
 
@@ -5077,6 +5237,10 @@ export class InMemoryOpenTofuControlStore implements OpenTofuControlStore {
     return Promise.resolve(
       run && isPlanRunRecord(run) ? publicStoredRun(coerceRunRowStatus(run)!) : undefined,
     );
+  }
+
+  async getSourceSyncPlanPreparation(planRunId: string): Promise<SourceSyncPlanPreparation | undefined> {
+    return structuredClone(storedSourceSyncPlanPreparation(this.#runs.get(planRunId)));
   }
 
   getPlanRunsByIds(ids: readonly string[]): Promise<readonly PlanRun[]> {
@@ -5264,6 +5428,19 @@ export class InMemoryOpenTofuControlStore implements OpenTofuControlStore {
         management?.managementEpoch !== authority.managementEpoch ||
         input.run.workspaceId !== current.workspaceId
       ) {
+        return Promise.resolve({ won: false, run: publicStoredRun(current) });
+      }
+    }
+    if (input.setLeaseToken !== undefined && isPlanRunRecord(current) &&
+        current.status === "queued" && current.startedAt === undefined) {
+      const stored = storedSourceSyncPlanPreparation(current);
+      if (stored && (!sourceSyncPlanAdmissionMatches(
+        current.capsuleId ? this.#capsules.get(current.capsuleId) : undefined,
+        stored.admission,
+        this.#latestSourceSnapshotForLane(stored.admission.snapshot)?.id,
+        current.id,
+      ) || this.#capsuleExecutionAuthorityEpochs.get(stored.admission.target.capsuleId) !==
+          stored.admission.target.executionAuthorityEpoch)) {
         return Promise.resolve({ won: false, run: publicStoredRun(current) });
       }
     }
@@ -5497,10 +5674,19 @@ export class InMemoryOpenTofuControlStore implements OpenTofuControlStore {
     // All validation/conflict checks happen before mutation. These synchronous
     // Map writes form one in-process critical section with no await/interleaving
     // point.
-    this.#runs.set(
-      input.terminalRun.id,
-      preserveStoredRunManagementAuthority(terminalRun, current),
-    );
+    const targets = terminalRun.intent === "manual_plan" ? [] :
+      observation.changes.flatMap(({ capsule }) => {
+        const target = sourceSyncAutoUpdateTarget(
+          this.#capsuleForAppAdmission(capsule.id),
+          this.#capsuleExecutionAuthorityEpochs.get(capsule.id) ?? 1,
+        );
+        return target ? [target] : [];
+      });
+    const stored: StoredSourceSyncRun = {
+      ...preserveStoredRunManagementAuthority(terminalRun, current),
+      ...(targets.length ? { sourceSyncAutoUpdateTargets: targets } : {}),
+    };
+    this.#runs.set(input.terminalRun.id, stored);
     if (!reusableSnapshot && !existingSnapshot) this.#sourceSnapshots.set(snapshot.id, snapshot);
     else if (reusableSnapshot) this.#sourceSnapshots.set(reusableSnapshot.id, committedSnapshot);
     for (const { capsule, activity } of observation.changes) {
@@ -5597,6 +5783,10 @@ export class InMemoryOpenTofuControlStore implements OpenTofuControlStore {
   getSourceSyncRun(id: string): Promise<SourceSyncRun | undefined> {
     const run = this.#runs.get(id);
     return Promise.resolve(run && isSourceSyncRunRecord(run) ? publicStoredRun(run) : undefined);
+  }
+
+  async getSourceSyncAutoUpdateTargets(run: SourceSyncRun): Promise<readonly SourceSyncAutoUpdateTarget[]> {
+    return readSourceSyncAutoUpdateTargets(this.#runs.get(run.id), run);
   }
 
   listSourceSyncRuns(sourceId: string): Promise<readonly SourceSyncRun[]> {
@@ -7189,6 +7379,16 @@ export class InMemoryOpenTofuControlStore implements OpenTofuControlStore {
       if (capsuleLifecycleMutationAlreadyApplied(current, epoch, input)) {
         return Promise.resolve({ kind: "unchanged", capsule: current });
       }
+      return Promise.resolve({ kind: "conflict", current });
+    }
+    if (input.mutation.kind === "auto-update-claim" && input.mutation.sourceSyncPlan) {
+      const admission = input.mutation.sourceSyncPlan;
+      if (!sourceSyncPlanAdmissionMatches(current, admission, this.#latestSourceSnapshotForLane(admission.snapshot)?.id) ||
+          stableStringify(sourceSyncAutoUpdateTarget(this.#capsuleForAppAdmission(current.id), epoch)) !==
+            stableStringify(admission.target)) return Promise.resolve({ kind: "conflict", current });
+    }
+    if (input.mutation.kind === "auto-update-retire" &&
+        current.autoUpdateAttemptPlanRunId !== input.mutation.planRunId) {
       return Promise.resolve({ kind: "conflict", current });
     }
     if (!capsuleUninstallRevisionMatches(current, input.mutation)) {

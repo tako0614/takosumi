@@ -27,7 +27,6 @@ import type { AppOwnershipStore } from "../app-ownership/store.ts";
  */
 
 import type { RunStatus } from "@takosumi/internal/deploy-control-api";
-import type { Capsule } from "takosumi-contract/capsules";
 import type {
   MintResponse,
   SourceSnapshot,
@@ -40,7 +39,9 @@ import {
 } from "../../adapters/storage/artifact-references.ts";
 import type { SourcesService } from "../sources/mod.ts";
 import type {
+  CommitSourceSyncSuccessResult,
   FreezeWorkspaceManagementExpectation,
+  SourceSyncAutoUpdateTarget,
   OpenTofuControlStore,
   StoredSource,
   WorkspaceManagementAuthority,
@@ -83,20 +84,11 @@ export interface SourceLifecycleServiceDependencies {
     status: RunStatus,
     heartbeatAt: number | undefined,
   ) => boolean;
-  /**
-   * Invoked after a Capsule is marked `stale` because its Source resolved a
-   * new snapshot. The controller wires this to the auto-update pipeline
-   * (create an update plan that auto-applies when clean). Failures are the
-   * callee's to swallow — a broken hook must never fail the source sync.
-   */
+  /** Continue a handoff backed by the exact committed SourceSync. */
   readonly onCapsuleStaleForNewSnapshot?: (input: {
-    readonly capsule: Capsule;
+    readonly target: SourceSyncAutoUpdateTarget;
+    readonly sourceSyncRunId: string;
     readonly snapshot: SourceSnapshot;
-    /**
-     * Private authority captured when the exact SourceSync Run was admitted.
-     * A stale callback may complete after a drain/resume, so this must never
-     * be replaced with a current Workspace read.
-     */
     readonly expectedWorkspaceManagementAuthority: WorkspaceManagementAuthority;
   }) => Promise<void>;
 }
@@ -118,11 +110,7 @@ export class SourceLifecycleService {
     status: RunStatus,
     heartbeatAt: number | undefined,
   ) => boolean;
-  readonly #onCapsuleStaleForNewSnapshot?: (input: {
-    readonly capsule: Capsule;
-    readonly snapshot: SourceSnapshot;
-    readonly expectedWorkspaceManagementAuthority: WorkspaceManagementAuthority;
-  }) => Promise<void>;
+  readonly #onCapsuleStaleForNewSnapshot: SourceLifecycleServiceDependencies["onCapsuleStaleForNewSnapshot"];
 
   constructor(dependencies: SourceLifecycleServiceDependencies) {
     this.#store = dependencies.store;
@@ -189,7 +177,10 @@ export class SourceLifecycleService {
       );
     }
     if (!this.#shouldProcessRun(run.status, run.heartbeatAt)) {
-      if (run.status === "succeeded") await this.#cleanupUnusedSourceArchive(run);
+      if (run.status === "succeeded") {
+        await this.#continueAutoUpdates(run);
+        await this.#cleanupUnusedSourceArchive(run);
+      }
       return run;
     }
     const claim = await this.#claimSourceSyncRun(run);
@@ -247,6 +238,7 @@ export class SourceLifecycleService {
       return await this.#store.getSourceSyncRun(runId);
     }
 
+    let settled: SourceSyncRun | undefined;
     try {
       const reuseSnapshot = await this.#latestReusableSourceSnapshot(running);
       const result = await this.#withSourceSyncRenewal(
@@ -273,7 +265,7 @@ export class SourceLifecycleService {
             ...(credentials ? { credentials } : {}),
           }, { runLease: { runId: running.id, leaseToken } }),
       );
-      return await this.#succeedSourceSyncRun(
+      settled = await this.#succeedSourceSyncRun(
         running,
         leaseToken,
         result,
@@ -281,8 +273,10 @@ export class SourceLifecycleService {
       );
     } catch (error) {
       await this.#failSourceSyncRun(running, leaseToken, error);
-      return await this.#store.getSourceSyncRun(runId);
+      settled = await this.#store.getSourceSyncRun(runId);
     }
+    if (settled?.status === "succeeded") await this.#continueAutoUpdates(settled);
+    return settled;
   }
 
   async #claimSourceSyncRun(run: SourceSyncRun): Promise<
@@ -416,97 +410,52 @@ export class SourceLifecycleService {
         ? { phaseTimings: result.phaseTimings }
         : {}),
     };
-    const terminal = await this.#store.commitSourceSyncSuccess({
-      terminalRun: succeeded,
-      leaseToken,
-      snapshot,
-    });
-    if (!terminal.won) {
-      // A vanished/lost Run is not a successfully committed observation.
-      return terminal.run;
+    let terminal: CommitSourceSyncSuccessResult;
+    try {
+      terminal = await this.#store.commitSourceSyncSuccess({
+        terminalRun: succeeded,
+        leaseToken,
+        snapshot,
+      });
+    } catch (error) {
+      // A committed success may have lost its response. The already durable
+      // handoff follows the same path as a RunOwner redelivery.
+      const committed = await this.#store.getSourceSyncRun(succeeded.id);
+      if (committed?.status !== "succeeded") throw error;
+      return committed;
     }
+    if (!terminal.won) return terminal.run;
     const terminalRun = terminal.run ?? succeeded;
-    const canonicalSnapshot =
-      terminal.snapshot ??
-      (terminalRun.snapshotId === snapshot.id
-        ? snapshot
-        : terminalRun.snapshotId
-          ? await this.#store.getSourceSnapshot(terminalRun.snapshotId)
-          : undefined);
-    if (!canonicalSnapshot) return terminalRun;
     // The verified Runner result selected the prior immutable archive, so
     // this Run's allocated archive was never uploaded. A later redelivery has
     // no persisted upload observation and still takes the conservative path.
     if (archiveRef === running.archiveRef) {
       await this.#cleanupUnusedSourceArchive(terminalRun);
     }
-    await this.#notifySourceCapsulesStaleForNewSnapshot({
-      running,
-      snapshot: canonicalSnapshot,
-      capsules: terminal.staleCapsules ?? [],
-    });
     return terminalRun;
   }
 
-  async #notifySourceCapsulesStaleForNewSnapshot(input: {
-    readonly running: SourceSyncRun;
-    readonly snapshot: SourceSnapshot;
-    readonly capsules: readonly Capsule[];
-  }): Promise<void> {
-    // The SourceSync Run's original admission tuple is the only authority a
-    // post-drain completion may forward to automatic follow-up. Public Run
-    // projections strip this metadata, so ask the exact internal identity
-    // seam before iterating Capsules. A missing/corrupt historical tuple is
-    // fail-closed for the follow-up only; stale projection and Activity were
-    // already committed atomically with the SourceSync result.
-    let expectedWorkspaceManagementAuthority:
-      | WorkspaceManagementAuthority
-      | undefined;
-    if (input.running.intent !== "manual_plan") {
-      try {
-        expectedWorkspaceManagementAuthority =
-          await this.#store.getRunManagementAuthority({
-            id: input.running.id,
-            workspaceId: input.running.workspaceId,
-            kind: "source_sync",
-          });
-      } catch {
-        expectedWorkspaceManagementAuthority = undefined;
-      }
-    }
-    for (const staleCapsule of input.capsules) {
-      // Auto-update hook: the controller decides (autoUpdate opt-in +
-      // one-attempt-per-snapshot backoff) and enqueues the update plan.
-      if (input.running.intent !== "manual_plan") {
-        if (expectedWorkspaceManagementAuthority === undefined) continue;
-        // Source finalization is allowed to converge after a drain, but a
-        // known-stopped Workspace must not start a new auto-update side effect.
-        // This read is only an optimization: the durable auto-update claim and
-        // any new Plan admission remain the storage/controller authority for a
-        // race that flips management state after this observation.
-        try {
-          const management = await this.#store.getWorkspaceManagement(
-            input.running.workspaceId,
-          );
-          if (
-            management?.workspaceId !==
-              expectedWorkspaceManagementAuthority.workspaceId ||
-            management.managementState !== "active" ||
-            management.managementEpoch !==
-              expectedWorkspaceManagementAuthority.managementEpoch
-          ) continue;
-        } catch {
-          // A transient management read leaves the Workspace state unknown;
-          // skip this Capsule's auto-update attempt without undoing any
-          // committed projection or suppressing the other callbacks.
-          continue;
-        }
-        await this.#onCapsuleStaleForNewSnapshot?.({
-          capsule: staleCapsule,
-          snapshot: input.snapshot,
-          expectedWorkspaceManagementAuthority,
-        });
-      }
+  async #continueAutoUpdates(run: SourceSyncRun): Promise<void> {
+    if (!this.#onCapsuleStaleForNewSnapshot || run.intent === "manual_plan" ||
+        run.status !== "succeeded" || !run.snapshotId) return;
+    const targets = await this.#store.getSourceSyncAutoUpdateTargets(run);
+    if (targets.length === 0) return;
+    const authority = await this.#store.getRunManagementAuthority({
+      id: run.id, workspaceId: run.workspaceId, kind: "source_sync",
+    });
+    if (!authority) return;
+    const management = await this.#store.getWorkspaceManagement(run.workspaceId);
+    if (management?.workspaceId !== run.workspaceId || management.managementState !== "active" ||
+        management.managementEpoch !== authority.managementEpoch) return;
+    const snapshot = await this.#store.getLatestSourceSnapshotForLane({
+      workspaceId: run.workspaceId, sourceId: run.sourceId, url: run.url,
+      ref: run.ref, path: run.path,
+    });
+    if (snapshot?.id !== run.snapshotId || snapshot.resolvedCommit !== run.resolvedCommit) return;
+    for (const target of targets) {
+      await this.#onCapsuleStaleForNewSnapshot({
+        target, sourceSyncRunId: run.id, snapshot, expectedWorkspaceManagementAuthority: authority,
+      });
     }
   }
 

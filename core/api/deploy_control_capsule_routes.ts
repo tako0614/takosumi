@@ -90,6 +90,8 @@ function publicCapsule(capsule: Capsule): PublicCapsule {
     storageRoot: _storageRoot,
     currentOutputId: _currentOutputId,
     autoUpdateAttemptSourceSnapshotId: _autoUpdateAttemptSourceSnapshotId,
+    autoUpdateAttemptPlanRunId: _autoUpdateAttemptPlanRunId,
+    autoUpdateRevision: _autoUpdateRevision,
     installingPrincipalId: _installingPrincipalId,
     publicOriginReservation: _publicOriginReservation,
     uninstall,

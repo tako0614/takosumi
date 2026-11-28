@@ -15,6 +15,7 @@ import { expect, test } from "bun:test";
 import {
   applyExpectedGuardFromPlanRun,
   OpenTofuController,
+  OpenTofuControllerError,
   type OpenTofuApplyJob,
   type OpenTofuDestroyJob,
   type OpenTofuPlanJob,
@@ -25,6 +26,7 @@ import {
 } from "../../../../core/domains/deploy-control/mod.ts";
 import {
   InMemoryOpenTofuControlStore,
+  planRunExecutionInputsDigestMaterial,
   type OpenTofuControlStore,
   type CapsulePatch,
   type CapsuleStateVersionGuard,
@@ -39,6 +41,7 @@ import { SqlOpenTofuControlStore } from "../../../../core/domains/deploy-control
 import { PGliteSqlClient } from "../../../helpers/deploy-control/pglite_sql_client.ts";
 import { SourcesService } from "../../../../core/domains/sources/mod.ts";
 import { CapsulesService } from "../../../../core/domains/capsules/mod.ts";
+import { stableJsonDigest } from "../../../../core/adapters/source/digest.ts";
 import { ActivityService } from "../../../../core/domains/activity/mod.ts";
 import { InMemoryAppOwnershipStore } from "../../../../core/domains/app-ownership/store.ts";
 import { ObjectKeyArtifactReferenceAllocator } from "../../../../core/adapters/storage/artifact-references.ts";
@@ -132,7 +135,10 @@ class FullStubRunner implements OpenTofuRunner {
       executionEvidence: fixtureExecutionEvidence(job, "destroy"),
     });
   }
+  sourceSyncCalls = 0;
+
   sourceSync(_job: OpenTofuSourceSyncJob): Promise<OpenTofuSourceSyncResult> {
+    this.sourceSyncCalls++;
     return Promise.resolve(this.sourceSyncResult);
   }
 }
@@ -277,8 +283,8 @@ output "launch_url" {
     runner: runner as never,
     artifactReferenceAllocator: new ObjectKeyArtifactReferenceAllocator(),
     now: (() => {
-      let v = 1;
-      return () => v++;
+      let time = Date.parse(TEST_TIME) + 1;
+      return () => time++;
     })(),
     newId,
     executionEvidenceAuthority: FIXTURE_EXECUTION_EVIDENCE_AUTHORITY,
@@ -386,7 +392,11 @@ for (const scenario of ["memory", "d1", "postgres", "missing", "changed_inputs"]
         throw new Error("automatic Plan save response lost");
       };
 
-      await syncNewCommit(controller);
+      if (scenario === "missing" || scenario === "changed_inputs") {
+        await expect(syncNewCommit(controller)).rejects.toThrow("automatic Plan save response lost");
+      } else {
+        await syncNewCommit(controller);
+      }
       expect(saveRequests).toBe(1);
       expect(plannedId).toBeString();
       const saved = await store.getPlanRun(plannedId!);
@@ -397,7 +407,7 @@ for (const scenario of ["memory", "d1", "postgres", "missing", "changed_inputs"]
         expect(runner.planCalls).toBe(initialPlanCalls);
         expect(runner.applyCalls).toBe(initialApplyCalls);
         expect(capsule?.currentStateGeneration).toBe(1);
-        expect(activity.filter(event => event.action === "capsule.auto_update_failed")).toHaveLength(1);
+        expect(activity.filter(event => event.action === "capsule.auto_update_failed")).toHaveLength(0);
         return;
       }
       expect(saved?.status).toBe("succeeded");
@@ -1007,5 +1017,350 @@ for (const pauseAfter of ["source settlement", "automatic claim"] as const) {
     expect(runner.planCalls - initialPlanCalls).toBe(1);
     expect(runner.applyCalls - initialApplyCalls).toBe(1);
     expect(appliedCommits.map(snapshot => snapshot?.resolvedCommit)).toEqual(["e".repeat(40)]);
+  });
+}
+
+for (const adapter of ["memory", "d1", "postgres"] as const) {
+  for (const boundary of ["settlement", "claim", "preparation"] as const) {
+    test(`SourceSync redelivery resumes its one automatic Plan after ${boundary} (${adapter})`, async () => {
+      const client = adapter === "postgres" ? await PGliteSqlClient.create() : undefined;
+      const d1 = adapter === "d1" ? new SqliteFakeD1() : undefined;
+      try {
+        const backingStore = client ? new SqlOpenTofuControlStore({ client }) : d1
+          ? new CloudflareD1OpenTofuControlStore(d1)
+          : new InMemoryOpenTofuControlStore();
+        const { controller, store, runner, initialPlanCalls, initialApplyCalls } =
+          await buildActiveCapsule({ autoUpdate: true, store: backingStore });
+        let paused = true;
+        const cut = new Error("fixture stops the original SourceSync dispatch");
+        const targets = store.getSourceSyncAutoUpdateTargets.bind(store);
+        const claim = store.updateCapsuleLifecycle.bind(store);
+        const prepare = store.preparePlanRun.bind(store);
+        store.getSourceSyncAutoUpdateTargets = async (run) => {
+          if (paused && boundary === "settlement") throw cut;
+          return await targets(run);
+        };
+        store.updateCapsuleLifecycle = async (command) => {
+          const result = await claim(command);
+          if (paused && boundary === "claim" &&
+              command.mutation.kind === "auto-update-claim" && result.kind === "updated") throw cut;
+          return result;
+        };
+        const readInputs = store.getPlanRunInputs.bind(store);
+        let interruptedPlanId: string | undefined;
+        store.preparePlanRun = async (input) => {
+          const result = await prepare(input);
+          if (paused && boundary === "preparation" && input.run.autoApplyRequested) {
+            interruptedPlanId = input.run.id;
+            throw cut;
+          }
+          return result;
+        };
+        store.getPlanRunInputs = async (id) => {
+          if (paused && id === interruptedPlanId) throw cut;
+          return await readInputs(id);
+        };
+        const { run } = await controller.createSourceSync("src_a");
+        await controller.runQueuedSourceSync(run.id).catch(error => {
+          if (error !== cut) throw error;
+        });
+
+        // Preserve the Plan row at the third boundary without allowing the
+        // interrupted dispatch to redeem it on the same stack.
+        const settled = await store.getSourceSyncRun(run.id);
+        expect(settled?.status).toBe("succeeded");
+        expect(settled).not.toHaveProperty("sourceSyncAutoUpdateTargets");
+        const before = await store.getCapsule("cap_auto0001");
+        const reservedPlanId = before?.autoUpdateAttemptPlanRunId;
+        const existing = reservedPlanId ? await store.getPlanRun(reservedPlanId) : undefined;
+        expect(before?.currentStateGeneration).toBe(1);
+        expect(runner.planCalls).toBe(initialPlanCalls);
+        expect(runner.applyCalls).toBe(initialApplyCalls);
+        if (boundary === "settlement") expect(reservedPlanId).toBeUndefined();
+        else expect(reservedPlanId).toBeString();
+        if (boundary === "preparation") expect(existing?.status).toBe("queued");
+        else expect(existing).toBeUndefined();
+
+        paused = false;
+        await controller.runQueuedSourceSync(run.id);
+        await controller.runQueuedSourceSync(run.id);
+        const after = await store.getCapsule("cap_auto0001");
+        const plans = (await planRunsOf(controller, store)).filter(plan => plan.autoApplyRequested);
+        expect(runner.sourceSyncCalls).toBe(1);
+        expect(runner.planCalls).toBe(initialPlanCalls + 1);
+        expect(runner.applyCalls).toBe(initialApplyCalls + 1);
+        expect(after?.currentStateGeneration).toBe(2);
+        expect(plans).toHaveLength(1);
+        expect(plans[0]?.id).toBe(reservedPlanId ?? after?.autoUpdateAttemptPlanRunId);
+        expect(plans[0]?.sourceSnapshotId).toBe(settled?.snapshotId);
+        expect(plans[0]).not.toHaveProperty("sourceSyncPlanPreparation");
+      } finally {
+        await client?.close();
+      }
+    });
+  }
+}
+
+for (const mode of ["late opt-in", "legacy marker", "disabled before claim", "disabled reservation", "definite refusal", "rewritten preparation"] as const) {
+  test(`SourceSync redelivery refuses ${mode} without a second Plan or Apply`, async () => {
+    const { controller, store, runner, initialPlanCalls, initialApplyCalls } =
+      await buildActiveCapsule({ autoUpdate: mode !== "late opt-in" });
+    const capsuleId = "cap_auto0001";
+    const capsules = new CapsulesService({ store });
+    const interrupted = new Error("fixture stops the first automatic dispatch");
+    const targets = store.getSourceSyncAutoUpdateTargets.bind(store);
+    const prepare = store.preparePlanRun.bind(store);
+    const getInputs = store.getPlanRunInputs.bind(store);
+    let holding = true;
+    let preparedId: string | undefined;
+    let preparationCalls = 0;
+    store.getSourceSyncAutoUpdateTargets = async (run) => {
+      if (holding && (mode === "legacy marker" || mode === "disabled before claim")) throw interrupted;
+      return await targets(run);
+    };
+    store.preparePlanRun = async (input) => {
+      if (input.run.autoApplyRequested) {
+        preparationCalls++;
+        if (holding && mode === "disabled reservation") throw interrupted;
+        if (holding && mode === "definite refusal") {
+          throw new OpenTofuControllerError("failed_precondition", "fixture refuses automatic planning");
+        }
+        if (holding && mode === "rewritten preparation") {
+          await prepare(input);
+          preparedId = input.run.id;
+          throw interrupted;
+        }
+      }
+      return await prepare(input);
+    };
+    store.getPlanRunInputs = async (id) => {
+      if (holding && id === preparedId) throw interrupted;
+      return await getInputs(id);
+    };
+    const { run } = await controller.createSourceSync("src_a");
+    await controller.runQueuedSourceSync(run.id).catch(error => {
+      if (error !== interrupted) throw error;
+    });
+    holding = false;
+    const settled = await store.getSourceSyncRun(run.id);
+    expect(settled?.status).toBe("succeeded");
+    if (mode === "late opt-in") await capsules.setCapsuleAutoUpdate(capsuleId, true);
+    if (mode === "legacy marker") {
+      await store.patchCapsule(capsuleId, {
+        autoUpdateAttemptSourceSnapshotId: settled?.snapshotId, updatedAt: TEST_TIME,
+      });
+    }
+    if (mode === "disabled before claim" || mode === "disabled reservation") {
+      const claimed = (await store.getCapsule(capsuleId))?.autoUpdateAttemptPlanRunId;
+      if (mode === "disabled reservation") expect(claimed).toBeString();
+      else expect(claimed).toBeUndefined();
+      await capsules.setCapsuleAutoUpdate(capsuleId, false);
+      await capsules.setCapsuleAutoUpdate(capsuleId, true);
+    }
+    if (mode === "rewritten preparation") {
+      expect(preparedId).toBeString();
+      const plan = (await store.getPlanRun(preparedId!))!;
+      const original = (await store.getPlanRunInputs(preparedId!))!;
+      const replacement = { ...original, variables: { different: true } };
+      await store.putPlanRunInputs(replacement);
+      await store.putPlanRun({
+        ...plan,
+        variablesDigest: await stableJsonDigest(replacement.variables),
+        executionInputsDigest: await stableJsonDigest(planRunExecutionInputsDigestMaterial(replacement)),
+      });
+    }
+    const before = preparationCalls;
+    await controller.runQueuedSourceSync(run.id);
+    await controller.runQueuedSourceSync(run.id);
+    expect(preparationCalls).toBe(before);
+    expect(runner.sourceSyncCalls).toBe(1);
+    expect(runner.planCalls).toBe(initialPlanCalls);
+    expect(runner.applyCalls).toBe(initialApplyCalls);
+    expect((await store.getCapsule(capsuleId))?.currentStateGeneration).toBe(1);
+  });
+}
+
+for (const adapter of ["memory", "d1", "postgres"] as const) {
+  test(`a newer snapshot on the same state fences automatic Plan storage (${adapter})`, async () => {
+    const client = adapter === "postgres" ? await PGliteSqlClient.create() : undefined;
+    try {
+      const backingStore = client ? new SqlOpenTofuControlStore({ client }) : adapter === "d1"
+        ? new CloudflareD1OpenTofuControlStore(new SqliteFakeD1())
+        : new InMemoryOpenTofuControlStore();
+      const { controller, store, runner, initialPlanCalls, initialApplyCalls } =
+        await buildActiveCapsule({ autoUpdate: true, store: backingStore });
+      const stopped = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const prepare = store.preparePlanRun.bind(store);
+      store.preparePlanRun = async (input) => {
+        if (input.run.autoApplyRequested) {
+          stopped.resolve();
+          await release.promise;
+        }
+        return await prepare(input);
+      };
+      const { run } = await controller.createSourceSync("src_a");
+      const first = controller.runQueuedSourceSync(run.id);
+      try {
+        await Promise.race([stopped.promise, first.then(() => {
+          throw new Error("the first SourceSync completed before reaching Plan storage");
+        })]);
+        runner.sourceSyncResult = {
+          ...runner.sourceSyncResult,
+          resolvedCommit: "f".repeat(40),
+          archiveDigest: "sha256:" + "f".repeat(64),
+        };
+        const { run: newer } = await controller.createSourceSync("src_a", { intent: "manual_plan" });
+        await controller.runQueuedSourceSync(newer.id);
+        expect((await store.getSourceSyncRun(newer.id))?.status).toBe("succeeded");
+        expect((await store.getCapsule("cap_auto0001"))?.currentStateGeneration).toBe(1);
+      } finally {
+        release.resolve();
+        await first;
+      }
+      await controller.runQueuedSourceSync(run.id);
+      expect((await planRunsOf(controller, store)).filter(plan => plan.autoApplyRequested)).toHaveLength(0);
+      expect(runner.planCalls).toBe(initialPlanCalls);
+      expect(runner.applyCalls).toBe(initialApplyCalls);
+    } finally {
+      await client?.close();
+    }
+  });
+}
+
+for (const adapter of ["memory", "d1", "postgres"] as const) {
+  for (const boundary of ["reservation", "queued Plan lease"] as const) {
+    test(`latest source authority is atomic at ${boundary} (${adapter})`, async () => {
+      const client = adapter === "postgres" ? await PGliteSqlClient.create() : undefined;
+      try {
+        const backingStore = client ? new SqlOpenTofuControlStore({ client }) : adapter === "d1"
+          ? new CloudflareD1OpenTofuControlStore(new SqliteFakeD1())
+          : new InMemoryOpenTofuControlStore();
+        const { controller, runner, store, initialPlanCalls, initialApplyCalls } =
+          await buildActiveCapsule({ autoUpdate: true, store: backingStore });
+        const parked = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const newerParked = Promise.withResolvers<void>();
+        const releaseNewer = Promise.withResolvers<void>();
+        const claim = store.updateCapsuleLifecycle.bind(store);
+        const transition = store.transitionRun.bind(store);
+        let olderSnapshotId: string | undefined;
+        if (boundary === "reservation") {
+          store.updateCapsuleLifecycle = async (command) => {
+            if (command.mutation.kind === "auto-update-claim") {
+              if (!olderSnapshotId) {
+                olderSnapshotId = command.mutation.sourceSnapshotId;
+                parked.resolve();
+                await release.promise;
+              } else if (command.mutation.sourceSnapshotId !== olderSnapshotId) {
+                newerParked.resolve();
+                await releaseNewer.promise;
+              }
+            }
+            return await claim(command);
+          };
+        } else {
+          store.transitionRun = async (command) => {
+            if (command.kind === "plan" && command.setLeaseToken && "autoApplyRequested" in command.run &&
+                command.run.autoApplyRequested && command.expectFrom.includes("queued")) {
+              parked.resolve();
+              await release.promise;
+            }
+            return await transition(command);
+          };
+        }
+        const { run } = await controller.createSourceSync("src_a");
+        const older = controller.runQueuedSourceSync(run.id);
+        let newer: Promise<unknown> | undefined;
+        let winnerSnapshotId: string | undefined;
+        try {
+          await Promise.race([parked.promise, older.then(() => {
+            throw new Error("the older delivery completed before the fixture stopped it");
+          })]);
+          runner.sourceSyncResult = {
+            ...runner.sourceSyncResult,
+            resolvedCommit: "a".repeat(40),
+            archiveDigest: "sha256:" + "a".repeat(64),
+          };
+          const { run: newerRun } = await controller.createSourceSync("src_a",
+            boundary === "reservation" ? {} : { intent: "manual_plan" });
+          newer = controller.runQueuedSourceSync(newerRun.id);
+          if (boundary === "reservation") {
+            await Promise.race([newerParked.promise, newer.then(() => {
+              throw new Error("the newer delivery completed before reaching its reservation");
+            })]);
+          } else await newer;
+          winnerSnapshotId = (await store.getSourceSyncRun(newerRun.id))?.snapshotId;
+          expect(winnerSnapshotId).toBeString();
+          release.resolve();
+          await older;
+        } finally {
+          release.resolve();
+          releaseNewer.resolve();
+          await Promise.allSettled(newer ? [older, newer] : [older]);
+        }
+        await newer;
+        const plans = (await planRunsOf(controller, store)).filter(plan => plan.autoApplyRequested);
+        expect(plans).toHaveLength(1);
+        if (boundary === "reservation") {
+          expect(plans[0]?.sourceSnapshotId).toBe(winnerSnapshotId);
+          expect(plans[0]?.status).toBe("succeeded");
+          expect(runner.planCalls).toBe(initialPlanCalls + 1);
+          expect(runner.applyCalls).toBe(initialApplyCalls + 1);
+        } else {
+          expect(plans[0]?.status).toBe("failed");
+          expect(runner.planCalls).toBe(initialPlanCalls);
+          expect(runner.applyCalls).toBe(initialApplyCalls);
+        }
+      } finally {
+        await client?.close();
+      }
+    });
+  }
+}
+
+for (const mode of ["retry after an unknown lane read", "retry a previously started Plan"] as const) {
+  test(`a reserved automatic Plan can ${mode}`, async () => {
+    const store = new CloudflareD1OpenTofuControlStore(new SqliteFakeD1());
+    const { controller, runner, initialPlanCalls, initialApplyCalls } =
+      await buildActiveCapsule({ autoUpdate: true, store });
+    const prepare = store.preparePlanRun.bind(store);
+    const inputs = store.getPlanRunInputs.bind(store);
+    const stopped = new Error("fixture stops dispatch after Plan persistence");
+    let holding = true;
+    let planRunId: string | undefined;
+    store.preparePlanRun = async (input) => {
+      const result = await prepare(input);
+      if (holding && input.run.autoApplyRequested) {
+        planRunId = input.run.id;
+        throw stopped;
+      }
+      return result;
+    };
+    store.getPlanRunInputs = async (id) => {
+      if (holding && id === planRunId) throw stopped;
+      return await inputs(id);
+    };
+    const { run } = await controller.createSourceSync("src_a");
+    await expect(controller.runQueuedSourceSync(run.id)).rejects.toThrow(stopped.message);
+    holding = false;
+    expect(planRunId).toBeString();
+    const queued = (await store.getPlanRun(planRunId!))!;
+    expect(queued.status).toBe("queued");
+    if (mode === "retry after an unknown lane read") {
+      const latest = store.getLatestSourceSnapshotForLane.bind(store);
+      store.getLatestSourceSnapshotForLane = async () => { throw stopped; };
+      await expect(controller.runQueuedPlan(queued.id)).rejects.toThrow(stopped.message);
+      expect((await store.getPlanRun(queued.id))?.status).toBe("queued");
+      store.getLatestSourceSnapshotForLane = latest;
+    } else {
+      // Infrastructure requeue keeps its original startedAt while restoring queued.
+      await store.putPlanRun({ ...queued, startedAt: queued.createdAt });
+      await new CapsulesService({ store }).setCapsuleAutoUpdate("cap_auto0001", false);
+    }
+    await controller.runQueuedPlan(queued.id);
+    expect((await store.getPlanRun(queued.id))?.status).toBe("succeeded");
+    expect(runner.planCalls).toBe(initialPlanCalls + 1);
+    expect(runner.applyCalls).toBe(initialApplyCalls + (mode === "retry after an unknown lane read" ? 1 : 0));
   });
 }
