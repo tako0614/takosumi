@@ -146,6 +146,7 @@ import {
 
 const APPLY_REQUEST_TIMEOUT_MS = 45_000;
 const REVIEW_STATE_READ_TIMEOUT_MS = 5_000;
+const COMPLETED_RUN_UI_SURFACE_READ_TIMEOUT_MS = 30_000;
 const RELEASE_ACTIVATION_POLL_MS = 3_000;
 /** Newest-slice size of the Workspace Run ledger fetched to decide whether a
  * succeeded review run's deploy approval was already consumed by a later
@@ -857,19 +858,30 @@ function Inner(props: { readonly session: SessionRecord }) {
     async (scope, { refetching }) => {
       const { workspaceId, capsuleId: id } = scope;
       const owner = readOptions();
+      const controller = new AbortController();
+      // Bound auth, the Interface request, and its body with one deadline.
+      const deadline = setTimeout(() => controller.abort(), COMPLETED_RUN_UI_SURFACE_READ_TIMEOUT_MS);
       let incomplete = false;
-      const surfaces = await listAuthorizedUiSurfaces(workspaceId || undefined, {
-        capsuleId: id,
-        isCurrent: () => owner.isCurrent() && completedRunUiSurfaceKey() === scope,
-        reuseRecentSharedAuthProbe: !refetching,
-        onIncomplete: () => { incomplete = true; },
-      });
-      return { scope, surfaces, incomplete };
+      try {
+        const surfaces = await listAuthorizedUiSurfaces(workspaceId || undefined, {
+          capsuleId: id,
+          signal: controller.signal,
+          isCurrent: () => owner.isCurrent() && completedRunUiSurfaceKey() === scope,
+          reuseRecentSharedAuthProbe: !refetching,
+          onIncomplete: () => { incomplete = true; },
+        });
+        return { scope, surfaces, incomplete };
+      } finally {
+        clearTimeout(deadline);
+      }
     },
   );
   const completedRunUiSurfaceRead = createMemo(() => {
     const scope = completedRunUiSurfaceKey();
     if (!scope || completedRunUiSurfaces.error) return undefined;
+    // Reading .latest during the first load would suspend the whole Run view.
+    const state = completedRunUiSurfaces.state;
+    if (state !== "ready" && state !== "refreshing") return undefined;
     const value = completedRunUiSurfaces.latest;
     if (!value || value.scope.runId !== scope.runId || value.scope.capsuleId !== scope.capsuleId ||
         value.scope.workspaceId !== scope.workspaceId) return undefined;
@@ -1952,7 +1964,8 @@ function Inner(props: { readonly session: SessionRecord }) {
                     {t("run.refreshFailed")}
                   </p>
                 </Show>
-                <Show when={!completedRunUiSurfaces.loading && completedRunUiSurfaceRead()?.incomplete}>
+                <Show when={completedRunUiSurfaceKey() && !completedRunUiSurfaces.loading &&
+                  (completedRunUiSurfaces.error || completedRunUiSurfaceRead()?.incomplete)}>
                   <p class="wa-notice" role="alert">
                     {t("app.incomplete.screens")}
                     <Button variant="secondary" size="sm" type="button" onClick={() => void refetchCompletedRunUiSurfaces()}>
