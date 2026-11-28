@@ -949,12 +949,49 @@ test("an unconfirmed browser view POST offers one GET for the same Workspace and
   }
 });
 
+test("a lost browser billing GET response gives an explicit GET back to the same Workspace and language", async () => {
+  const f = fixture();
+  const path = root + "?workspaceId=ws_selected&lang=ja";
+  const headers = { accept: "text/html,application/xhtml+xml,*/*;q=0.8", "accept-language": "en" };
+  const dispatch = f.rpc.fetchWorkspaceDashboard;
+  f.rpc.fetchWorkspaceDashboard = async function (incoming, session) {
+    await dispatch.call(this, incoming, session);
+    if (f.seen.dashboard.length === 1) throw new Error("synthetic lost response");
+    return new Response("<h1>請求</h1>", { headers: { "content-type": "text/html; charset=utf-8" } });
+  };
+
+  const { result } = await captureFailurePhase(() => fetch(request(path, { headers }), f.env));
+  expect(result.status).toBe(503);
+  expect(result.headers.get("content-type")).toBe("text/html; charset=utf-8");
+  expect(result.headers.get("content-language")).toBe("ja");
+  expect(result.headers.get("cache-control")).toBe("private, no-store");
+  expect(result.headers.get("content-security-policy")).toContain("form-action 'none'");
+  expect(result.headers.get("x-takosumi-failure-phase")).toBe("dispatch-rejected");
+  const html = await result.text();
+  expect(html).not.toContain("<form");
+  const links = [...html.matchAll(/href="([^"]+)"/gu)].map((match) => match[1]!.replaceAll("&amp;", "&"));
+  expect(links).toEqual([path]);
+  expect(f.seen.dashboard).toHaveLength(1);
+
+  const retried = await fetch(request(links[0], { headers }), f.env);
+  expect(retried.status).toBe(200);
+  expect(await retried.text()).toBe("<h1>請求</h1>");
+  expect(f.seen.dashboard.map(({ request }) => [request.method, new URL(request.url).search, request.headers.get("accept-language")])).toEqual([
+    ["GET", "?workspaceId=ws_selected", "ja"],
+    ["GET", "?workspaceId=ws_selected", "ja"],
+  ]);
+  expect(f.seen.selected).toBe(0);
+  expect(f.seen.generic).toHaveLength(0);
+});
+
 test("browser billing recovery leaves API requests, financial forms and known Hosted responses intact", async () => {
   const query = "?workspaceId=ws_selected";
   const form = "workspaceId=ws_selected";
   const browserHeaders = { accept: "text/html", "content-type": "application/x-www-form-urlencoded" };
   for (const value of [
-    request(root + query, { headers: { accept: "text/html" } }),
+    request(root + query),
+    request(root + query + "&format=json", { headers: { accept: "text/html" } }),
+    request(root + "/subscription" + query, { headers: { accept: "text/html" } }),
     post(root + query, { workspaceId: "ws_selected" }, { accept: "text/html" }),
     post(root + query, form, { ...browserHeaders, accept: "application/json" }),
     post(root + "/subscription" + query, new URLSearchParams(start).toString(), browserHeaders),
