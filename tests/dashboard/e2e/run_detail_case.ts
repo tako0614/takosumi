@@ -1158,6 +1158,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
 
     for (const [scenario, title] of [
       ["apply", "a completed shared Apply keeps authorized Open without redundant session reads"],
+      ["apply_screen_recovery", "a completed Apply reloads its screen after a stalled read and a 503"],
       ["apply_without_open", "a completed shared Apply without Open offers one app return"],
       ["superseded_apply", "a historical Apply stops waiting for activation after a newer state"],
       ["removed_apply", "a historical Apply offers app management after removal"],
@@ -1179,10 +1180,16 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         const removed = scenario === "removed_apply";
         const unavailable = scenario === "unavailable_apply";
         const historical = scenario === "superseded_apply" || removed || unavailable;
-        const runType = waiting || reviewReadFailed ? "plan" : historical || scenario === "apply_without_open" ? "apply" : scenario;
+        const screenRecovery = scenario === "apply_screen_recovery";
+        const runType = waiting || reviewReadFailed ? "plan" : historical || screenRecovery || scenario === "apply_without_open" ? "apply" : scenario;
         let capsuleUnavailable = unavailable;
         let reviewRead: "unavailable" | "wrong_workspace" | "current" = "unavailable";
         if (historical) await page.clock.install();
+        if (screenRecovery) {
+          const currentTime = new Date();
+          await page.clock.install({ time: currentTime });
+          await page.clock.pauseAt(new Date(currentTime.getTime() + 1_000));
+        }
         const rawName = "app-11111111-1111-4111-8111-111111111111";
         const displayName = scenario === "apply"
           ? { en: "takosumi", ja: "takosumi" }
@@ -1208,6 +1215,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         const now = "2026-11-14T00:00:00Z";
         const launchUrl = "https://screens.example.test/authorized";
         const launcherReads: string[] = [];
+        const releaseScreenRead = Promise.withResolvers<void>();
         const legacyReads: string[] = [];
         const mutations: string[] = [];
         const health = "/auth/oidc/session";
@@ -1215,7 +1223,11 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         const finishHealth = Promise.withResolvers<void>();
         let healthReads = 0;
         let guardedCapsule = false;
+        let cancelledScreenReads = 0;
         const requests: { path: string; guarded: boolean }[] = [];
+        page.on("requestfailed", (request) => {
+          if (new URL(request.url()).pathname === "/api/v1/ui-surfaces") cancelledScreenReads++;
+        });
         page.on("request", (request) => {
           const path = new URL(request.url()).pathname;
           if (path === health || path === TAKOSUMI_SHARED_DASHBOARD_SESSION_PATH || path.startsWith("/api/v1/")) {
@@ -1302,9 +1314,14 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
             return route.fulfill({ headers, json: { runs: [] } });
           }
           if (path === "/api/v1/ui-surfaces") {
+            const heldScreen = screenRecovery && launcherReads.length === 0;
             launcherReads.push(url.search);
             expect(url.searchParams.get("capsuleId")).toBe(capsuleId);
             if (scenario === "apply_without_open") return route.fulfill({ headers, json: { interfaces: [] } });
+            if (heldScreen) await releaseScreenRead.promise;
+            if (screenRecovery && launcherReads.length === 2) {
+              return route.fulfill({ status: 503, headers, json: { error: "fixture_screen_unavailable" } });
+            }
             return route.fulfill({ headers, json: { interfaces: [{
               apiVersion: "takosumi.dev/v1alpha1", kind: "Interface",
               metadata: { id: "if_partial_run", workspaceId: "ws_alpha", name: "app.launcher", ownerRef: { kind: "Capsule", id: capsuleId }, generation: 1 },
@@ -1312,8 +1329,10 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
                 type: "interface.ui.surface", version: "1", document: { launcher: true },
                 inputs: { url: { source: "capsule_output", capsuleId, outputName: "url" } }, access: { visibility: "workspace" },
               },
-              status: { phase: "Resolved", observedGeneration: 1, resolvedRevision: 1, resolvedInputs: { url: launchUrl } },
-            }], ...(partial ? { incomplete: true } : {}) } });
+              status: { phase: "Resolved", observedGeneration: 1, resolvedRevision: 1, resolvedInputs: {
+                url: heldScreen ? "https://screens.example.test/expired" : launchUrl,
+              } },
+            }], ...(partial && !screenRecovery ? { incomplete: true } : {}) } });
           }
           if (path.includes("/workspaces/") && path.endsWith("/ui-surfaces")) {
             legacyReads.push(path);
@@ -1396,6 +1415,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           return;
         }
         const open = page.getByRole("link", { name: "Open app", exact: true });
+        const reload = page.getByRole("button", { name: "Reload screens", exact: true });
         if (historical) {
           const readinessPaths = new Set([
             `/api/v1/capsules/${capsuleId}/state-versions`,
@@ -1417,6 +1437,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           await page.clock.runFor(6_100);
           expect(requests.filter(({ path }) => readinessPaths.has(path))).toHaveLength(initialReadCount);
           await expect(open).toHaveCount(0);
+          await expect(reload).toHaveCount(0);
           expect(launcherReads).toEqual([]);
           await backToApp.click();
           await expect(page).toHaveURL((url) => url.pathname === `/apps/${capsuleId}`);
@@ -1429,6 +1450,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           if (surfacesResponse) expect(await surfacesResponse).toBeNull();
           expect(launcherReads).toEqual(runType === "apply" ? [`?capsuleId=${capsuleId}`] : []);
           await expect(open).toHaveCount(0);
+          await expect(reload).toHaveCount(0);
           await expect(backToApp).toHaveCount(1);
           await expect(backToApp).toHaveAttribute("href", `/apps/${capsuleId}`);
           await backToApp.click();
@@ -1438,6 +1460,36 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           return;
         }
         const warning = page.getByRole("alert").filter({ hasText: "Couldn't read its screens." });
+        if (screenRecovery) {
+          try {
+            await expect(backToApp).toHaveAttribute("href", `/apps/${capsuleId}`);
+            await expect.poll(() => launcherReads.length).toBe(1);
+            await expect(open).toHaveCount(0);
+            await expect(warning).toHaveCount(0);
+            await page.clock.fastForward(30_100);
+            await expect(warning).toBeVisible({ timeout: 2_500 });
+            await expect.poll(() => cancelledScreenReads).toBe(1);
+            releaseScreenRead.resolve();
+            const failed = page.waitForResponse((response) =>
+              new URL(response.url()).pathname === "/api/v1/ui-surfaces" && response.status() === 503);
+            await reload.click();
+            await (await failed).finished();
+            await expect(warning).toBeVisible();
+            await expect(open).toHaveCount(0);
+            await reload.click();
+            await expect(open).toHaveAttribute("href", launchUrl);
+            await expect(warning).toHaveCount(0);
+            expect(launcherReads).toEqual(Array(3).fill(`?capsuleId=${capsuleId}`));
+            expect(legacyReads).toEqual([]);
+            expect(requests.filter(({ path }) => path === `/api/v1/runs/${runId}`)).toHaveLength(1);
+            expect(requests.filter(({ path }) => path === `/api/v1/runs/${runId}/stream`)).toHaveLength(0);
+            expect(mutations).toEqual([]);
+            expect(errors).toEqual([]);
+          } finally {
+            releaseScreenRead.resolve();
+          }
+          return;
+        }
         await expect(open).toHaveAttribute("href", launchUrl);
         await expect(warning).toBeVisible();
         await expect(page.getByText("takosumi", { exact: true })).toBeVisible();
@@ -1457,7 +1509,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         expect(requests.filter(({ path }) => path.startsWith("/api/v1/capsule-configs/") || path === `/api/v1/capsules/${capsuleId}/app`)).toEqual([]);
         expect(requests.filter(({ path }) => path === `/api/v1/runs/${runId}/stream`)).toEqual([]);
         partial = false;
-        await page.getByRole("button", { name: "Reload screens", exact: true }).click();
+        await reload.click();
         await expect.poll(() => launcherReads.length).toBe(2);
         await expect(warning).toHaveCount(0);
         await expect(open).toHaveAttribute("href", launchUrl);
