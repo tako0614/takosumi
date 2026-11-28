@@ -2199,7 +2199,15 @@ export async function resolveSharedAccountGrantSession(input: {
   const loadCandidate = async (store: AccountsStore) => {
     const record = await findActiveAccessToken({store,token});
     if (!record || record.oidcProfile !== "shared-account") return undefined;
-    const client = await resolveOidcClient({clientId:record.clientId,clients:input.clients,store});
+    const configured = input.clients.get(record.clientId);
+    // Both consumers immediately validate the grant. On a snapshot-capable
+    // store that check already reads current client revocation together with
+    // the grant, issuer session, and account generation. Keep normal client
+    // resolution for disabled registrations and stores with separate reads.
+    const client = store.findHostedGrantAuthority && store.isHostedOidcClientRevoked &&
+        configured?.profile === "shared-account" && configured.enabled === true
+      ? configured
+      : await resolveOidcClient({clientId:record.clientId,clients:input.clients,store});
     return client?.profile === "shared-account" ? {store,client,record,issuer:input.issuer} : undefined;
   };
   const load = async () => {
