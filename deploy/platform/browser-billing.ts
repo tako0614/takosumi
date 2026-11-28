@@ -310,8 +310,8 @@ export async function handlePlatformBrowserBillingRequest(
   }
   const acceptLanguage = baseView ? language ?? headers.get("accept-language") : null;
   if (acceptLanguage !== null) privateHeaders.set("accept-language", acceptLanguage);
-  const recoveryWorkspace = baseView && method === "POST" &&
-    contentType === "application/x-www-form-urlencoded" &&
+  const recoveryWorkspace = baseView &&
+    (method === "GET" ? !query.has("format") : contentType === "application/x-www-form-urlencoded") &&
     headers.get("accept")?.split(",").some((type) => type.trim() === "text/html") &&
     exactViewWorkspace(selectedWorkspace) ? selectedWorkspace : undefined;
   const dispatchUnavailable = () => recoveryWorkspace === undefined
