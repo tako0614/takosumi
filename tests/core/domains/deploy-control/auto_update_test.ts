@@ -360,6 +360,60 @@ test("an opted-in stale capsule auto-updates: plan + clean auto-apply, no client
     .toEqual(["create", "update"]);
 });
 
+for (const scenario of ["memory", "d1", "postgres", "missing", "changed_inputs"] as const) {
+  test(`outcome of a lost automatic Plan save response depends on the exact saved preparation (${scenario})`, async () => {
+    const client = scenario === "postgres" ? await PGliteSqlClient.create() : undefined;
+    try {
+      const backingStore = client ? new SqlOpenTofuControlStore({ client }) : scenario === "d1"
+        ? new CloudflareD1OpenTofuControlStore(new SqliteFakeD1())
+        : new InMemoryOpenTofuControlStore();
+      const { store, controller, runner, initialPlanCalls, initialApplyCalls } =
+        await buildActiveCapsule({ autoUpdate: true, store: backingStore });
+      const prepare = store.preparePlanRun.bind(store);
+      let saveRequests = 0;
+      let plannedId: string | undefined;
+      store.preparePlanRun = async (input) => {
+        if (input.run.autoApplyRequested !== true) return prepare(input);
+        plannedId = input.run.id;
+        saveRequests++;
+        if (scenario !== "missing") {
+          await prepare(input);
+          if (scenario === "changed_inputs") {
+            const savedInputs = (await store.getPlanRunInputs(input.run.id))!;
+            await store.putPlanRunInputs({ ...savedInputs, variables: { changed: true } });
+          }
+        }
+        throw new Error("automatic Plan save response lost");
+      };
+
+      await syncNewCommit(controller);
+      expect(saveRequests).toBe(1);
+      expect(plannedId).toBeString();
+      const saved = await store.getPlanRun(plannedId!);
+      const capsule = await store.getCapsule("cap_auto0001");
+      const activity = await store.listActivityEvents("ws_test001");
+      if (scenario === "missing" || scenario === "changed_inputs") {
+        expect(saved?.status).toBe(scenario === "missing" ? undefined : "queued");
+        expect(runner.planCalls).toBe(initialPlanCalls);
+        expect(runner.applyCalls).toBe(initialApplyCalls);
+        expect(capsule?.currentStateGeneration).toBe(1);
+        expect(activity.filter(event => event.action === "capsule.auto_update_failed")).toHaveLength(1);
+        return;
+      }
+      expect(saved?.status).toBe("succeeded");
+      expect(saved?.appliedApplyRunId).toBeString();
+      expect(runner.planCalls).toBe(initialPlanCalls + 1);
+      expect(runner.applyCalls).toBe(initialApplyCalls + 1);
+      expect(capsule?.currentStateGeneration).toBe(2);
+      expect((await planRunsOf(controller, store)).filter(run => run.autoApplyRequested === true).map(run => run.id))
+        .toEqual([plannedId!]);
+      expect(activity.filter(event => event.action === "capsule.auto_update_failed")).toHaveLength(0);
+    } finally {
+      await client?.close();
+    }
+  }, 30_000);
+}
+
 function pauseAfterAutomaticPlanCommit(store: OpenTofuControlStore) {
   const saved = Promise.withResolvers<string>();
   const ack = Promise.withResolvers<void>();

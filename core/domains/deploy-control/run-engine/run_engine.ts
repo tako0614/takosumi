@@ -234,6 +234,8 @@ import {
   CapsuleStateVersionGuardConflict,
   CapsulePlanCreationFenceConflictError,
   WorkspaceManagementAdmissionConflictError,
+  PlanRunPreparationConflictError,
+  planRunPreparationExactlyMatches,
   assertWorkspaceFreezeExpectation,
   assertWorkspaceManagementAuthorityInput,
   runCanCancelDuringDrain,
@@ -2687,22 +2689,20 @@ export class RunEngine {
       const latestCapsule = await this.#requireCapsule(capsule.id);
       assertCapsulePlanStateAuthority(latestCapsule, outerAuthority);
     }
+    const preparation = {
+      run: planRun,
+      inputs: storedPlanRunInputs,
+      ...(expectedWorkspaceManagementAuthority
+        ? { expectedWorkspaceManagementAuthority }
+        : {}),
+      ...(internal.expectedCapsulePlanAuthority
+        ? { expectedCapsulePlanAuthority: internal.expectedCapsulePlanAuthority }
+        : {}),
+    };
     let prepared;
     try {
       onPlanSaveStarted?.(planRun.id);
-      prepared = await this.#store.preparePlanRun({
-        run: planRun,
-        inputs: storedPlanRunInputs,
-        ...(expectedWorkspaceManagementAuthority
-          ? { expectedWorkspaceManagementAuthority }
-          : {}),
-        ...(internal.expectedCapsulePlanAuthority
-          ? {
-              expectedCapsulePlanAuthority:
-                internal.expectedCapsulePlanAuthority,
-            }
-          : {}),
-      });
+      prepared = await this.#store.preparePlanRun(preparation);
     } catch (error) {
       if (error instanceof CapsulePlanCreationFenceConflictError) {
         throw new OpenTofuControllerError(
@@ -2714,7 +2714,26 @@ export class RunEngine {
       if (error instanceof WorkspaceManagementAdmissionConflictError) {
         throw workspaceManagementAdmissionConflictError();
       }
-      throw error;
+      if (error instanceof PlanRunPreparationConflictError ||
+          !internal.autoApplyRequested || planRun.status !== "queued" ||
+          expectedWorkspaceManagementAuthority === undefined) throw error;
+      // An automatic Plan can already be durable when its save reply is lost.
+      // Read only the original id and preparation, then use the existing
+      // queued redispatch path. Never retry the write or infer success from
+      // an absent, changed, or differently authorized record.
+      const observed = await Promise.all([
+        this.#store.getPlanRun(planRun.id),
+        this.#store.getPlanRunInputs(planRun.id),
+        this.#store.getRunManagementAuthority({
+          id: planRun.id, workspaceId, kind: "plan",
+        }),
+      ]).catch(() => undefined);
+      if (!observed) throw error;
+      const [storedRun, storedInputs, storedAuthority] = observed;
+      if (!planRunPreparationExactlyMatches(storedRun, storedInputs, preparation) ||
+          stableStringify(storedRun) !== stableStringify(planRun) ||
+          stableStringify(storedAuthority) !== stableStringify(expectedWorkspaceManagementAuthority)) throw error;
+      prepared = { status: "existing" as const, run: storedRun };
     }
     planRun = prepared.run;
     if (prepared.status === "created") {
