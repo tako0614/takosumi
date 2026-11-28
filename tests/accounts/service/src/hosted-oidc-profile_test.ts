@@ -666,14 +666,14 @@ test("D1 billing entry reuses each fresh grant check for canonical subject verif
   const body = await entry.json();
   expect(body).toEqual({ ...scope, displayName: workspace.displayName });
   expect(grantChecks()).toBe(6);
-  expect(reads).toHaveLength(19);
+  expect(reads).toHaveLength(13);
 
   reads.length = 0;
   const standard = await f.request(path, grant.access_token);
   expect(standard.status).toBe(200);
   expect(await standard.json()).toEqual(scope);
   expect(grantChecks()).toBe(5);
-  expect(reads).toHaveLength(28);
+  expect(reads).toHaveLength(23);
 
   f.useBooleanBillingContext();
   reads.length = 0;
@@ -681,7 +681,7 @@ test("D1 billing entry reuses each fresh grant check for canonical subject verif
   expect(original.status).toBe(200);
   expect(await original.json()).toEqual(body);
   expect(grantChecks()).toBe(6);
-  expect(reads).toHaveLength(34);
+  expect(reads).toHaveLength(28);
 
   const auth = await resolveSharedAccountGrantSession({
     issuer, store, clients: new Map(f.clients.map((client) => [client.clientId, client])),
@@ -695,7 +695,8 @@ test("D1 billing entry reuses each fresh grant check for canonical subject verif
 });
 
 for (const [boundary, change] of [
-  ["binding lookup", "grant revocation"], ["final membership", "grant revocation"], ["final membership", "merge fence"],
+  ["binding lookup", "grant revocation"], ["final membership", "grant revocation"],
+  ["final membership", "client revocation"], ["final membership", "merge fence"],
 ] as const) {
   test(`D1 billing entry refuses ${change} during ${boundary}`, async () => {
     const db = new SqliteFakeD1();
@@ -728,6 +729,10 @@ for (const [boundary, change] of [
       ]);
       if (change === "grant revocation") {
         await store.revokeHostedOidcGrant!(claims(grant.id_token).sid as string, Date.now());
+      } else if (change === "client revocation") {
+        // Check the client fence itself, without changing the grant fixture.
+        await db.prepare("INSERT INTO takosumi_accounts_documents (bucket, key, document, updated_at) VALUES (?, ?, ?, ?)")
+          .bind("hosted_oidc_revoked_clients", "hosted", "null", Date.now()).run();
       } else {
         await db.prepare("INSERT INTO takosumi_accounts_documents (bucket, key, document, updated_at) VALUES (?, ?, ?, ?)")
           .bind("identity_merge_locks", subject, JSON.stringify({ operationId: "fixture_pending_merge" }), Date.now()).run();
