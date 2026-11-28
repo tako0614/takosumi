@@ -946,3 +946,66 @@ test("a source sync records the runner's full resolved ref and drops anything th
     expect(latest?.resolvedRef, String(reported)).toBe(recorded);
   }
 });
+
+for (const pauseAfter of ["source settlement", "automatic claim"] as const) {
+  test(`an older automatic SourceSync callback cannot undo a newer applied update after ${pauseAfter}`, async () => {
+    const paused = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    class SourceAcknowledgementOrderStore extends InMemoryOpenTofuControlStore {
+      #heldFirst = false;
+
+      async #holdResponse() {
+        if (this.#heldFirst) return;
+        this.#heldFirst = true;
+        paused.resolve();
+        await release.promise;
+      }
+
+      override async commitSourceSyncSuccess(input: Parameters<InMemoryOpenTofuControlStore["commitSourceSyncSuccess"]>[0]) {
+        const result = await super.commitSourceSyncSuccess(input);
+        if (result.won && pauseAfter === "source settlement") await this.#holdResponse();
+        return result;
+      }
+      override async updateCapsuleLifecycle(input: UpdateCapsuleLifecycleCommand) {
+        const result = await super.updateCapsuleLifecycle(input);
+        if (result.kind === "updated" && input.mutation.kind === "auto-update-claim" && pauseAfter === "automatic claim") {
+          await this.#holdResponse();
+        }
+        return result;
+      }
+    }
+    const store = new SourceAcknowledgementOrderStore();
+    const { controller, runner, initialPlanCalls, initialApplyCalls } =
+      await buildActiveCapsule({ autoUpdate: true, store });
+    const original = syncNewCommit(controller);
+    let newerReportId: string | undefined;
+    try {
+      await paused.promise;
+      runner.sourceSyncResult = {
+        ...runner.sourceSyncResult,
+        resolvedCommit: "e".repeat(40),
+        archiveDigest: "sha256:" + "e".repeat(64),
+      };
+      await syncNewCommit(controller);
+      const newer = await store.getCapsule("cap_auto0001");
+      expect(newer?.currentStateGeneration).toBe(2);
+      expect(runner.applyCalls - initialApplyCalls).toBe(1);
+      newerReportId = newer?.compatibilityReportId;
+      expect(newerReportId).toBeDefined();
+    } finally {
+      release.resolve();
+      await original;
+    }
+    const plans = (await planRunsOf(controller, store)).filter(run => run.autoApplyRequested === true);
+    const appliedCommits = await Promise.all(plans.filter(run => run.appliedApplyRunId)
+      .map(run => store.getSourceSnapshot(run.sourceSnapshotId!)));
+    const capsule = await store.getCapsule("cap_auto0001");
+    expect(capsule?.status).toBe("active");
+    expect(capsule?.currentStateGeneration).toBe(2);
+    expect(capsule?.compatibilityReportId).toBe(newerReportId);
+    expect((await store.listSourceSyncRuns("src_a")).map(run => run.status)).toEqual(["succeeded", "succeeded"]);
+    expect(runner.planCalls - initialPlanCalls).toBe(1);
+    expect(runner.applyCalls - initialApplyCalls).toBe(1);
+    expect(appliedCommits.map(snapshot => snapshot?.resolvedCommit)).toEqual(["e".repeat(40)]);
+  });
+}

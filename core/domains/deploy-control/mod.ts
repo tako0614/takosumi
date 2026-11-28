@@ -2392,7 +2392,12 @@ export class OpenTofuController {
       // Re-read: the stale patch just rewrote the row, and the opt-in /
       // attempt marker must be judged against the current record.
       const capsule = await this.#store.getCapsule(input.capsule.id);
-      if (!capsule || capsule.autoUpdate !== true) return;
+      if (
+        !capsule || capsule.autoUpdate !== true || capsule.status !== "stale" ||
+        capsule.installConfigId !== input.capsule.installConfigId ||
+        capsule.currentStateGeneration !== input.capsule.currentStateGeneration ||
+        capsule.currentStateVersionId !== input.capsule.currentStateVersionId
+      ) return;
       if (appRunAuthority(capsuleWithOwnershipForAdmission(capsule,
         await this.#appOwnership?.getOwnership(capsule.id))) === undefined) return;
       if (capsule.autoUpdateAttemptSourceSnapshotId === input.snapshot.id) {
@@ -2440,6 +2445,14 @@ export class OpenTofuController {
           autoApplyRequested: true,
           sourceSnapshotId: input.snapshot.id,
           expectedWorkspaceManagementAuthority,
+          // The claim response can lag a newer Apply. Fence the observed
+          // state at Plan persistence so the old snapshot cannot use that Apply's state.
+          expectedCapsulePlanAuthority: {
+            installConfigId: capsule.installConfigId,
+            executionAuthorityEpoch: epoch,
+            currentStateGeneration: capsule.currentStateGeneration,
+            currentStateVersionId: capsule.currentStateVersionId,
+          },
           // An automatic update moves the app to its tracked ref's new commit.
           origin: { kind: "revision", ref: input.snapshot.ref },
         },
