@@ -957,6 +957,58 @@ test("rollback points to a read-only recovery after the Plan is acknowledged", a
   expect(r.result.recovery).toContain("--rollback-plan");
 });
 
+test("saved rollback keeps the selected Plan when a read is interrupted", async () => {
+  const args = rollbackArgs.flatMap(arg => arg.startsWith("--idempotency-key") ? ["--rollback-plan", rollbackPlan.id] : [arg]);
+  const statePath = `/api/v1/state-versions/${rollbackTarget.id}`;
+  const planPath = `/api/v1/runs/${rollbackPlan.id}`;
+  for (const [interrupted, code] of [["state", "authentication_unavailable"], ["plan", "request_not_confirmed"]] as const) {
+    const r = await invoke(args, req => {
+      expect(req.method).toBe("GET");
+      if (new URL(req.url).pathname === statePath) {
+        return interrupted === "state"
+          ? Response.json({ error: "authentication_unavailable" }, { status: 503 })
+          : Response.json({ stateVersion: rollbackTarget });
+      }
+      expect(new URL(req.url).pathname).toBe(planPath);
+      return new Response(new ReadableStream({
+        start(controller) { controller.error(new TypeError("fixture lost the saved Plan body")); },
+      }));
+    });
+    expect(r.code).toBe(1);
+    expect(r.calls.map(req => new URL(req.url).pathname)).toEqual(interrupted === "state" ? [statePath] : [statePath, planPath]);
+    expect(r.result).toMatchObject({ status: "unconfirmed", stateVersionId: rollbackTarget.id, planRunId: rollbackPlan.id, code });
+    expect(r.result).not.toHaveProperty("plan");
+    expect(r.result.recovery).toContain("--rollback-plan");
+  }
+  const retried = await invoke(args, req => {
+    expect(req.method).toBe("GET");
+    return new URL(req.url).pathname === statePath
+      ? Response.json({ stateVersion: rollbackTarget })
+      : Response.json({ run: rollbackPlan });
+  });
+  expect(retried.code).toBe(0);
+  expect(retried.result).toMatchObject({ status: "review_required", planRunId: rollbackPlan.id });
+
+  const forbidden = await invoke(args, req => {
+    expect(req.method).toBe("GET");
+    return Response.json({ error: "forbidden" }, { status: 403 });
+  });
+  expect(forbidden.code).toBe(1);
+  expect(forbidden.result).toMatchObject({ status: "refused", code: "forbidden", planRunId: rollbackPlan.id });
+  expect(forbidden.result).not.toHaveProperty("recovery");
+
+  const forbiddenWithLostBody = await invoke(args, req => {
+    expect(req.method).toBe("GET");
+    if (new URL(req.url).pathname === statePath) return Response.json({ stateVersion: rollbackTarget });
+    return new Response(new ReadableStream({
+      start(controller) { controller.error(new TypeError("fixture lost the refusal body")); },
+    }), { status: 403 });
+  });
+  expect(forbiddenWithLostBody.code).toBe(1);
+  expect(forbiddenWithLostBody.result).toMatchObject({ status: "refused", code: "http_403", planRunId: rollbackPlan.id });
+  expect(forbiddenWithLostBody.result).not.toHaveProperty("recovery");
+});
+
 test("saved rollback review rejects a different Run, app, workspace or target without POST", async () => {
   const args = rollbackArgs.flatMap(arg => arg.startsWith("--idempotency-key") ? ["--rollback-plan", rollbackPlan.id] : [arg]);
   for (const run of [

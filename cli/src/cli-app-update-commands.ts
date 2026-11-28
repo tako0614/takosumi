@@ -373,6 +373,7 @@ export async function runAppRollback(args: string[], io: CliIo): Promise<number>
   let appId: string | undefined;
   let stateVersionId: string | undefined;
   let planRunId: string | undefined;
+  let savedReadStatus: number | undefined;
   let submitted = false;
   try {
     const parsed = argumentsFor(args, "rollback");
@@ -390,11 +391,18 @@ export async function runAppRollback(args: string[], io: CliIo): Promise<number>
     }
     stateVersionId = target;
     options = selectTarget(options);
+    planRunId = savedPlanId;
     const selectedApp = appId;
     const plan = await within(parsed.wait, async signal => {
-      const request = client(options, signal);
+      const request = client(options, signal, savedPlanId === undefined ? undefined : status => {
+        savedReadStatus = status;
+      });
+      const read = (path: string) => {
+        savedReadStatus = undefined;
+        return request(path);
+      };
       const path = `/api/v1/state-versions/${encodeURIComponent(target)}`;
-      const body = await request(path);
+      const body = await read(path);
       const version = isRecord(body) ? body.stateVersion : undefined;
       if (!isRecord(version) || version.id !== target || version.capsuleId !== selectedApp ||
         !bounded(version.workspaceId, 256) || !bounded(version.environment, 256) ||
@@ -413,7 +421,7 @@ export async function runAppRollback(args: string[], io: CliIo): Promise<number>
         planRunId = selectedPlanId;
       }
       for (;;) {
-        const run = scopedRun(await request(`/api/v1/runs/${encodeURIComponent(selectedPlanId)}`), selectedPlanId);
+        const run = scopedRun(await read(`/api/v1/runs/${encodeURIComponent(selectedPlanId)}`), selectedPlanId);
         planRunId = run.id;
         if (run.status !== "queued" && run.status !== "running") return run;
         await pause(1_000, signal);
@@ -430,10 +438,18 @@ export async function runAppRollback(args: string[], io: CliIo): Promise<number>
     return 0;
   } catch (error) {
     // A save deadline may expire before the store durably accepts this Plan.
-    const refused = !submitted || (!planRunId && !planSaveTimeoutDetails(error) &&
-      error instanceof DeployControlApiError && error.status >= 400 && error.status < 500);
+    const httpStatus = error instanceof DeployControlApiError ? error.status : savedReadStatus;
+    // A refusal already received in the headers survives an interrupted body.
+    const definitiveReadRefusal = httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500 &&
+      httpStatus !== 408 && httpStatus !== 429;
+    const savedReadInterrupted = !submitted && planRunId !== undefined && !definitiveReadRefusal &&
+      (httpStatus === 408 || httpStatus === 429 || (httpStatus !== undefined && httpStatus >= 500) ||
+        error instanceof TypeError || (error instanceof Refusal && error.code === "observation_timeout"));
+    const refused = !savedReadInterrupted &&
+      (!submitted || (!planRunId && !planSaveTimeoutDetails(error) &&
+        httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500));
     let recovery: string | undefined;
-    if (submitted && !refused) {
+    if (!refused) {
       if (planRunId) {
         recovery = isJapaneseCli()
           ? "同じ接続先・本人・アプリ・状態バージョンで、返された planRunId を --rollback-plan に渡して読み直してください。"
@@ -442,7 +458,10 @@ export async function runAppRollback(args: string[], io: CliIo): Promise<number>
         recovery = "Retry only the same app, StateVersion, idempotency key, target URL, and Accounts identity.";
       }
     }
-    write(io, options, { status: refused ? "refused" : "unconfirmed", appId, stateVersionId, planRunId, code: errorCode(error),
+    const code = !(error instanceof DeployControlApiError) && savedReadStatus !== undefined && savedReadStatus >= 400
+      ? `http_${savedReadStatus}`
+      : errorCode(error);
+    write(io, options, { status: refused ? "refused" : "unconfirmed", appId, stateVersionId, planRunId, code,
       recovery });
     return error instanceof Refusal && ARGUMENT_REFUSALS.has(error.code) ? 2 : 1;
   }
