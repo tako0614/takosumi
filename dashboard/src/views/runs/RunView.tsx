@@ -645,9 +645,18 @@ function Inner(props: { readonly session: SessionRecord }) {
     return value?.scope === readScope() ? value.logs : undefined;
   };
   // A failed cost read is unavailable and is never treated as free.
-  const [cost] = createResource(readScope, async (scope) => ({
+  const [cost, { refetch: refetchCost }] = createResource(readScope, async (scope) => ({
     scope, read: await readRunCost(() => getRunCostInfo(scope.id, readOptions(scope))),
   }));
+  const costRead = () => {
+    const value = readyOrUndefined(cost);
+    return value?.scope === readScope() ? value.read : undefined;
+  };
+  const costBlocked = () => {
+    const read = costRead();
+    return read?.status === "loaded" && read.cost.blocked;
+  };
+  const canApplyWithCost = () => costRead() !== undefined && !costBlocked();
   const providerConnectionRequest = createMemo(() => {
     const current = runLatest();
     const referencedConnectionIds = providerConnectionIdsFromResolutions(
@@ -1281,7 +1290,7 @@ function Inner(props: { readonly session: SessionRecord }) {
     const currentRun = runLatest();
     if (!currentRun || currentRun.id !== runId() || !currentRun.capsuleId ||
       !currentRun.workspaceId || !isReviewRun(currentRun) || unconfirmedApply() || stalePlan() || heldUninstallApp(currentRun)) return;
-    if (reviewState(currentRun) !== "ready") return;
+    if (reviewState(currentRun) !== "ready" || !canApplyWithCost()) return;
     const attempt = { plan: currentRun, epoch: runEpoch };
     if (
       currentRun &&
@@ -1519,15 +1528,6 @@ function Inner(props: { readonly session: SessionRecord }) {
     return r !== undefined && canCancelRun(r);
   };
 
-  // `readRunCost` never rejects, so reading `.latest` cannot throw.
-  const costRead = () => {
-    const value = cost.latest;
-    return value?.scope === readScope() ? value.read : undefined;
-  };
-  const costBlocked = () => {
-    const read = costRead();
-    return read?.status === "loaded" && read.cost.blocked;
-  };
   const appConnectHref = () =>
     createAppHandoffConnectHref(appHandoff, completedRunLaunchUrl());
 
@@ -2025,14 +2025,25 @@ function Inner(props: { readonly session: SessionRecord }) {
                   {/* cost (backend values only). A failed read is an explicit
                       unknown-cost line, never silence; a rated-zero or
                       billing-disabled cost renders nothing unless blocked. */}
+                  <Show when={isDeployableRun(r()) && cost.loading}>
+                    <p class="wa-cost-line" role="status">{t("run.cost.loading")}</p>
+                  </Show>
                   <Show
                     when={(() => {
-                      const read = costRead();
-                      if (!read || !isDeployableRun(r())) return undefined;
-                      return runCostDisplayState(read);
+                      const read = isDeployableRun(r()) ? costRead() : undefined;
+                      return read ? runCostDisplayState(read) : undefined;
                     })()}
                   >
-                    {(state) => <CostSummary state={state()} />}
+                    {(state) => (
+                      <>
+                        <CostSummary state={state()} />
+                        <Show when={state().kind === "unavailable"}>
+                          <Button variant="secondary" size="sm" type="button" onClick={() => void refetchCost()}>
+                            {t("run.cost.retry")}
+                          </Button>
+                        </Show>
+                      </>
+                    )}
                   </Show>
 
                   {/* primary action */}
@@ -2082,7 +2093,7 @@ function Inner(props: { readonly session: SessionRecord }) {
                           r().type === "destroy_plan" ? "danger" : "primary"
                         }
                         type="button"
-                        disabled={deploy.busy() || costBlocked()}
+                        disabled={deploy.busy() || !canApplyWithCost()}
                         busy={deploy.busy()}
                         onClick={() => void deploy.run(undefined)}
                       >
@@ -2212,7 +2223,7 @@ function Inner(props: { readonly session: SessionRecord }) {
                       <Button
                         variant="danger"
                         type="button"
-                        disabled={deploy.busy() || costBlocked()}
+                        disabled={deploy.busy() || !canApplyWithCost()}
                         busy={deploy.busy()}
                         onClick={() => void deploy.run(true)}
                       >

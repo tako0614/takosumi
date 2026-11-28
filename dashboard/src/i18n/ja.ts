@@ -175,6 +175,8 @@ export const ja = {
   "installStore.costRatedZero": "見積もり額は {amount} です。",
   "installStore.costNotApplicable": "見積もりなし。クラウドの利用料がかかる場合があります。",
   "run.cost.unavailable": "料金を取得できませんでした。実際の料金は接続先で確認してください。",
+  "run.cost.loading": "料金を確認中…",
+  "run.cost.retry": "料金を読み込み直す",
   "installStore.moduleTitle": "構成を選択",
   "installStore.moduleHint": "使う構成を選んでください。",
   "installStore.name": "配備名",

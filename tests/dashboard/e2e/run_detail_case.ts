@@ -1159,12 +1159,14 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
     for (const [scenario, title] of [
       ["apply", "a completed shared Apply keeps authorized Open without redundant session reads"],
       ["apply_screen_recovery", "a completed Apply reloads its screen after a stalled read and a 503"],
+      ["apply_cost_pending", "a completed Apply stays readable during a stalled cost read"],
       ["apply_without_open", "a completed shared Apply without Open offers one app return"],
       ["superseded_apply", "a historical Apply stops waiting for activation after a newer state"],
       ["removed_apply", "a historical Apply offers app management after removal"],
       ["unavailable_apply", "a historical Apply withholds Open until current app state is read"],
       ["destroy_apply", "a completed shared Destroy offers one app return without Open"],
       ["plan", "a completed shared Plan retains a fresh approval history read"],
+      ["plan_cost_recovery", "a reviewed Plan recovers its cost read without bypassing the cost decision"],
       ["waiting_approval", "a shared Plan awaiting approval retries current state before withholding stale approval"],
       ["approval_read_failed", "a guarded Plan recovers an unavailable state read before approval"],
       ["apply_read_failed", "a guarded Plan recovers an unavailable state read before Apply"],
@@ -1181,11 +1183,14 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         const unavailable = scenario === "unavailable_apply";
         const historical = scenario === "superseded_apply" || removed || unavailable;
         const screenRecovery = scenario === "apply_screen_recovery";
-        const runType = waiting || reviewReadFailed ? "plan" : historical || screenRecovery || scenario === "apply_without_open" ? "apply" : scenario;
+        const planCostRecovery = scenario === "plan_cost_recovery";
+        const costHeld = planCostRecovery || scenario === "apply_cost_pending";
+        const runType = waiting || reviewReadFailed || planCostRecovery ? "plan"
+          : historical || screenRecovery || scenario === "apply_without_open" || costHeld ? "apply" : scenario;
         let capsuleUnavailable = unavailable;
         let reviewRead: "unavailable" | "wrong_workspace" | "current" = "unavailable";
         if (historical) await page.clock.install();
-        if (screenRecovery) {
+        if (screenRecovery || costHeld) {
           const currentTime = new Date();
           await page.clock.install({ time: currentTime });
           await page.clock.pauseAt(new Date(currentTime.getTime() + 1_000));
@@ -1216,6 +1221,9 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         const launchUrl = "https://screens.example.test/authorized";
         const launcherReads: string[] = [];
         const releaseScreenRead = Promise.withResolvers<void>();
+        const releaseCostRead = Promise.withResolvers<void>();
+        let costReads = 0;
+        let cancelledCostReads = 0;
         const legacyReads: string[] = [];
         const mutations: string[] = [];
         const health = "/auth/oidc/session";
@@ -1226,7 +1234,9 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         let cancelledScreenReads = 0;
         const requests: { path: string; guarded: boolean }[] = [];
         page.on("requestfailed", (request) => {
-          if (new URL(request.url()).pathname === "/api/v1/ui-surfaces") cancelledScreenReads++;
+          const path = new URL(request.url()).pathname;
+          if (path === "/api/v1/ui-surfaces") cancelledScreenReads++;
+          if (path === `/api/v1/runs/${runId}/cost`) cancelledCostReads++;
         });
         page.on("request", (request) => {
           const path = new URL(request.url()).pathname;
@@ -1277,9 +1287,14 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           } } });
           if (path === `/api/v1/runs/${runId}/stream`) return route.fulfill({ contentType: "text/event-stream", body: "" });
           if (path === `/api/v1/runs/${runId}/logs`) return route.fulfill({ headers, json: { diagnostics, auditEvents: [] } });
-          if (path === `/api/v1/runs/${runId}/cost`) return route.fulfill({ headers, json: { cost: {
-            runId, billingMode: "disabled", estimatedUsdMicros: 0, ratingStatus: "not_applicable", blocked: false, reasons: [],
-          } } });
+          if (path === `/api/v1/runs/${runId}/cost`) {
+            const first = ++costReads === 1;
+            if (costHeld && first) await releaseCostRead.promise;
+            return route.fulfill({ headers, json: { cost: {
+              runId, billingMode: "disabled", estimatedUsdMicros: 0, ratingStatus: "not_applicable",
+              blocked: planCostRecovery && !first, reasons: [],
+            } } });
+          }
           if (path === `/api/v1/capsules/${capsuleId}`) {
             if (capsuleUnavailable || (reviewReadFailed && reviewRead === "unavailable")) {
               return route.fulfill({ status: 503, json: { error: "fixture_unavailable" } });
@@ -1386,6 +1401,36 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
             expect(errors).toEqual([]);
           } finally {
             finishHealth.resolve();
+          }
+          return;
+        }
+        if (costHeld) {
+          try {
+            await expect.poll(() => costReads).toBe(1);
+            await expect(backToApp).toHaveAttribute("href", `/apps/${capsuleId}`, { timeout: 2_500 });
+            if (planCostRecovery) {
+              const apply = page.getByRole("button", { name: "Allow and apply", exact: true });
+              await expect(page.getByText("Checking costs…", { exact: true })).toBeVisible();
+              await expect(apply).toBeDisabled();
+              await page.clock.fastForward(30_100);
+              await expect.poll(() => cancelledCostReads).toBe(1);
+              releaseCostRead.resolve();
+              await expect(page.getByText("Could not load costs. Check pricing with the connected cloud.", { exact: true })).toBeVisible();
+              await expect(apply).toBeEnabled();
+              const reloadCost = page.getByRole("button", { name: "Reload costs", exact: true });
+              await reloadCost.click();
+              await expect(page.getByText("This app can't run this action.", { exact: true })).toBeVisible();
+              await expect(page.getByRole("button", { name: "Can't apply", exact: true })).toBeDisabled();
+              expect(costReads).toBe(2);
+            } else {
+              await expect(page.getByText("Applied.", { exact: true })).toBeVisible();
+            }
+            expect(requests.filter(({ path }) => path === `/api/v1/runs/${runId}`)).toHaveLength(1);
+            expect(requests.filter(({ path }) => path === `/api/v1/runs/${runId}/stream`)).toHaveLength(0);
+            expect(mutations).toEqual([]);
+            expect(errors).toEqual([]);
+          } finally {
+            releaseCostRead.resolve();
           }
           return;
         }
