@@ -102,7 +102,8 @@ takosumi apps rollback cap_example --state-version state_example --rollback-plan
   --url https://takosumi.example.com --json
 ```
 
-この操作は読取りのみです。作成の受付が不明で `planRunId` がまだ分からない場合は、同じ接続先・本人・アプリ・状態バージョン・キーで作成コマンドを再実行します。
+この操作は読取りのみです。読取りが一時的に失敗すると、CLIは選択した `planRunId` を `unconfirmed` として返します。同じ `--rollback-plan` コマンドで読み直せます。
+作成の受付が不明で `planRunId` がまだ分からない場合は、同じ接続先・本人・アプリ・状態バージョン・キーで作成コマンドを再実行します。
 
 ## 保存Planを実行する
 

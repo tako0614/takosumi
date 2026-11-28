@@ -390,6 +390,7 @@ export async function runAppRollback(args: string[], io: CliIo): Promise<number>
     }
     stateVersionId = target;
     options = selectTarget(options);
+    planRunId = savedPlanId;
     const selectedApp = appId;
     const plan = await within(parsed.wait, async signal => {
       const request = client(options, signal);
@@ -430,10 +431,15 @@ export async function runAppRollback(args: string[], io: CliIo): Promise<number>
     return 0;
   } catch (error) {
     // A save deadline may expire before the store durably accepts this Plan.
-    const refused = !submitted || (!planRunId && !planSaveTimeoutDetails(error) &&
-      error instanceof DeployControlApiError && error.status >= 400 && error.status < 500);
+    const httpStatus = error instanceof DeployControlApiError ? error.status : undefined;
+    const savedReadInterrupted = !submitted && planRunId !== undefined &&
+      (httpStatus === 408 || httpStatus === 429 || (httpStatus !== undefined && httpStatus >= 500) ||
+        error instanceof TypeError || (error instanceof Refusal && error.code === "observation_timeout"));
+    const refused = !savedReadInterrupted &&
+      (!submitted || (!planRunId && !planSaveTimeoutDetails(error) &&
+        httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500));
     let recovery: string | undefined;
-    if (submitted && !refused) {
+    if (!refused) {
       if (planRunId) {
         recovery = isJapaneseCli()
           ? "同じ接続先・本人・アプリ・状態バージョンで、返された planRunId を --rollback-plan に渡して読み直してください。"

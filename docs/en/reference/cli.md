@@ -107,6 +107,7 @@ takosumi apps rollback cap_example --state-version state_example --rollback-plan
   --url https://takosumi.example.com --json
 ```
 
+A temporary failure in this read-only mode returns `unconfirmed` with the selected `planRunId`. Rerun the same `--rollback-plan` command to read it again.
 If the creation response was lost before you received a `planRunId`, retry the creation command with the same URL, account, app, StateVersion, and idempotency key.
 
 ## Execute a saved Plan
