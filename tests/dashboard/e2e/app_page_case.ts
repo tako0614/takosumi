@@ -639,7 +639,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       expect(errors).toEqual([]);
     });
 
-    for (const response of ["accepted", "interrupted"] as const) {
+    for (const response of ["accepted", "interrupted", "held receipt", "held conflict"] as const) {
       test(`screen retry (${response}) uses the app and refreshes without another write`, async ({ page }) => {
         await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
         const base = `/api/v1/capsules/${CAPSULE_ID}`;
@@ -648,17 +648,39 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
           stateGeneration: 3, errorCode: "interface_materialization_failed",
         };
         const retryPath = `${base}/interface-materialization-failures/${failure.id}/retries`;
+        const held = response === "held receipt" || response === "held conflict";
+        if (held) {
+          await page.clock.install();
+          await page.addInitScript((path) => {
+            const send = window.fetch.bind(window);
+            window.fetch = async (input, init) => {
+              const result = await send(input, init);
+              if (init?.method === "POST" && new URL(result.url).pathname === path) {
+                Object.defineProperty(result, "json", { value: () => {
+                  document.documentElement.dataset.screenRetryBodyHeld = "true";
+                  return new Promise(() => {});
+                } });
+              }
+              return result;
+            };
+          }, retryPath);
+        }
         const screenUrl = "https://apps.example.test/recovered-screen";
         const writes: { path: string; body: unknown }[] = [];
+        let submitted = false;
         let pending = false;
         let screenAvailable = false;
         let readbacks = 0;
         await page.route("**/api/v1/**", async (route) => {
           const request = route.request();
           const path = new URL(request.url()).pathname;
-          if (request.method() === "POST" && path.endsWith("/retries")) {
+          if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method())) {
             writes.push({ path, body: request.postDataJSON() });
+          }
+          if (request.method() === "POST" && path.endsWith("/retries")) {
             if (path !== retryPath) return route.fulfill({ status: 403, json: { error: "workspace_role_required" } });
+            submitted = true;
+            if (response === "held conflict") return route.fulfill({ status: 409, json: { error: "failed_precondition" } });
             pending = true;
             if (response === "interrupted") return route.abort("failed");
             return route.fulfill({ json: { retry: {
@@ -667,7 +689,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
             } } });
           }
           if (path === `${base}/app`) {
-            if (pending) readbacks += 1;
+            if (submitted) readbacks += 1;
             return route.fulfill({ json: { app: appView(CAPSULE_ID, PORTABLE_EXPECTATIONS.appName, {
               state: pending ? "installed" : "needs_attention",
               primaryAction: screenAvailable ? "open" : pending ? "view_resources" : "retry_screen",
@@ -682,12 +704,19 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
 
         await page.goto(`/apps/${CAPSULE_ID}`);
         await page.getByTestId("app-primary").getByRole("button", { name: "Try again", exact: true }).click();
+        if (held) {
+          await expect(page.locator("html")).toHaveAttribute("data-screen-retry-body-held", "true");
+          await page.clock.fastForward(30_001);
+        }
         const notice = page.getByTestId("screen-retry-result");
-        await expect(notice).toContainText(response === "accepted" ? "The screen retry was accepted." : "Could not confirm the screen retry.");
-        await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-state", "installed");
+        const message = response === "accepted" ? "The screen retry was accepted." :
+          response === "held conflict" ? "The screen’s status changed. Check the current status." : "Could not confirm the screen retry.";
+        await expect(notice).toContainText(message);
+        await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-state", pending ? "installed" : "needs_attention");
         await expect(page.getByRole("link", { name: "Open", exact: true })).toHaveCount(0);
-        expect(readbacks).toBe(1);
+        await expect.poll(() => readbacks).toBe(1);
 
+        pending = true;
         screenAvailable = true;
         await notice.getByRole("button", { name: "Refresh", exact: true }).click();
         await expect(page.getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", screenUrl);
