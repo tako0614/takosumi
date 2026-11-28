@@ -1,7 +1,7 @@
 import { installDisplayName } from "./install-names.ts";
 import { normalizeInstallConfigSourceUrl } from "takosumi-contract/install-configs";
 import { normalizeCompatibilityReportModulePath } from "takosumi-contract/capsules";
-import { capsuleInstallConfigReAdoptionAuthoritySnapshot, readPendingRepositoryReAdoption } from "./install-config-re-adoptions.ts";
+import { capsuleInstallConfigReAdoptionAuthoritySnapshot, readPendingRepositoryReAdoption, readPendingRepositoryReAdoptionReceipt } from "./install-config-re-adoptions.ts";
 import { matchesCurrentRevision, revisionTargetIdentity } from "./install-config-re-adoption-context.ts";
 import { sameGitName } from "./revision-plans.ts";
 import type { AppAccess } from "takosumi-contract/app-access";
@@ -64,7 +64,6 @@ import {
   gitRevisionPreparationStalled,
   type PreparingGitPlanCoordinator,
 } from "../../../../core/domains/install-plans/store.ts";
-import { pendingRepositoryReAdoptionReceipt } from "../../../../core/domains/capsules/repository_re_adoption.ts";
 import { errorJson, json, methodNotAllowed } from "../http-helpers.ts";
 import {
   type ControlDispatchContext,
@@ -400,7 +399,7 @@ async function readAppOverview(
       // Core treats a missing epoch on historical Plans as epoch 1.
       if ((planRun.capsuleExecutionAuthorityEpoch ?? 1) < epoch) return true;
       if (planRun.operation !== "update" || planRun.origin?.kind === "rollback") return false;
-      const pending = await pendingRepositoryReAdoptionReceipt(capsule, configForReview);
+      const pending = await readPendingRepositoryReAdoptionReceipt(operations, capsule, configForReview);
       return pending !== undefined && pending.sourceSnapshotId !== planRun.sourceSnapshotId;
     })).value === true);
   const derived = deriveCapsuleAppStatus({

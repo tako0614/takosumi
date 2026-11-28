@@ -747,6 +747,11 @@ export interface ControlPlaneOperations {
   getCapsuleAdoptedSourceRevision(
     capsuleId: string,
   ): Promise<CapsuleAdoptedSourceRevision | undefined>;
+  /** Read whether repository settings still await an Apply. */
+  readPendingRepositoryReAdoptionReceipt?(
+    capsule: Capsule,
+    config: InstallConfig,
+  ): Promise<NonNullable<NonNullable<InstallConfig["internal"]>["reAdoption"]> | undefined>;
   /** Value-free teardown and replacement targets for one app/state snapshot. */
   listCapsuleAppliedDestroyConnectionIds?(
     capsule: Capsule,

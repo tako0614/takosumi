@@ -271,6 +271,8 @@ export interface PlanRun {
    * are not safe to redispatch.
    */
   readonly executionInputsDigest?: string;
+  /** Private reference to the verified settings used by a historical rollback. */
+  readonly rollbackInstallConfig?: { readonly id: string; readonly digest: string };
   readonly requiredProviders: readonly string[];
   /**
    * Exact child-module provider identities pinned by current Plan creation.
@@ -453,7 +455,7 @@ export interface PlanRunCapsuleContext {
 
 export type PublicPlanRun = Omit<
   PlanRun,
-  "executionInputsDigest" | "providerLockArtifact" | "pendingAutoApplyRunId"
+  "executionInputsDigest" | "providerLockArtifact" | "pendingAutoApplyRunId" | "rollbackInstallConfig"
 >;
 
 export interface PlanRunSummary {
