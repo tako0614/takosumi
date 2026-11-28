@@ -970,7 +970,9 @@ test("saved rollback keeps the selected Plan when a read is interrupted", async 
           : Response.json({ stateVersion: rollbackTarget });
       }
       expect(new URL(req.url).pathname).toBe(planPath);
-      throw new TypeError("fixture lost the saved Plan read");
+      return new Response(new ReadableStream({
+        start(controller) { controller.error(new TypeError("fixture lost the saved Plan body")); },
+      }));
     });
     expect(r.code).toBe(1);
     expect(r.calls.map(req => new URL(req.url).pathname)).toEqual(interrupted === "state" ? [statePath] : [statePath, planPath]);
@@ -994,6 +996,17 @@ test("saved rollback keeps the selected Plan when a read is interrupted", async 
   expect(forbidden.code).toBe(1);
   expect(forbidden.result).toMatchObject({ status: "refused", code: "forbidden", planRunId: rollbackPlan.id });
   expect(forbidden.result).not.toHaveProperty("recovery");
+
+  const forbiddenWithLostBody = await invoke(args, req => {
+    expect(req.method).toBe("GET");
+    if (new URL(req.url).pathname === statePath) return Response.json({ stateVersion: rollbackTarget });
+    return new Response(new ReadableStream({
+      start(controller) { controller.error(new TypeError("fixture lost the refusal body")); },
+    }), { status: 403 });
+  });
+  expect(forbiddenWithLostBody.code).toBe(1);
+  expect(forbiddenWithLostBody.result).toMatchObject({ status: "refused", code: "http_403", planRunId: rollbackPlan.id });
+  expect(forbiddenWithLostBody.result).not.toHaveProperty("recovery");
 });
 
 test("saved rollback review rejects a different Run, app, workspace or target without POST", async () => {
