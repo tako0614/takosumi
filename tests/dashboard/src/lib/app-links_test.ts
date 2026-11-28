@@ -116,6 +116,12 @@ describe("app page links", () => {
     expect(parseInstallPrefill(withPaths.slice("/new".length))).toEqual({
       git: "https://github.com/example/office.git", ref: "v2", sourcePath: "apps", path: "deploy/opentofu",
     });
+    for (const name of ["Office\nBeta", "Office\rBeta", "Office\0Beta", "x".repeat(97)]) {
+      expect(reinstallHref({
+        repositoryUrl: "https://github.com/example/office.git", ref: "v2",
+        sourcePath: "apps", path: "deploy/opentofu", name,
+      })).toBe(withPaths);
+    }
     expect(new URL(reinstallHref({ repositoryUrl: "https://github.com/example/office.git", path: "../escape" }), "https://d.test").searchParams.has("path")).toBe(false);
     // No known ref: none is invented.
     expect(new URL(reinstallHref({ repositoryUrl: "https://github.com/example/office.git" }), "https://d.test").searchParams.has("ref")).toBe(false);

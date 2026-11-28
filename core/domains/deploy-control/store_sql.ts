@@ -318,6 +318,7 @@ import {
   isApplyRunRecord,
   isPlanRunRecord,
   isSourceSyncRunRecord,
+  readSourceSyncSnapshotProducer,
   isRecoverableOpenTofuRunRecord,
   normalizeStoredCapsuleCompatibilityLevel,
   normalizeStoredCapsuleCompatibilityReport,
@@ -4937,6 +4938,29 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
       )
       .returning({ id: pgSchema.runs.id });
     return rows.length === 1;
+  }
+
+  async findSourceSyncRunForSnapshot(
+    workspaceId: string,
+    sourceId: string,
+    snapshotId: string,
+  ): Promise<SourceSyncRun | undefined> {
+    const runs = pgSchema.runs;
+    const rows = await this.#db
+      .select({ id: runs.id, json: runs.runJson })
+      .from(runs)
+      .where(and(
+        eq(runs.workspaceId, workspaceId),
+        eq(runs.sourceId, sourceId),
+        eq(runs.kind, RUN_KIND_SOURCE_SYNC),
+        eq(runs.status, "succeeded"),
+        sql`${runs.runJson} ->> 'snapshotId' = ${snapshotId}`,
+        sql`${runs.runJson} -> 'requestedSnapshotId' IS NULL`,
+      ))
+      .limit(2);
+    if (rows.length !== 1) return undefined;
+    const [row] = rows;
+    return readSourceSyncSnapshotProducer(row.json, row.id, workspaceId, sourceId, snapshotId);
   }
 
   async listSourceSyncRuns(

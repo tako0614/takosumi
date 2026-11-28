@@ -83,7 +83,7 @@ export function parseInstallPrefill(
     return undefined;
   }
   const name = params.has("name")
-    ? parseOptionalName(params.get("name"))
+    ? parseInstallLinkName(params.get("name"))
     : undefined;
   if (params.has("name") && name === undefined) return undefined;
   return {
@@ -116,7 +116,7 @@ export function parseInstallPrefillFromInput(
   return parseInstallPrefill(url.search);
 }
 
-function parseOptionalName(value: string | null): string | undefined {
+export function parseInstallLinkName(value: string | null): string | undefined {
   return parseOptionalBoundedField(value, 96);
 }
 

@@ -553,6 +553,58 @@ async function stores(): Promise<
   ];
 }
 
+test("retained canonical SourceSync history is scoped and unique on every store", async () => {
+  for (const [label, store] of await stores()) {
+    const producer = succeededRun(queuedRun(), `commit-${label}`);
+    const find = () => store.findSourceSyncRunForSnapshot(WORKSPACE_ID, SOURCE_ID, SNAPSHOT_ID);
+    await store.putSourceSyncRun({ ...producer, id: "alias", requestedSnapshotId: "requested" });
+    await store.putSourceSyncRun({ ...producer, id: "failed", status: "failed" });
+    await store.putSourceSyncRun({ ...producer, id: "elsewhere", workspaceId: "other" });
+    expect(await find(), label).toBeUndefined();
+
+    await store.putSourceSyncRun({ ...producer, requestedSnapshotId: undefined });
+    expect(await store.getSource(SOURCE_ID), label).toBeUndefined();
+    expect(await store.getSourceSnapshot(SNAPSHOT_ID), label).toBeUndefined();
+    expect(await find(), label).toMatchObject(producer);
+    expect(await store.findSourceSyncRunForSnapshot(WORKSPACE_ID, "other", SNAPSHOT_ID), label)
+      .toBeUndefined();
+    expect(await store.findSourceSyncRunForSnapshot(WORKSPACE_ID, SOURCE_ID, "other"), label)
+      .toBeUndefined();
+
+    await store.putSourceSyncRun({ ...producer, id: "duplicate" });
+    expect(await find(), label).toBeUndefined();
+  }
+});
+
+test("retained canonical SourceSync history rejects torn rows and reads historical D1 JSON", async () => {
+  const client = await PGliteSqlClient.create();
+  pgClients.push(client);
+  const postgres = new SqlOpenTofuControlStore({ client });
+  const db = new SqliteFakeD1();
+  const d1 = new CloudflareD1OpenTofuControlStore(db);
+  const producer = succeededRun(queuedRun(), "commit");
+  await postgres.putSourceSyncRun(producer);
+  await d1.putSourceSyncRun(producer);
+  const inconsistent = JSON.stringify({ ...producer, id: "other" });
+  await client.query("update takosumi_runs set run_json = $1 where id = $2", [inconsistent, RUN_ID]);
+  await db.prepare("update runs set run_json = ? where id = ?").bind(inconsistent, RUN_ID).run();
+  for (const store of [postgres, d1]) {
+    expect(await store.findSourceSyncRunForSnapshot(WORKSPACE_ID, SOURCE_ID, SNAPSHOT_ID))
+      .toBeUndefined();
+  }
+
+  const {
+    finishedAt: _finishedAt,
+    archiveDigest: _archiveDigest,
+    archiveSizeBytes: _archiveSizeBytes,
+    ...historicalProducer
+  } = producer;
+  const historical = JSON.stringify(JSON.stringify(historicalProducer));
+  await db.prepare("update runs set run_json = ? where id = ?").bind(historical, RUN_ID).run();
+  expect(await d1.findSourceSyncRunForSnapshot(WORKSPACE_ID, SOURCE_ID, SNAPSHOT_ID))
+    .toEqual(historicalProducer);
+});
+
 test("source-sync success atomically publishes its canonical snapshot on every store", async () => {
   for (const [label, store] of await stores()) {
     const running = await claimRun(store, `lease_${label}`);

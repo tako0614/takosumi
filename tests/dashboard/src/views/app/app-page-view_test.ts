@@ -171,7 +171,7 @@ describe("installed app page", () => {
     expect(secondary).toContain('view.primaryAction !== "open" && screens().length > 0');
     expect(secondary).toContain('view.state !== "uninstalling" && view.state !== "uninstalled"');
     expect(page).toContain('<Match when={view().primaryAction === "reinstall"}>');
-    expect(page).toContain("href={reinstallHref(reinstallInput(view(), inst()))}");
+    expect(page).toContain("href={reinstallLink(view())}");
     // App settings can change the binding only outside a scheduled uninstall.
     const fixConnection = page.slice(page.indexOf("const fixConnection = () =>"), page.indexOf("// --- uninstall"));
     expect(fixConnection).toContain('if (managed() && !app()?.uninstall.scheduled) openSection("connections");');

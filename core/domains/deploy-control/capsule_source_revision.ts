@@ -8,10 +8,10 @@
  * execution provenance remains the StateVersion and PlanRun lineage.
  */
 
-import type { PlanRun } from "@takosumi/internal/deploy-control-api";
-import type { Capsule } from "takosumi-contract/capsules";
+import type { ApplyRun, PlanRun } from "@takosumi/internal/deploy-control-api";
+import type { Capsule, CapsuleAppVersion } from "takosumi-contract/capsules";
 import type { StateVersion } from "takosumi-contract/state-versions";
-import type { SourceSnapshot } from "takosumi-contract/sources";
+import { isCanonicalRepositoryDirectoryPath, type SourceSnapshot } from "takosumi-contract/sources";
 import { OpenTofuControllerError } from "./errors.ts";
 import { recoveryPlanForStateVersion } from "./operator_state_recovery.ts";
 import type { OpenTofuControlStore } from "./store.ts";
@@ -59,7 +59,7 @@ export async function getCapsuleAdoptedSourceSnapshot(
   }
   assertStateVersionScope(capsule, stateVersion, true);
 
-  const planRun = await planRunForStateVersion(
+  const { plan: planRun } = await planForStateVersion(
     store,
     capsule,
     stateVersion,
@@ -109,12 +109,68 @@ export async function getCapsuleAdoptedSourceSnapshot(
   return snapshot;
 }
 
-async function planRunForStateVersion(
+/** Read the exact pre-destroy Git inputs. Source retirement may have removed the archive and snapshot. */
+export async function getDestroyedCapsuleReinstallSource(
+  store: CapsuleSourceRevisionReader & Pick<OpenTofuControlStore, "findSourceSyncRunForSnapshot">,
+  capsule: Capsule,
+): Promise<CapsuleAppVersion["reinstall"]> {
+  if (capsule.status !== "destroyed" || !capsule.currentStateVersionId) return undefined;
+  const current = await store.getStateVersion(capsule.currentStateVersionId);
+  if (!current) return undefined;
+  assertStateVersionScope(capsule, current, true);
+
+  const seen = new Set<string>();
+  let lineage = await planForStateVersion(store, capsule, current, seen);
+  if (lineage.state.id !== current.id || lineage.plan.operation !== "destroy" ||
+      lineage.apply?.status !== "succeeded") return undefined;
+  while (lineage.plan.operation === "destroy") {
+    // A teardown (including a previous partial teardown) didn't adopt new
+    // code. Its own source may be a recovery module.
+    const { capsuleCurrentStateVersionId, baseStateGeneration } = lineage.plan;
+    if (lineage.plan.status !== "succeeded" || !capsuleCurrentStateVersionId ||
+        lineage.apply?.expected.currentStateVersionId !== capsuleCurrentStateVersionId ||
+        baseStateGeneration === undefined ||
+        baseStateGeneration + 1 !== lineage.state.generation) return undefined;
+    const previous = await store.getStateVersion(capsuleCurrentStateVersionId);
+    if (!previous || previous.id !== capsuleCurrentStateVersionId ||
+        previous.generation !== baseStateGeneration) return undefined;
+    assertStateVersionScope(capsule, previous, false);
+    lineage = await planForStateVersion(store, capsule, previous, seen);
+  }
+
+  const { plan } = lineage;
+  if (plan.status !== "succeeded" || lineage.apply?.status === "failed" ||
+      plan.source.kind !== "git" || !plan.sourceSnapshotId) return undefined;
+  if (lineage.apply && (
+    (lineage.apply.expected.currentStateVersionId ?? null) !== (plan.capsuleCurrentStateVersionId ?? null) ||
+    (plan.baseStateGeneration !== undefined && plan.baseStateGeneration + 1 !== lineage.state.generation)
+  )) return undefined;
+  const { commit, modulePath = "." } = plan.source;
+  if (!commit || !/^[0-9a-f]{40}$/iu.test(commit) ||
+      !isCanonicalRepositoryDirectoryPath(modulePath)) return undefined;
+  const snapshot = await store.getSourceSnapshot(plan.sourceSnapshotId);
+  const source = snapshot ??
+    await store.findSourceSyncRunForSnapshot(capsule.workspaceId, capsule.sourceId, plan.sourceSnapshotId);
+  if (!source || source.workspaceId !== capsule.workspaceId || source.sourceId !== capsule.sourceId ||
+      source.resolvedCommit?.toLowerCase() !== commit.toLowerCase() ||
+      !isCanonicalRepositoryDirectoryPath(source.path)) return undefined;
+  if (snapshot && (snapshot.id !== plan.sourceSnapshotId || snapshot.origin !== "git")) return undefined;
+
+  // The install entry accepts HTTPS. Only advertise the exact archived
+  // repository coordinate and keep userinfo, query strings and fragments out.
+  const url = new URL(plan.source.url);
+  const observed = new URL(source.url);
+  if (url.protocol !== "https:" || url.href !== observed.href ||
+      url.username || url.password || url.search || url.hash) return undefined;
+  return { url: url.href, commit: commit.toLowerCase(), sourcePath: source.path, modulePath };
+}
+
+async function planForStateVersion(
   store: CapsuleSourceRevisionReader,
   capsule: Capsule,
   stateVersion: StateVersion,
   seen: Set<string>,
-): Promise<PlanRun> {
+): Promise<{ plan: PlanRun; state: StateVersion; apply?: ApplyRun }> {
   if (seen.has(stateVersion.id) || seen.size >= 64) {
     throw lineageMismatch(
       `Capsule ${capsule.id} StateVersion restore lineage contains a cycle`,
@@ -155,11 +211,11 @@ async function planRunForStateVersion(
         `Capsule ${capsule.id} ApplyRun does not match its reviewed PlanRun`,
       );
     }
-    return planRun;
+    return { plan: planRun, state: stateVersion, apply: applyRun };
   }
 
   const recoveredPlan = await recoveryPlanForStateVersion(store, capsule, stateVersion);
-  if (recoveredPlan) return recoveredPlan;
+  if (recoveredPlan) return { plan: recoveredPlan, state: stateVersion };
   const restoreRun = await store.getBackupRun(stateVersion.createdByRunId);
   if (
     !restoreRun ||
@@ -190,7 +246,7 @@ async function planRunForStateVersion(
       `Capsule ${capsule.id} restore provenance does not point to an older generation`,
     );
   }
-  return await planRunForStateVersion(
+  return await planForStateVersion(
     store,
     capsule,
     restoredFrom,

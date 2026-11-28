@@ -203,7 +203,7 @@ import type { StateVersion } from "takosumi-contract/state-versions";
 import type {
   CapsuleCurrentResourceInventoryResponse,
 } from "takosumi-contract/current-resource-inventory";
-import { getCapsuleAdoptedSourceSnapshot } from "./capsule_source_revision.ts";
+import { getCapsuleAdoptedSourceSnapshot, getDestroyedCapsuleReinstallSource } from "./capsule_source_revision.ts";
 import { recoveryPlanForStateVersion } from "./operator_state_recovery.ts";
 import type { ArtifactReferenceAllocator } from "../../adapters/storage/artifact-references.ts";
 import type {
@@ -2138,6 +2138,10 @@ export class OpenTofuController {
    * Read-only projection of the Git revision adopted by the current applied
    * StateVersion. It never falls back to or mutates Source.defaultRef.
    */
+  readDestroyedCapsuleReinstallSource(capsule: Capsule) {
+    return getDestroyedCapsuleReinstallSource(this.#store, capsule);
+  }
+
   async getCapsuleAdoptedSourceRevision(
     id: string,
   ): Promise<CapsuleAdoptedSourceRevision | undefined> {

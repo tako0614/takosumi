@@ -10,6 +10,7 @@
  */
 
 import { isCanonicalRepositoryDirectoryPath } from "takosumi-contract";
+import { parseInstallLinkName } from "./install-link.ts";
 
 /** Section fragments the app page honors, mapped to their element ids. */
 export const APP_PAGE_SECTIONS = {
@@ -183,8 +184,8 @@ export function reinstallHref(input: {
   if (sourcePath && isCanonicalRepositoryDirectoryPath(sourcePath)) params.set("sourcePath", sourcePath);
   const path = input.path?.trim();
   if (path && isCanonicalRepositoryDirectoryPath(path)) params.set("path", path);
-  const name = input.name?.trim();
-  if (name && name.length <= 96) params.set("name", name);
+  const name = parseInstallLinkName(input.name?.trim() ?? null);
+  if (name) params.set("name", name);
   return `/new?${params.toString()}`;
 }
 

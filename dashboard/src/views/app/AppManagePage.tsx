@@ -312,7 +312,7 @@ export default function AppManagePage(props: {
       // Store metadata there means the app uses its name and generated icon.
       const recoverDisplay = appViewIncomplete(view, "display") &&
         (!view?.displayName?.[locale()] || !(view?.screens[0]?.icon ?? view?.iconUrl));
-      return settingsVisited() || view?.primaryAction === "reinstall" || recoverDisplay
+      return settingsVisited() || recoverDisplay
         ? capsule()?.installConfigId ?? null
         : null;
     },
@@ -1659,19 +1659,17 @@ export default function AppManagePage(props: {
           : t("app.open.change"),
       }));
   };
-  /** What installing again pre-fills: the repository, last ref and paths. */
-  const reinstallInput = (view: CapsuleAppView, inst: Capsule) => {
-    const config = installConfigValue();
-    const repositoryUrl = view.version.repository?.url ?? config?.sourceSelector?.url;
-    const ref = view.version.current?.ref ?? inst.adoptedSourceRevision?.ref;
-    const sourcePath = view.version.current?.path ?? config?.sourceSelector?.path;
-    return {
-      ...(repositoryUrl ? { repositoryUrl } : {}),
-      ...(ref ? { ref } : {}),
-      ...(sourcePath ? { sourcePath } : {}),
-      ...(config?.modulePath ? { path: config.modulePath } : {}),
-      name: inst.name,
-    };
+  const reinstallLink = (view: CapsuleAppView) => {
+    const source = view.version.reinstall;
+    if (!source) return "/new";
+    const name = view.displayName?.[locale()];
+    return reinstallHref({
+      repositoryUrl: source.url,
+      ref: source.commit,
+      sourcePath: source.sourcePath,
+      path: source.modulePath,
+      ...(name ? { name } : {}),
+    });
   };
   const iconUrl = () => {
     const icon = app()?.screens[0]?.icon;
@@ -1836,11 +1834,9 @@ export default function AppManagePage(props: {
                     <Match when={view().primaryAction === "reinstall"}>
                       <Button
                         variant="primary"
-                        disabled={installConfig.loading}
-                        busy={installConfig.loading}
-                        href={reinstallHref(reinstallInput(view(), inst()))}
+                        href={reinstallLink(view())}
                       >
-                        {t("app.action.reinstall")}
+                        {t(view().version.reinstall ? "app.action.reinstall" : "nav.store")}
                       </Button>
                     </Match>
                     <Match when={runningUninstallRunId()}>

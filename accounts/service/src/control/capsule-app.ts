@@ -1078,7 +1078,12 @@ async function readVersion(
   },
 ): Promise<CapsuleAppVersion> {
   if (capsule.status === "destroyed") {
-    return { uninstalled: true, updateAvailable: false, stale: false, autoUpdate: false };
+    const reinstall = await optional(async () => operations.readDestroyedCapsuleReinstallSource?.(capsule));
+    if (reinstall.failed) input.onIncomplete();
+    return {
+      uninstalled: true, updateAvailable: false, stale: false, autoUpdate: false,
+      ...(reinstall.value ? { reinstall: reinstall.value } : {}),
+    };
   }
   const repositoryUrl = input.source
     ? credentialFreeRepositoryUrl(input.source.url)

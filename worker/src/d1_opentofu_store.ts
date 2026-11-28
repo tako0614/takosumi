@@ -318,6 +318,7 @@ import {
   isPlanRunRecord,
   isRestoreRunRecord,
   isSourceSyncRunRecord,
+  readSourceSyncSnapshotProducer,
   isRecoverableOpenTofuRunRecord,
   runManagementAuthority,
   runManagementAuthorityForIdentity,
@@ -5286,6 +5287,45 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
       )
       .run();
     return changes(result as D1Result) === 1;
+  }
+
+  async findSourceSyncRunForSnapshot(
+    workspaceId: string,
+    sourceId: string,
+    snapshotId: string,
+  ): Promise<SourceSyncRun | undefined> {
+    await this.#ensureSchema();
+    const runs = schema.runs;
+    // Historical SourceSync rows may have an extra JSON string layer.
+    const record = sql<string>`CASE WHEN json_valid(${runs.runJson}) = 1 THEN
+      CASE json_type(${runs.runJson})
+        WHEN 'object' THEN ${runs.runJson}
+        WHEN 'text' THEN CASE WHEN json_valid(json_extract(${runs.runJson}, '$')) = 1
+          THEN json_extract(${runs.runJson}, '$') END
+      END
+    END`;
+    const rows = await this.#orm
+      .select({ id: runs.id, json: record })
+      .from(runs)
+      .where(and(
+        eq(runs.workspaceId, workspaceId),
+        eq(runs.sourceId, sourceId),
+        eq(runs.type, RUN_KIND_SOURCE_SYNC),
+        eq(runs.status, "succeeded"),
+        sql`json_extract(${record}, '$.snapshotId') = ${snapshotId}`,
+        sql`json_type(${record}, '$.requestedSnapshotId') IS NULL`,
+      ))
+      .limit(2)
+      .all();
+    if (rows.length !== 1) return undefined;
+    const [row] = rows;
+    return readSourceSyncSnapshotProducer(
+      parseD1JsonColumn(row.json),
+      row.id,
+      workspaceId,
+      sourceId,
+      snapshotId,
+    );
   }
 
   async listSourceSyncRuns(

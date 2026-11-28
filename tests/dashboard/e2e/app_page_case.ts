@@ -2619,10 +2619,6 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
           id: uninstallReservationId, revision: 1, phase: "scheduled", requestedAt: now,
           scheduledDestroyAt: deleteAfter, previousStatus: "active",
         } } : {}),
-        // The version it last ran, kept on the record after uninstalling.
-        ...(scene === "uninstalled"
-          ? { adoptedSourceRevision: { sourceSnapshotId: "snap_states_e", ref: "v1.4.2", path: ".", resolvedCommit: PORTABLE_SOURCE_COMMIT } }
-          : {}),
         createdAt: now, updatedAt: now,
       });
       const deleteAfter = "2099-01-08T00:00:00.000Z";
@@ -2817,7 +2813,14 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
             return appView(ID, NAME, {
               // A screen listed for a removed app is never offered.
               status: "destroyed", applied: false, state: "uninstalled", primaryAction: "reinstall", screens: [screen],
-              version: { repository: { url: "https://github.com/example/state-echo.git", defaultRef: "main" }, updateAvailable: false, stale: false, autoUpdate: false },
+              displayName: { en: "State Echo", ja: "State Echo" },
+              version: {
+                uninstalled: true, updateAvailable: false, stale: false, autoUpdate: false,
+                reinstall: {
+                  url: "https://github.com/example/state-echo.git", commit: PORTABLE_SOURCE_COMMIT,
+                  sourcePath: "apps/state", modulePath: "deploy/opentofu",
+                },
+              },
               uninstall: { mode: "none" },
             });
         }
@@ -4352,10 +4355,10 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       const target = new URL((await again.getAttribute("href"))!, "https://dashboard.test");
       expect(target.pathname).toBe("/new");
       expect(target.searchParams.get("git")).toBe("https://github.com/example/state-echo.git");
-      // The version it last ran and its module path — not the Source's default ref.
-      expect(target.searchParams.get("ref")).toBe("v1.4.2");
-      expect(target.searchParams.get("sourcePath")).toBe(".");
+      expect(target.searchParams.get("ref")).toBe(PORTABLE_SOURCE_COMMIT);
+      expect(target.searchParams.get("sourcePath")).toBe("apps/state");
       expect(target.searchParams.get("path")).toBe("deploy/opentofu");
+      expect(target.searchParams.get("name")).toBe("State Echo");
       const removedMenu = app.getByTestId("app-management");
       await expect(removedMenu.locator("[data-app-section-link]")).toHaveCount(1);
       await openAppPane(page, "history");
