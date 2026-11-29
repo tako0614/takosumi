@@ -3332,10 +3332,13 @@ export async function planCapsuleUpdate(
   });
 }
 
-export async function destroyPlanCapsule(capsuleId: string): Promise<unknown> {
+export async function destroyPlanCapsule(
+  capsuleId: string,
+  options: Pick<RequestOpts, "isCurrent"> = {},
+): Promise<unknown> {
   return await controlFetch<unknown>(
     `${BASE}/capsules/${encodeURIComponent(capsuleId)}/destroy-plan`,
-    { method: "POST" },
+    { method: "POST", isCurrent: options.isCurrent },
   );
 }
 
