@@ -5467,17 +5467,23 @@ test.skipIf(process.platform === "win32")(
     const descendantCode = "setTimeout(() => process.exit(0), 5000)";
     const parentCode = `
       import { spawn } from "node:child_process";
-      import { writeFileSync } from "node:fs";
+      import { renameSync, writeFileSync } from "node:fs";
+      process.on("SIGTERM", () => {
+        writeFileSync(${JSON.stringify(parentTerminatedFile)}, "terminated");
+        process.exit(0);
+      });
       const descendant = spawn(process.execPath, ["-e", ${JSON.stringify(descendantCode)}], {
         detached: true,
         stdio: ["ignore", "inherit", "inherit"],
       });
       descendant.unref();
-      writeFileSync(${JSON.stringify(descendantPidFile)}, String(descendant.pid));
-      process.on("SIGTERM", () => {
-        writeFileSync(${JSON.stringify(parentTerminatedFile)}, "terminated");
-        process.exit(0);
-      });
+      const pid = descendant.pid;
+      if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("missing descendant PID");
+      const pidFile = ${JSON.stringify(descendantPidFile)};
+      const pendingPidFile = pidFile + ".tmp";
+      writeFileSync(pendingPidFile, String(pid));
+      // The final path is the readiness signal for the descendant and handler.
+      renameSync(pendingPidFile, pidFile);
       setInterval(() => {}, 1000);
     `;
     const outcome = runCommand(process.execPath, ["-e", parentCode], directory, 400)
