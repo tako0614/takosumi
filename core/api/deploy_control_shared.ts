@@ -32,6 +32,7 @@ import type { WorkspaceManagementAuthority } from "../domains/deploy-control/sto
 import type { ProjectsService } from "../domains/projects/mod.ts";
 import type { CapsulesService } from "../domains/capsules/mod.ts";
 import type { ConnectionsService } from "../domains/connections/mod.ts";
+import type { SourcesService } from "../domains/sources/mod.ts";
 import type { RunGroupsService } from "../domains/run-groups/mod.ts";
 import type { ActivityService } from "../domains/activity/mod.ts";
 import type { BackupsService } from "../domains/backups/mod.ts";
@@ -301,6 +302,8 @@ export interface DeployControlInternalRouteDependencies {
    * after successful auth.
    */
   readonly controller?: OpenTofuController;
+  /** Source reads from the composed domain service; controller-only route compositions remain supported. */
+  readonly sourceReads?: Pick<SourcesService, "listSources" | "getSource">;
   /**
    * Optional provider OAuth helpers. These are helper flows for creating
    * write-only Provider Connection backing material; they are not a third

@@ -82,6 +82,7 @@ async function makeAppWithStore(
     readonly store?: InMemoryOpenTofuControlStore;
     readonly readCapsuleSourceFiles?: ReadCapsuleSourceFiles;
     readonly runner?: OpenTofuRunner;
+    readonly directSourceReads?: boolean;
     readonly authorizeDeployControlBearer?:
       DeployControlInternalRouteDependencies["authorizeDeployControlBearer"];
   } = {},
@@ -127,18 +128,53 @@ async function makeAppWithStore(
     registerDeployControlInternalRoutes: true,
     deployControlInternalRouteOptions: {
       controller,
+      ...(options.directSourceReads ? { sourceReads: sourcesService } : {}),
       workspacesService,
       authorizeDeployControlBearer,
     },
     requestCorrelation: false,
   });
-  return { app, store };
+  return { app, store, controller };
 }
 
 const HEADERS = {
   authorization: "Bearer scoped-token",
   "content-type": "application/json",
 } as const;
+
+test("composed Source reads bypass controller delegation while writes keep their route", async () => {
+  const { app, controller } = await makeAppWithStore({ directSourceReads: true });
+  const created = await app.request("/internal/v1/sources", {
+    method: "POST",
+    headers: HEADERS,
+    body: JSON.stringify({
+      workspaceId: "ws_001",
+      name: "direct-read",
+      url: "https://github.com/acme/repo.git",
+    }),
+  });
+  expect(created.status).toBe(201);
+  const { source } = await created.json();
+
+  controller.listSources = async () => { throw new Error("controller list used"); };
+  controller.getSource = async () => { throw new Error("controller get used"); };
+
+  const listed = await app.request("/internal/v1/sources?workspaceId=ws_001", { headers: HEADERS });
+  expect(listed.status).toBe(200);
+  expect((await listed.json()).sources.map((item: { id: string }) => item.id)).toContain(source.id);
+
+  const read = await app.request(`/internal/v1/sources/${source.id}`, { headers: HEADERS });
+  expect(read.status).toBe(200);
+  expect((await read.json()).source.id).toBe(source.id);
+
+  const patched = await app.request(`/internal/v1/sources/${source.id}`, {
+    method: "PATCH",
+    headers: HEADERS,
+    body: JSON.stringify({ name: "updated" }),
+  });
+  expect(patched.status).toBe(200);
+  expect((await patched.json()).source.name).toBe("updated");
+});
 
 test("POST /internal/v1/sources requires a bearer (401)", async () => {
   const app = await makeApp();

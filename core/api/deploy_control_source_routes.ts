@@ -198,6 +198,7 @@ export function mountDeployControlSourceRoutes(
   ctx: DeployControlRouteContext,
 ): void {
   const { app, dependencies, controller, deployControlBodyLimit } = ctx;
+  const sourceReads = dependencies.sourceReads ?? controller;
 
   app.post(
     TAKOSUMI_SOURCES_ROUTE,
@@ -228,7 +229,7 @@ export function mountDeployControlSourceRoutes(
     if (page.kind === "invalid") return page.response;
     return await runHandler(c, async () => {
       ensureWorkspacePermission(auth.principal, workspaceId);
-      return c.json(await controller.listSources(workspaceId, page.value), 200);
+      return c.json(await sourceReads.listSources(workspaceId, page.value), 200);
     });
   });
 
@@ -238,7 +239,7 @@ export function mountDeployControlSourceRoutes(
       ctx,
       param: SOURCE_ID_PARAM,
       handler: async ({ c, principal, id }) => {
-        const response = await controller.getSource(id);
+        const response = await sourceReads.getSource(id);
         ensureWorkspacePermission(principal, response.source.workspaceId);
         return c.json(response, 200);
       },
@@ -253,7 +254,7 @@ export function mountDeployControlSourceRoutes(
       param: SOURCE_ID_PARAM,
       enforceBody: true,
       handler: async ({ c, principal, id }) => {
-        const existing = await controller.getSource(id);
+        const existing = await sourceReads.getSource(id);
         ensureWorkspacePermission(principal, existing.source.workspaceId);
         const body = await readJsonBody<PatchSourceRequest>(c, "sourcePatch");
         return c.json(await controller.patchSource(id, body), 200);
@@ -269,7 +270,7 @@ export function mountDeployControlSourceRoutes(
       param: SOURCE_ID_PARAM,
       enforceBody: true,
       handler: async ({ c, principal, id }) => {
-        const existing = await controller.getSource(id);
+        const existing = await sourceReads.getSource(id);
         ensureWorkspacePermission(principal, existing.source.workspaceId);
         if ((await c.req.text()).length !== 0) {
           throw new OpenTofuControllerError("invalid_argument", "Hook secret rotation accepts no request body.");
@@ -292,7 +293,7 @@ export function mountDeployControlSourceRoutes(
       const prepared = idCheck.kind !== "invalid" && workspaces
         ? await (async () => {
           try {
-            const existing = await controller.getSource(idCheck.value);
+            const existing = await sourceReads.getSource(idCheck.value);
             const authority = await workspaces.captureManagementAuthority(existing.source.workspaceId)
               .then(
                 (value) => ({ ok: true as const, value }),
@@ -349,7 +350,7 @@ export function mountDeployControlSourceRoutes(
       },
       handler: async ({ c, principal, id }) => {
         const response = await controller.getCompatibilityReport(id);
-        const existing = await controller.getSource(response.report.sourceId);
+        const existing = await sourceReads.getSource(response.report.sourceId);
         ensureWorkspacePermission(principal, existing.source.workspaceId);
         return c.json(response, 200);
       },
@@ -363,7 +364,7 @@ export function mountDeployControlSourceRoutes(
       param: SOURCE_ID_PARAM,
       enforceBody: false,
       handler: async ({ c, principal, id }) => {
-        const existing = await controller.getSource(id);
+        const existing = await sourceReads.getSource(id);
         ensureWorkspacePermission(principal, existing.source.workspaceId);
         const body = await readOptionalJsonBody<CreateSourceSyncRequest>(
           c,
@@ -380,7 +381,7 @@ export function mountDeployControlSourceRoutes(
       ctx,
       param: SOURCE_ID_PARAM,
       handler: async ({ c, principal, id }) => {
-        const existing = await controller.getSource(id);
+        const existing = await sourceReads.getSource(id);
         ensureWorkspacePermission(principal, existing.source.workspaceId);
         const page = parsePageParams(c);
         if (page.kind === "invalid") return page.response;
@@ -415,7 +416,7 @@ export function mountDeployControlSourceRoutes(
       );
     }
     return await runHandler(c, async () => {
-      const source = await controller.getSource(sourceId);
+      const source = await sourceReads.getSource(sourceId);
       ensureWorkspacePermission(auth.principal, source.source.workspaceId);
       const snapshot = await controller.getSourceSnapshot(sourceSnapshotId);
       if (
