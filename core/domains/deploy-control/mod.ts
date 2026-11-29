@@ -43,7 +43,6 @@ import type {
   OutputResponse,
   InstallConfig,
   OpenTofuModuleSource,
-  PlanRunCapsuleContext,
   ListConnectionsResponse,
   ListStateVersionsResponse,
   ListRunnerProfilesResponse,
@@ -286,7 +285,6 @@ import {
 } from "./run_env_resolver.ts";
 import { RunVerificationService } from "./run_verification.ts";
 import {
-  type CapsulePlanContext,
   PlanResolutionService,
   providerBindingsFromResolved,
 } from "./plan_resolution.ts";
@@ -322,7 +320,7 @@ export {
   resolveEnabledRunnerProfiles,
 } from "./runner_profiles.ts";
 export { providerMatches } from "./policy.ts";
-export type { RestoreRunLifecycleEvent } from "./run-engine/run_engine.ts";
+export type { PlanRunInternalContext, RestoreRunLifecycleEvent } from "./run-engine/run_engine.ts";
 
 export function publicCapsule(capsule: Capsule): PublicCapsule {
   const {
@@ -1335,60 +1333,6 @@ export interface GenericRootDispatchContext {
 }
 
 /**
- * Internal plan-creation context for the Capsule-driven flow. Carried only
- * by {@link OpenTofuController.createCapsulePlan} /
- * `createCapsuleDestroyPlan`; the raw `/internal/v1/plan-runs` create path leaves
- * it empty.
- */
-export interface PlanRunInternalContext {
-  readonly sourceSyncPlan?: SourceSyncPlanAdmission;
-  readonly rollbackInstallConfig?: PlanRun["rollbackInstallConfig"];
-  readonly destroyConnectionRecovery?: PlanRun["destroyConnectionRecovery"];
-  readonly capsuleContext?: PlanRunCapsuleContext;
-  readonly sourceSnapshotId?: string;
-  /**
-   * Server-reserved exact Plan Run identity for a durable coordinator. Public
-   * request bodies never control this value; it lets a retry probe the same
-   * canonical row after a lost acknowledgement instead of minting another Run.
-   */
-  readonly planRunId?: string;
-  readonly compatibilityReportId?: string;
-  readonly lifecycleActions?: InstallConfig["lifecycleActions"];
-  /** The Capsule's current state generation (its latest StateVersion, or 0). */
-  readonly baseStateGeneration?: number;
-  /**
-   * Exact Capsule authority fence required before this configuration Plan is
-   * inserted. Ordinary plan callers omit it; the configuration coordinator
-   * supplies it so the store can reject a late successor/state race in the
-   * same transaction as Run persistence.
-   */
-  readonly expectedCapsulePlanAuthority?: CapsulePlanCreationFence;
-  /** Provider/root wiring for a Capsule plan when a wrapper is required. */
-  readonly capsulePlan?: CapsulePlanContext;
-  /** Optional generated-root dispatch for a plain Git OpenTofu Capsule. */
-  readonly genericRootDispatch?: GenericRootDispatchContext;
-  /**
-   * Marks this plan as a §19 `drift_check` (Phase 8). Stamped onto the PlanRun
-   * so it projects `type: "drift_check"`, never parks `waiting_approval`, and is
-   * rejected by `createApplyRun`.
-   */
-  readonly driftCheck?: true;
-  /** The change flow creating this plan; stamped onto the PlanRun. */
-  readonly origin?: RunPlanOrigin;
-  /**
-   * Executes the ordinary plan/apply pair with OpenTofu refresh-only
-   * semantics. This is execution evidence, not a new public Run type.
-   */
-  readonly refreshOnly?: true;
-  /**
-   * Server-side auto-continue (auto-update pipeline): stamped onto the PlanRun
-   * so the RunOwner creates the apply run itself when the completed plan
-   * is CLEAN (`succeeded`). See {@link PlanRun.autoApplyRequested}.
-   */
-  readonly autoApplyRequested?: true;
-}
-
-/**
  * Internal creation boundary used by a lifecycle owner to checkpoint an exact
  * predetermined ApplyRun id before the Run row is persisted or dispatched.
  * A retry may supply the same id to reconcile a durable lifecycle checkpoint
@@ -1954,7 +1898,7 @@ export class OpenTofuController {
   createPlanRun(
     request: CreatePlanRunRequest,
     context: DeployControlActorContext = {},
-    internal: PlanRunInternalContext = {},
+    internal: Parameters<RunEngine["createPlanRun"]>[2] = {},
   ): Promise<PlanRunResponse> {
     return this.#runEngine.createPlanRun(request, context, internal);
   }
