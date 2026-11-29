@@ -8,7 +8,7 @@
  * runner accepts a full structured RunEnvironment payload.
  */
 
-import type { PlanRun } from "@takosumi/internal/deploy-control-api";
+import type { ApplyRun, PlanRun } from "@takosumi/internal/deploy-control-api";
 import type { CapsuleProviderRequirement } from "takosumi-contract/capsules";
 import { normalizeProviderSourceAddress } from "takosumi-contract/provider-env-rules";
 import type {
@@ -103,6 +103,27 @@ export class RunEnvironmentResolutionError extends OpenTofuControllerError {
     this.name = "RunEnvironmentResolutionError";
     this.runEnvironment = runEnvironment;
   }
+}
+
+export function withRunEnvironmentEvidence<R extends PlanRun | ApplyRun>(
+  run: R,
+  resolved: ResolvedRunEnvironment,
+): R {
+  return {
+    ...run,
+    providerResolutions: resolved.providerResolutions,
+    runEnvironmentEvidenceDigest: resolved.runEnvironmentEvidenceDigest,
+    redactionProfileId: resolved.redactionProfileId,
+  };
+}
+
+export function runEnvironmentFailedRun<R extends PlanRun | ApplyRun>(
+  run: R,
+  error: unknown,
+): R {
+  return error instanceof RunEnvironmentResolutionError
+    ? withRunEnvironmentEvidence(run, error.runEnvironment)
+    : run;
 }
 
 export class RunEnvResolver {
