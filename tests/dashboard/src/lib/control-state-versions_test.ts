@@ -15,7 +15,8 @@
  * reads, so the view can navigate to /runs/:id through the normal approve/apply
  * flow.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
+import { setImmediate as realSetImmediate } from "node:timers";
 import {
   createStateVersionRollbackPlan,
   extractRunId,
@@ -112,6 +113,52 @@ describe("listStateVersions", () => {
   test("defaults to an empty list when the body omits `stateVersions`", async () => {
     stubFetch({});
     expect(await listStateVersions("capsule_1")).toEqual([]);
+  });
+
+  test.each([
+    [200, { status: 0, code: "request_timeout" }],
+    [403, { status: 403, isHttpStatusFallback: true }],
+    [404, { status: 404, isHttpStatusFallback: true }],
+  ] as const)("an opt-in deadline keeps HTTP %i decisions from the current page only", async (status, expected) => {
+    jest.useFakeTimers();
+    const calls: RequestInit[] = [];
+    globalThis.fetch = async (_input, init) => {
+      calls.push(init ?? {});
+      if (calls.length === 1) return Response.json({ stateVersions: [STATE_VERSION], nextCursor: "earlier" });
+      const response = Response.json({}, { status });
+      Object.defineProperty(response, "json", { value: () => new Promise(() => {}) });
+      return response;
+    };
+    try {
+      const read = listStateVersions("capsule_1", { withDeadline: true, cache: "no-store" });
+      const result = read.catch(error => error);
+      await new Promise<void>(resolve => realSetImmediate(resolve));
+      expect(calls.map(call => call.cache)).toEqual(["no-store", "no-store"]);
+      expect(calls[1]?.signal).toBe(calls[0]?.signal);
+      expect(jest.getTimerCount()).toBe(1);
+      jest.advanceTimersByTime(30_000);
+      await expect(result).resolves.toMatchObject(expected);
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  });
+
+  test("the bounded history stops pagination after the app retires during decoding", async () => {
+    let current = true;
+    let requests = 0;
+    globalThis.fetch = async () => {
+      requests += 1;
+      const response = Response.json({});
+      Object.defineProperty(response, "json", { value: async () => {
+        current = false;
+        return { stateVersions: [STATE_VERSION], nextCursor: "earlier" };
+      } });
+      return response;
+    };
+    await expect(listStateVersions("capsule_1", { withDeadline: true, isCurrent: () => current }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(requests).toBe(1);
   });
 
   test("the projection never carries state storage or Output fields", async () => {

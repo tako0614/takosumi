@@ -3598,7 +3598,10 @@ export async function cancelRun(
  * Lists a Capsule's StateVersion history for the dashboard session. Rows are
  * browser-safe metadata and arrive newest-first.
  */
-type ListStateVersionsOptions = Pick<RequestOpts, "signal" | "isCurrent" | "reuseRecentSharedAuthProbe">;
+type ListStateVersionsOptions = Pick<RequestOpts, "signal" | "cache" | "isCurrent" | "reuseRecentSharedAuthProbe"> & {
+  /** One deadline for the whole dashboard read, including every page body. */
+  readonly withDeadline?: boolean;
+};
 // Existing dashboard resources pass Solid's fetcher info as argument two.
 type ResourceFetcherInfoCompatibility = {
   readonly value: unknown;
@@ -3618,11 +3621,28 @@ export async function listStateVersions(
   optsOrInfo?: ListStateVersionsOptions | ResourceFetcherInfoCompatibility,
 ): Promise<readonly PublicStateVersion[]> {
   const opts = optsOrInfo && "refetching" in optsOrInfo ? undefined : optsOrInfo;
-  return await fetchAllPages<PublicStateVersion>(
-    `${BASE}/capsules/${encodeURIComponent(capsuleId)}/state-versions`,
-    (body) => (body.stateVersions as readonly PublicStateVersion[]) ?? [],
-    opts,
-  );
+  const path = `${BASE}/capsules/${encodeURIComponent(capsuleId)}/state-versions`;
+  const extract = (body: Record<string, unknown>) => (body.stateVersions as readonly PublicStateVersion[]) ?? [];
+  if (!opts?.withDeadline) return await fetchAllPages(path, extract, opts);
+
+  let refusalStatus: number | undefined;
+  try {
+    return await withControlDeadline("Version history read", opts, (scope) =>
+      fetchAllPages(path, extract, {
+        readPage: (page) => {
+          refusalStatus = undefined;
+          return controlFetch(page, {
+            ...scope, reuseRecentSharedAuthProbe: opts.reuseRecentSharedAuthProbe,
+            onResponseStatus: (status) => {
+              if (status === 403 || status === 404) refusalStatus = status;
+            },
+          });
+        },
+      }));
+  } catch (failure) {
+    throwIfReadRetired(opts);
+    throw clientRejectionOnDeadline(refusalStatus, failure) ?? failure;
+  }
 }
 
 /**

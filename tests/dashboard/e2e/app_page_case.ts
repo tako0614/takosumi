@@ -223,6 +223,99 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       });
     }
 
+    for (const stalled of [false, true]) test(stalled
+      ? "previous versions share one deadline, hide a refused page and recover with reads only"
+      : "previous versions can be retried after a service failure", async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
+      if (stalled) {
+        await page.clock.install();
+        await page.addInitScript(() => {
+          const fetchResponse = window.fetch.bind(window);
+          window.fetch = async (input, init) => {
+            const response = await fetchResponse(input, init);
+            if (response.headers.has("x-fixture-held-version-body")) {
+              Object.defineProperty(response, "json", { value: () => {
+                document.documentElement.dataset.versionBodyHeld = "true";
+                return new Promise(() => {});
+              } });
+            }
+            return response;
+          };
+        });
+      }
+      const contextPath = `/api/v1/capsules/${CAPSULE_ID}`;
+      const versionsPath = `${contextPath}/state-versions`;
+      const current = {
+        id: "sv_history_current", capsuleId: CAPSULE_ID, workspaceId: "ws_alpha", environment: "production",
+        generation: 2, createdByRunId: "run_history_current", createdAt: "2026-11-21T00:00:00.000Z",
+      };
+      const previous = { ...current, id: "sv_history_previous", generation: 1, createdByRunId: "run_history_previous" };
+      const cursors: (string | null)[] = [];
+      const writes: string[] = [];
+      let initialPage: Route | undefined;
+      let phase: "initial" | "refused" | "recovered" = "initial";
+      await page.route("**/api/v1/**", route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (request.method() !== "GET") writes.push(`${request.method()} ${url.pathname}`);
+        if (url.pathname === contextPath) return route.fulfill({ json: {
+          capsule: { ...PORTABLE_CAPSULES.ws_alpha[0], currentStateVersionId: current.id, currentStateGeneration: current.generation },
+          installConfigReAdoption: { authorityGuard: AUTHORITY_GUARD },
+        } });
+        if (url.pathname !== versionsPath) return route.fallback();
+        const cursor = url.searchParams.get("cursor");
+        cursors.push(cursor);
+        if (phase === "initial" && !stalled) return route.fulfill({ status: 503, json: { error: "history_unavailable" } });
+        if (cursor === null) {
+          if (phase === "initial") { initialPage = route; return; }
+          return route.fulfill({ json: { stateVersions: [current], nextCursor: "earlier" } });
+        }
+        if (phase === "refused") return route.fulfill({ status: 403, json: { error: "forbidden" } });
+        return route.fulfill({
+          json: { stateVersions: [previous] },
+          ...(phase === "initial" ? { headers: { "x-fixture-held-version-body": "1" } } : {}),
+        });
+      });
+
+      try {
+        await page.goto(`/apps/${CAPSULE_ID}#version`, { waitUntil: "domcontentloaded" });
+        const section = page.getByTestId("app-version");
+        const failed = section.getByText("Couldn't load previous versions.", { exact: true });
+        const retry = section.getByRole("button", { name: "Retry", exact: true });
+        const rollback = section.getByRole("button", { name: "Go back to this version", exact: true });
+        if (stalled) {
+          await expect.poll(() => Boolean(initialPage)).toBe(true);
+          await page.clock.fastForward(25_000);
+          await initialPage!.fulfill({ json: { stateVersions: [current], nextCursor: "earlier" } });
+          initialPage = undefined;
+          await expect(page.locator("html")).toHaveAttribute("data-version-body-held", "true");
+          await page.clock.fastForward(5_100);
+        }
+        await expect(failed).toBeVisible();
+        await expect(rollback).toHaveCount(0);
+        await expect(retry).toBeVisible();
+        if (stalled) {
+          phase = "refused";
+          const denied = page.waitForResponse(response =>
+            new URL(response.url()).pathname === versionsPath && response.status() === 403);
+          await retry.click();
+          await denied;
+          await expect(retry).toBeEnabled();
+          await expect(failed).toBeVisible();
+          await expect(rollback).toHaveCount(0);
+          await expect(section.getByText("No previous versions yet.", { exact: true })).toHaveCount(0);
+        }
+        phase = "recovered";
+        await retry.click();
+        await expect(rollback).toBeEnabled();
+        await expect(section.getByTestId("app-previous-versions").getByRole("listitem")).toHaveCount(1);
+        expect(cursors).toEqual(stalled ? [null, "earlier", null, "earlier", null, "earlier"] : [null, null, "earlier"]);
+        expect(writes).toEqual([]);
+      } finally {
+        await initialPage?.abort("failed").catch(() => undefined);
+      }
+    });
+
     test("a stalled app read offers Retry and opens the app with reads only", async ({ page }) => {
       await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
       await page.clock.install();
