@@ -107,6 +107,7 @@ export function connectionsHelpText(): string {
       "",
       "コマンド:",
       "  list",
+      "  show <connection-id>",
       "  create",
       "  test <connection-id>",
       "  revoke <connection-id>",
@@ -121,6 +122,7 @@ export function connectionsHelpText(): string {
     "",
     "Commands:",
     "  list",
+    "  show <connection-id>",
     "  create",
     "  test <connection-id>",
     "  revoke <connection-id>",
@@ -140,7 +142,6 @@ export function connectionsListHelpText(): string {
       "オプション:",
       "  --url <deploy-control-url>",
       "  --token <deploy-control-bearer>",
-      "  --timeout-ms <1..120000>  応答の待機上限。既定は120000。",
       "  --json",
       "",
       "環境変数:",
@@ -154,7 +155,6 @@ export function connectionsListHelpText(): string {
     "Options:",
     "  --url <deploy-control-url>",
     "  --token <deploy-control-bearer>",
-    "  --timeout-ms <1..120000>  Response deadline in milliseconds (default: 120000)",
     "  --json",
     "",
     "Environment:",
@@ -212,10 +212,20 @@ export function connectionsCreateHelpText(): string {
   ].join("\n");
 }
 
+export function connectionsShowHelpText(): string {
+  return connectionCheckHelpText("show");
+}
+
 export function connectionsTestHelpText(): string {
+  return connectionCheckHelpText("test");
+}
+
+function connectionCheckHelpText(command: "show" | "test"): string {
+  const usage = `takosumi connections ${command} <connection-id>`;
   if (isJapaneseCli()) {
     return [
-      "takosumi connections test <connection-id>",
+      usage,
+      ...(command === "show" ? ["接続IDを指定し、保存されている状態を読み取ります。"] : []),
       "",
       "オプション:",
       "  --url <deploy-control-url>",
@@ -225,7 +235,8 @@ export function connectionsTestHelpText(): string {
     ].join("\n");
   }
   return [
-    "takosumi connections test <connection-id>",
+    usage,
+    ...(command === "show" ? ["Reads the saved state of the specified connection."] : []),
     "",
     "Options:",
     "  --url <deploy-control-url>",

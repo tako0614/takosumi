@@ -9,6 +9,7 @@ import {
   connectionsHelpText,
   connectionsListHelpText,
   connectionsRevokeHelpText,
+  connectionsShowHelpText,
   connectionsTestHelpText,
   isJapaneseCli,
 } from "./cli-help.ts";
@@ -23,6 +24,8 @@ import {
 import { MAX_APP_OBSERVATION_MS, withinAppObservation } from "./cli-app-update-commands.ts";
 import {
   CONNECTIONS_PATH,
+  CONNECTION_PATH,
+  CONNECTION_TEST_PATH,
   type CreateConnectionFile,
 } from "takosumi-contract/connections";
 
@@ -36,6 +39,7 @@ export async function runConnections(
     return 0;
   }
   if (command === "list") return await runConnectionsList(rest, io);
+  if (command === "show") return await runConnectionCheck("show", rest, io);
   if (command === "create") return await runConnectionsCreate(rest, io);
   if (command === "test") return await runConnectionsTest(rest, io);
   if (command === "revoke") return await runConnectionsRevoke(rest, io);
@@ -56,16 +60,22 @@ function connectionObservationTimeout(options: CliOptions, io: CliIo): number | 
   return timeoutMs;
 }
 
-async function observeConnectionRequest(options: CliOptions, timeoutMs: number, connectionId?: string): Promise<unknown> {
+async function observeConnectionRequest(
+  command: "show" | "test",
+  connectionId: string,
+  options: CliOptions,
+  timeoutMs: number,
+): Promise<unknown> {
   const url = deployControlApiBase(options);
-  const test = connectionId !== undefined;
-  const path = test ? `${CONNECTIONS_PATH}/${encodeURIComponent(connectionId)}/test` : CONNECTIONS_PATH;
+  const test = command === "test";
+  const path = test ? CONNECTION_TEST_PATH(connectionId) : CONNECTION_PATH(connectionId);
   let responseStatus: number | undefined;
   try {
     const response = await withinAppObservation(timeoutMs, (signal) => requestDeployControlApi({
       path,
       options: { ...options, url },
-      ...(test ? { method: "POST", body: {}, redirect: "error" as const } : {}),
+      ...(test ? { method: "POST", body: {} } : {}),
+      redirect: "error",
       signal,
       onResponseStatus: (status) => {
         if (!signal.aborted) responseStatus = status;
@@ -83,13 +93,13 @@ async function observeConnectionRequest(options: CliOptions, timeoutMs: number, 
     const diagnostic = error instanceof DeployControlApiError ? error.message
       : status !== undefined && status >= 300 ? `HTTP ${status}`
       : error instanceof Error && error.message === "observation_timeout"
-        ? `Connection ${test ? "test" : "list"} timed out after ${timeoutMs}ms`
+        ? `Connection ${command} timed out after ${timeoutMs}ms`
         : error instanceof Error ? error.message : String(error);
     const definiteRefusal = status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
     if (!test || definiteRefusal) throw new Error(diagnostic);
     const recovery = isJapaneseCli()
-      ? "接続確認の結果は未確定です。同じサーバーと同じアカウントで takosumi connections list を実行し、同じ接続の保存状態を確認してください。保存済みの verified は今回の確認結果を示すものではありません。"
-      : "Connection verification outcome is unconfirmed. Run takosumi connections list against the same server with the same account and find the same connection. A saved verified status does not confirm this attempt.";
+      ? "接続確認の結果は未確定です。同じサーバー・認証情報・接続IDで takosumi connections show <connection-id> を実行し、保存状態を確認してください。保存済みの verified は今回の確認結果を示すものではありません。"
+      : "Connection verification outcome is unconfirmed. Run takosumi connections show <connection-id> with the same server, credential, and connection ID to read its saved state. A saved verified status does not confirm this attempt.";
     throw new Error(`${diagnostic}\n${recovery}`);
   }
 }
@@ -103,10 +113,11 @@ export async function runConnectionsList(
     io.stdout(connectionsListHelpText());
     return 0;
   }
-  const timeoutMs = connectionObservationTimeout(options, io);
-  if (timeoutMs === undefined) return 2;
   try {
-    const response = await observeConnectionRequest(options, timeoutMs);
+    const response = await requestDeployControlApi({
+      path: CONNECTIONS_PATH,
+      options,
+    });
     io.stdout(formatConnectionsList(response, booleanOption(options, "json")));
     return 0;
   } catch (error) {
@@ -140,14 +151,15 @@ export async function runConnectionsCreate(
   }
 }
 
-export async function runConnectionsTest(
-  args: string[],
-  io: CliIo,
-): Promise<number> {
+export async function runConnectionsTest(args: string[], io: CliIo): Promise<number> {
+  return await runConnectionCheck("test", args, io);
+}
+
+async function runConnectionCheck(command: "show" | "test", args: string[], io: CliIo): Promise<number> {
   const [connectionId] = args;
   const options = parseOptions(args);
   if (options.help) {
-    io.stdout(connectionsTestHelpText());
+    io.stdout(command === "show" ? connectionsShowHelpText() : connectionsTestHelpText());
     return 0;
   }
   if (!connectionId || connectionId.startsWith("--")) {
@@ -157,8 +169,9 @@ export async function runConnectionsTest(
   const timeoutMs = connectionObservationTimeout(options, io);
   if (timeoutMs === undefined) return 2;
   try {
-    const response = await observeConnectionRequest(options, timeoutMs, connectionId);
-    io.stdout(formatConnectionTest(response, booleanOption(options, "json")));
+    const response = await observeConnectionRequest(command, connectionId, options, timeoutMs);
+    const asJson = booleanOption(options, "json");
+    io.stdout(command === "show" ? formatConnectionShow(response, connectionId, asJson) : formatConnectionTest(response, asJson));
     return 0;
   } catch (error) {
     io.stderr(error instanceof Error ? error.message : String(error));
@@ -382,6 +395,31 @@ function formatConnectionCreate(response: unknown, asJson: boolean): string {
     `  provider: ${stringValue(connection.provider) ?? "unknown"}`,
     `  status: ${stringValue(connection.status) ?? "unknown"}`,
     `  env names: ${envNames(connection).join(", ") || "none"}`,
+  ].join("\n");
+}
+
+function formatConnectionShow(response: unknown, connectionId: string, asJson: boolean): string {
+  const saved = isRecord(response) && isRecord(response.connection) ? response.connection : undefined;
+  const status = stringValue(saved?.status);
+  if (saved?.id !== connectionId || !status) {
+    throw new Error("Connection response did not match the requested ID or had no saved status.");
+  }
+  const connection = {
+    id: connectionId,
+    scope: stringValue(saved.scope),
+    workspaceId: stringValue(saved.workspaceId),
+    provider: stringValue(saved.provider),
+    status,
+    verifiedAt: stringValue(saved.verifiedAt),
+  };
+  if (asJson) return JSON.stringify({ connection }, null, 2);
+  return [
+    `Connection ${connection.id}`,
+    `  saved status: ${connection.status}`,
+    ...(connection.scope ? [`  scope: ${connection.scope}`] : []),
+    ...(connection.workspaceId ? [`  workspace: ${connection.workspaceId}`] : []),
+    ...(connection.provider ? [`  provider: ${connection.provider}`] : []),
+    ...(connection.verifiedAt ? [`  last verified: ${connection.verifiedAt}`] : []),
   ].join("\n");
 }
 
