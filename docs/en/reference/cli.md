@@ -25,6 +25,8 @@ screen from a Git URL is in
 [Sources and Capsules](../concepts/sources.md#the-screen-and-links-from-outside).
 Sending local files with `takosumi deploy` / `takosumi plan` is retired.
 
+Use `apps list` to find the app ID for update, history, and uninstall commands. The CLI waits up to 120 seconds for the full list, including every page and any legacy fallback. Use `--timeout-ms <1..120000>` to shorten the wait. If it times out, the CLI exits with an error and prints no partial list. Run the same command again once the connection recovers.
+
 ## Retain the first install attempt key
 
 `apps install --git <url>` is a helper that submits a first install attempt. It does not complete Plan, approval, or Apply.

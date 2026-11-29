@@ -104,27 +104,47 @@ export async function runAppsList(args: string[], io: CliIo): Promise<number> {
     return 0;
   }
   const workspaceId = optionalStringOption(options, "workspace");
+  const timeoutMs = appObservationTimeout(options.timeoutMs, io);
+  if (timeoutMs === undefined) return 2;
+  let responseStatus: number | undefined;
   try {
-    let response: unknown;
-    let path = APPS_PATH;
-    try {
-      response = await requestDeployControlApi({
-        path,
-        options,
-        auth: "accounts",
-      });
-    } catch (error) {
-      if (!isMissingAppRoute(error, true) || !workspaceId) {
-        throw error;
+    const response = await withinAppObservation(timeoutMs, async signal => {
+      const read = (path: string) => {
+        signal.throwIfAborted();
+        responseStatus = undefined;
+        return requestDeployControlApi({
+          path,
+          options,
+          auth: "accounts",
+          signal,
+          onResponseStatus: status => {
+            if (!signal.aborted) responseStatus = status;
+          },
+        });
+      };
+      let firstPage: unknown;
+      let path = APPS_PATH;
+      try {
+        firstPage = await read(path);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!isMissingAppRoute(error, true) || !workspaceId) throw error;
+        path = `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/installed-apps`;
+        firstPage = await read(path);
       }
-      path = `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/installed-apps`;
-      response = await requestDeployControlApi({ path, options, auth: "accounts" });
-    }
-    response = await collectAppPages(response, path, options);
+      return await collectAppPages(firstPage, path, read);
+    });
     io.stdout(formatAppsList(response, booleanOption(options, "json")));
     return 0;
   } catch (error) {
-    io.stderr(error instanceof Error ? error.message : String(error));
+    if (error instanceof Error && !(error instanceof DeployControlApiError) &&
+        error.message === "observation_timeout" && (responseStatus === undefined || responseStatus < 300)) {
+      io.stderr(isJapaneseCli()
+        ? "アプリ一覧の読み取りが時間切れになりました。apps list をもう一度実行してください。"
+        : "Timed out reading the app list. Run apps list again to retry.");
+    } else {
+      reportAppRequestFailure(error, responseStatus, io);
+    }
     return 1;
   }
 }
@@ -471,8 +491,8 @@ export function appsHelpText(): string {
 
 export function appsListHelpText(): string {
   return isJapaneseCli()
-    ? ["takosumi apps list", "", "--workspace <id> は旧サーバー用（省略可）", "--url <Takosumi origin> --token <Accounts PAT> --json", "環境変数: TAKOSUMI_ACCOUNT_TOKEN"].join("\n")
-    : ["takosumi apps list", "", "Optional: --workspace <id> for older servers", "--url <Takosumi origin> --token <Accounts PAT> --json", "Environment: TAKOSUMI_ACCOUNT_TOKEN"].join("\n");
+    ? ["takosumi apps list", "", "--workspace <id> は旧サーバー用（省略可）", "--url <Takosumi origin> --token <Accounts PAT> --json", "--timeout-ms <1..120000> は一覧全体の待機上限（既定値: 120000）", "環境変数: TAKOSUMI_ACCOUNT_TOKEN"].join("\n")
+    : ["takosumi apps list", "", "Optional: --workspace <id> for older servers", "--url <Takosumi origin> --token <Accounts PAT> --json", "--timeout-ms <1..120000> limits the wait for the full list (default: 120000).", "Environment: TAKOSUMI_ACCOUNT_TOKEN"].join("\n");
 }
 
 export function appsInstallHelpText(): string {
@@ -526,7 +546,7 @@ export function appsUninstallHelpText(): string {
 async function collectAppPages(
   firstPage: unknown,
   path: string,
-  options: Record<string, string | boolean>,
+  read: (path: string) => Promise<unknown>,
 ): Promise<unknown> {
   if (!isRecord(firstPage)) return firstPage;
   const field = Array.isArray(firstPage.apps)
@@ -545,11 +565,7 @@ async function collectAppPages(
     }
     seenCursors.add(cursor);
     const separator = path.includes("?") ? "&" : "?";
-    const page = await requestDeployControlApi({
-      path: `${path}${separator}cursor=${encodeURIComponent(cursor)}`,
-      options,
-      auth: "accounts",
-    });
+    const page = await read(`${path}${separator}cursor=${encodeURIComponent(cursor)}`);
     if (!isRecord(page) || !Array.isArray(page[field])) {
       throw new Error("Takosumi apps returned an invalid paginated response");
     }
