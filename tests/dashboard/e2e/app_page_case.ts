@@ -770,15 +770,17 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
 
     for (const scenario of [
       "saved", "unsaved", "refused", "retired", "overlapping read", "stalled opt-out saved", "stalled opt-out unsaved",
+      "stalled confirmation",
     ] as const) {
       test(`automatic update setting confirms its saved value (${scenario})`, async ({ page }) => {
         const capsulePath = `/api/v1/capsules/${CAPSULE_ID}`;
         const replacement = PORTABLE_CAPSULES.ws_beta[0];
         const overlapping = scenario === "overlapping read";
         const stalled = scenario === "stalled opt-out saved" || scenario === "stalled opt-out unsaved";
-        const willSave = scenario === "saved" || overlapping || scenario === "stalled opt-out saved";
+        const stalledConfirmation = scenario === "stalled confirmation";
+        const willSave = scenario === "saved" || overlapping || scenario === "stalled opt-out saved" || stalledConfirmation;
         const requestedValue = !stalled;
-        if (overlapping || stalled) await page.clock.install();
+        if (overlapping || stalled || stalledConfirmation) await page.clock.install();
         await page.addInitScript((path) => {
           localStorage.setItem("tg_lang", "en");
           const fetch = window.fetch.bind(window);
@@ -815,6 +817,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
               stalledRequest = route;
               return;
             }
+            if (stalledConfirmation) return route.fulfill({ json: {} });
             return route.abort("failed");
           }
           if (path === `${capsulePath}/app`) {
@@ -822,6 +825,10 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
             const observedAutoUpdate = savedAutoUpdate;
             if (written) appReadsAfterWrite += 1;
             else if (++readsBeforeWrite === 2 && overlapping) await held;
+            if (stalledConfirmation && appReadsAfterWrite === 1) {
+              stalledRequest = route;
+              return;
+            }
             return route.fulfill({ json: {
               app: appView(CAPSULE_ID, PORTABLE_EXPECTATIONS.appName, {
                 progress: { revisionPreparing: overlapping && !written },
@@ -855,7 +862,17 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
             await page.clock.fastForward(30_001);
           }
 
-          if (scenario === "retired") {
+          if (stalledConfirmation) {
+            await expect.poll(() => Boolean(stalledRequest)).toBe(true);
+            await page.clock.fastForward(30_001);
+            await expect(feedback).toBeVisible();
+            await expect(checkbox).not.toBeChecked();
+            await expect(checkbox).toBeDisabled();
+            await page.getByRole("button", { name: "Check saved setting", exact: true }).click();
+            await expect(checkbox).toBeChecked();
+            await expect(checkbox).toBeEnabled();
+            await expect(feedback).toHaveCount(0);
+          } else if (scenario === "retired") {
             await expect.poll(() => writes.length).toBe(1);
             await page.evaluate((id) => {
               history.pushState(null, "", `/apps/${id}#version`);
@@ -891,7 +908,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
             await expect(checkbox).toBeChecked({ checked: !requestedValue });
             await expect(checkbox).toBeEnabled();
           }
-          expect(appReadsAfterWrite).toBe(scenario === "refused" || scenario === "retired" ? 0 : 1);
+          expect(appReadsAfterWrite).toBe(stalledConfirmation ? 2 : scenario === "refused" || scenario === "retired" ? 0 : 1);
           expect(writes).toEqual([{ method: "PATCH", path: capsulePath, body: { autoUpdate: requestedValue } }]);
         } finally {
           release();

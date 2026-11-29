@@ -546,6 +546,7 @@ export default function AppManagePage(props: {
   const [reAdoptionRevisionId, setReAdoptionRevisionId] = createSignal<string>();
   const [autoUpdateBusy, setAutoUpdateBusy] = createSignal(false);
   const [autoUpdateError, setAutoUpdateError] = createSignal<string>();
+  const [autoUpdateReadPending, setAutoUpdateReadPending] = createSignal<boolean>();
   const [screenRetryBusy, setScreenRetryBusy] = createSignal(false);
   const [screenRetryMessage, setScreenRetryMessage] = createSignal<string>();
   const reAdoptionTargetId = () => reAdoptionRevisionId() ?? reAdoptionRevisionFromApp(app());
@@ -600,6 +601,7 @@ export default function AppManagePage(props: {
         setUninstallError(undefined);
         setAutoUpdateBusy(false);
         setAutoUpdateError(undefined);
+        setAutoUpdateReadPending(undefined);
         setScreenRetryBusy(false);
         setScreenRetryMessage(undefined);
         setOlderRuns(undefined);
@@ -1025,9 +1027,11 @@ export default function AppManagePage(props: {
   const startRollback = (stateVersionId: string) =>
     void startReview("version", "apply", async (isCurrent) =>
       extractRunId(await planRollbackFromHistory(stateVersionId, isCurrent, capsule()?.currentStateVersionId)));
-  const toggleAutoUpdate = async (enabled: boolean) => {
+  const saveOrCheckAutoUpdate = async (enabled: boolean, readOnly = false) => {
     const target = app();
     if (!target || autoUpdateBusy()) return;
+    const pending = autoUpdateReadPending();
+    if (readOnly ? pending !== enabled : pending !== undefined) return;
     const forAccount = props.accountId;
     const forPrincipal = props.principalId;
     const forEpoch = reviewScopeEpoch;
@@ -1039,18 +1043,28 @@ export default function AppManagePage(props: {
     setAutoUpdateBusy(true);
     setAutoUpdateError(undefined);
     try {
-      await setCapsuleAutoUpdate(target.capsuleId, enabled, { isCurrent });
+      if (!readOnly) await setCapsuleAutoUpdate(target.capsuleId, enabled, { isCurrent });
       if (!isCurrent()) return;
+      setAutoUpdateReadPending(enabled);
       // Use the same resource as background refreshes so response order cannot
       // replace a more recent app view with an older confirmation snapshot.
       const observed = await refetchApp({ isCurrent, cache: "no-store", workspaceId: target.workspaceId });
       if (!isCurrent()) return;
-      if (observed?.version.autoUpdate !== enabled) {
+      if (typeof observed?.version.autoUpdate !== "boolean") {
+        setAutoUpdateError(t("app.version.autoReadUnconfirmed"));
+        return;
+      }
+      setAutoUpdateReadPending(undefined);
+      if (observed.version.autoUpdate !== enabled) {
         throw new ControlApiError(502, "auto_update_unconfirmed", "Automatic update setting could not be confirmed.");
       }
       await Promise.allSettled([refetchContext({ isCurrent })]);
     } catch (cause) {
-      if (isCurrent()) setAutoUpdateError(friendlyError(cause, t).message);
+      if (isCurrent()) {
+        setAutoUpdateError(autoUpdateReadPending() === undefined
+          ? friendlyError(cause, t).message
+          : t("app.version.autoReadUnconfirmed"));
+      }
     } finally {
       if (ownsToggle()) setAutoUpdateBusy(false);
     }
@@ -2043,7 +2057,12 @@ export default function AppManagePage(props: {
                   onRollback={startRollback}
                   autoUpdateBusy={autoUpdateBusy()}
                   autoUpdateError={autoUpdateError()}
-                  onAutoUpdate={(enabled) => void toggleAutoUpdate(enabled)}
+                  onAutoUpdate={(enabled) => void saveOrCheckAutoUpdate(enabled)}
+                  autoUpdateReadUnconfirmed={autoUpdateReadPending() !== undefined}
+                  onCheckAutoUpdate={() => {
+                    const pending = autoUpdateReadPending();
+                    if (pending !== undefined) void saveOrCheckAutoUpdate(pending, true);
+                  }}
                   targetInputs={
                     <Show when={reAdoptionTargetId()}>
                       {target => <AppReAdoptionInputs
