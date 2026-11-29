@@ -1192,6 +1192,65 @@ test("linked Apply resumption requires current individual Run evidence", async (
 });
 
 test.each([
+  ["revision observation", plan, apply, "observe", 503, "succeeded"],
+  ["rollback confirmation", rollbackPlan, { ...apply, planRunId: rollbackPlan.id }, "confirm", 429, "running"],
+  ["Destroy confirmation", destroyPlan, destroyApply, "confirm", "lost body", "succeeded"],
+  ["fresh denial", plan, apply, "observe", 503, "denied"],
+  ["fresh identity mismatch", plan, apply, "confirm", 503, "mismatch"],
+  ["two interruptions", plan, apply, "confirm", 408, "unavailable"],
+  ["initial denial with a lost body", plan, apply, "confirm", "denied body", undefined],
+] as const)("linked Apply first individual GET readback: %s", async (_case, savedPlan, linked, mode, interruption, fresh) => {
+  const args = savedPlan.type === "destroy_plan"
+    ? destroyApplyArgs
+    : applyArgs.map(arg => arg === plan.id ? savedPlan.id : arg);
+  const paths = [
+    `/api/v1/runs/${savedPlan.id}`,
+    `/api/v1/capsules/${savedPlan.capsuleId}/runs`,
+    `/api/v1/runs/${linked.id}`,
+  ];
+  let individualReads = 0;
+  const r = await invoke(mode === "observe" ? args.filter(arg => arg !== "--yes").concat("--observe-only") : args, req => {
+    const url = new URL(req.url);
+    expect(req.method).toBe("GET");
+    if (url.pathname === paths[0]) return Response.json({ run: savedPlan });
+    if (url.pathname === paths[1]) {
+      expect(url.searchParams.get("type")).toBe(linked.type);
+      expect(url.searchParams.get("planRunId")).toBe(savedPlan.id);
+      return Response.json({ runs: [{ ...linked, status: "failed", errorCode: "old_history_status" }] });
+    }
+    expect(url.pathname).toBe(paths[2]);
+    if (++individualReads === 1) {
+      if (typeof interruption === "number") return Response.json({ error: "initial_unavailable" }, { status: interruption });
+      return new Response(new ReadableStream({
+        start(controller) { controller.error(new TypeError("fixture lost the initial Run body")); },
+      }), { status: interruption === "denied body" ? 403 : 200 });
+    }
+    if (fresh === "denied") return Response.json({ error: "current_run_refused" }, { status: 403 });
+    if (fresh === "unavailable") return Response.json({ error: "current_read_unavailable" }, { status: 503 });
+    if (fresh === "mismatch") return Response.json({ run: { ...linked, workspaceId: "ws_other" } });
+    return Response.json({ run: { ...linked, status: fresh } });
+  });
+  expect(r.calls.map(req => `${req.method} ${new URL(req.url).pathname}`)).toEqual(
+    [...paths, ...(fresh === undefined ? [] : [paths[2]])].map(path => `GET ${path}`),
+  );
+  expect(r.code).toBe(fresh === "succeeded" ? 0 : 1);
+  expect(r.result.runId).toBe(linked.id);
+  if (fresh === "succeeded" || fresh === "running") {
+    expect(r.result).toMatchObject({ status: fresh === "succeeded" ? "succeeded" : "pending",
+      runStatus: fresh, runUrl: `${origin}/runs/${linked.id}` });
+    expect(r.result).not.toHaveProperty("code");
+  } else {
+    expect(r.result.status).toBe(fresh === "unavailable" ? "indeterminate" : "refused");
+    expect(r.result).not.toHaveProperty("runStatus");
+    expect(r.result).not.toHaveProperty("runUrl");
+    if (fresh === "denied") expect(r.result.code).toBe("current_run_refused");
+    if (fresh === "mismatch") expect(r.result.code).toBe("apply_identity_mismatch");
+    if (fresh === "unavailable") expect(r.result.code).toBe("current_read_unavailable");
+    if (fresh === undefined) expect(r.result.code).toBe("http_403");
+  }
+});
+
+test.each([
   ["Plan", 401, "complete body"],
   ["history", 403, "complete body"],
   ["Apply", 404, "complete body"],

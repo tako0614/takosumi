@@ -203,7 +203,7 @@ function errorCode(error: unknown): string {
   return "request_not_confirmed";
 }
 
-function interruptedSavedPlanRead(error: unknown, httpStatus: number | undefined): boolean {
+function interruptedSavedRead(error: unknown, httpStatus: number | undefined): boolean {
   if (httpStatus !== undefined && httpStatus >= 400) {
     return httpStatus === 408 || httpStatus === 429 || httpStatus >= 500;
   }
@@ -337,7 +337,7 @@ export async function runAppUpdate(args: string[], io: CliIo): Promise<number> {
   } catch (error) {
     const httpStatus = error instanceof DeployControlApiError ? error.status : savedReadStatus;
     const refused = savedReadOnly
-      ? !interruptedSavedPlanRead(error, httpStatus)
+      ? !interruptedSavedRead(error, httpStatus)
       : !coordinatorReturned && (!createAttempted ||
         error instanceof DeployControlApiError && error.status >= 400 && error.status < 500);
     const code = savedReadOnly && !(error instanceof DeployControlApiError) && httpStatus !== undefined && httpStatus >= 400
@@ -471,7 +471,7 @@ export async function runAppRollback(args: string[], io: CliIo): Promise<number>
     // A save deadline may expire before the store durably accepts this Plan.
     const httpStatus = error instanceof DeployControlApiError ? error.status : savedReadStatus;
     // A refusal already received in the headers survives an interrupted body.
-    const savedReadInterrupted = !submitted && planRunId !== undefined && interruptedSavedPlanRead(error, httpStatus);
+    const savedReadInterrupted = !submitted && planRunId !== undefined && interruptedSavedRead(error, httpStatus);
     const refused = !savedReadInterrupted &&
       (!submitted || (!planRunId && !planSaveTimeoutDetails(error) &&
         httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500));
@@ -675,7 +675,7 @@ export async function runAppRecoverUninstall(args: string[], io: CliIo): Promise
     const httpStatus = error instanceof DeployControlApiError ? error.status : savedReadStatus;
     const refused = savedReadMode === undefined
       ? !submitted || !saveTimeout && error instanceof DeployControlApiError && error.status >= 400 && error.status < 500
-      : !interruptedSavedPlanRead(error, httpStatus);
+      : !interruptedSavedRead(error, httpStatus);
     const candidateId = saveTimeout?.reservedPlanRunId;
     const reservedPlanRunId = submitted && bounded(candidateId, 256) &&
       /^plan_[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(candidateId) ? candidateId : undefined;
@@ -778,9 +778,9 @@ export async function runAppApply(args: string[], io: CliIo): Promise<number> {
   let observationStatus: number | undefined;
   const applyClient = (signal: AbortSignal) => {
     observationStatus = undefined;
-    return client(options, signal, options.observeOnly === true ? (status) => {
+    return client(options, signal, (status) => {
       if (!signal.aborted) observationStatus = status;
-    } : undefined);
+    });
   };
   try {
     const parsed = argumentsFor(args, "apply");
@@ -843,16 +843,18 @@ export async function runAppApply(args: string[], io: CliIo): Promise<number> {
     });
     return writeTerminalApply(io, options, appId, planId, lastRun);
   } catch (error) {
-    // Recovery only reads. Use a Run we already verified directly; search
-    // the Plan's history only when a mutation could have lost its response.
+    // Recovery only reads. An exact ID from history identifies the next GET,
+    // but only the individual Run can supply its current status.
+    // Reopen history only when a mutation could have lost its response.
     // Keep recovery evidence local: a late response from the aborted command
     // must not change its result while a fresh readback is being refused.
     const knownRun = lastRun;
     const approvalWasUnconfirmed = approvalResponseUnconfirmed;
     let observedRun = knownRun; const observedApplyId = locatedApplyId; let observedPlan = lastPlan; let readbackConfirmed = false;
+    const readStatus = (failure: unknown) => failure instanceof DeployControlApiError ? failure.status : observationStatus;
     const reportObservationRefusal = (failure: unknown): boolean => {
       if (options.observeOnly !== true) return false;
-      const status = failure instanceof DeployControlApiError ? failure.status : observationStatus;
+      const status = readStatus(failure);
       if (status !== 401 && status !== 403 && status !== 404) return false;
       // A fresh refusal retires the displayed Run state, but not its known locator.
       write(io, options, { status: "refused", appId, planRunId: planId, runId: knownRun?.id ?? observedApplyId,
@@ -860,11 +862,16 @@ export async function runAppApply(args: string[], io: CliIo): Promise<number> {
       return true;
     };
     if (reportObservationRefusal(error)) return 1;
-    if (scope && (knownRun || (mutationAttempted && observedApplyId === undefined))) {
+    const locatedWithoutCurrentRead = !knownRun && observedApplyId !== undefined;
+    let linkedReadFailure = error;
+    let linkedReadStatus = readStatus(error);
+    const retryLocatedApply = locatedWithoutCurrentRead && interruptedSavedRead(error, linkedReadStatus);
+    const exactReadbackId = knownRun?.id ?? (retryLocatedApply ? observedApplyId : undefined);
+    if (scope && (exactReadbackId || (mutationAttempted && observedApplyId === undefined))) {
       const recoveryScope = scope;
       try { observedRun = await within(5_000, async signal => {
         const request = applyClient(signal);
-        if (knownRun) return await readApply(request, knownRun.id, recoveryScope);
+        if (exactReadbackId) return await readApply(request, exactReadbackId, recoveryScope);
         const freshPlan = savedApplyPlan(runFrom(await request(`/api/v1/runs/${encodeURIComponent(recoveryScope.planId)}`), recoveryScope.appId, recoveryScope.planId), recoveryScope.type);
         if (freshPlan.workspaceId !== recoveryScope.workspaceId || applyPlanIdentity(freshPlan) !== expectedPlanIdentity) throw new Refusal("observed_plan_changed");
         observedPlan = freshPlan;
@@ -873,6 +880,10 @@ export async function runAppApply(args: string[], io: CliIo): Promise<number> {
         return await readApply(request, observed.id, recoveryScope);
       }); readbackConfirmed = true; } catch (readbackError) {
         if (reportObservationRefusal(readbackError)) return 1;
+        if (retryLocatedApply) {
+          linkedReadFailure = readbackError;
+          linkedReadStatus = readStatus(readbackError);
+        }
         // An unavailable readback is not proof of no effect.
       }
     }
@@ -919,8 +930,17 @@ export async function runAppApply(args: string[], io: CliIo): Promise<number> {
         code: "failed_precondition", reason, connectionRecoveryFailure, recovery });
       return 1;
     }
-    write(io, options, { status: observedRun && !SETTLED.has(observedRun.status) ? "pending" : mutationAttempted || options.observeOnly === true ? "indeterminate" : "refused",
-      appId, planRunId: planId, lastObservedPlanStatus: observedPlan?.status, runId: observedRun?.id ?? observedApplyId, runStatus: observedRun?.status, code: errorCode(error),
+    const linkedReadUnconfirmed = retryLocatedApply && !readbackConfirmed && interruptedSavedRead(linkedReadFailure, linkedReadStatus);
+    let code: string | undefined = errorCode(error);
+    if (locatedWithoutCurrentRead) {
+      if (readbackConfirmed) code = undefined;
+      else if (!(linkedReadFailure instanceof DeployControlApiError) && linkedReadStatus !== undefined && linkedReadStatus >= 400) {
+        code = `http_${linkedReadStatus}`;
+      } else code = errorCode(linkedReadFailure);
+    }
+    write(io, options, { status: observedRun && !SETTLED.has(observedRun.status) ? "pending" :
+      mutationAttempted || options.observeOnly === true || linkedReadUnconfirmed ? "indeterminate" : "refused",
+      appId, planRunId: planId, lastObservedPlanStatus: observedPlan?.status, runId: observedRun?.id ?? observedApplyId, runStatus: observedRun?.status, code,
       runUrl: observedRun ? runUrl(options, observedRun.id) : undefined,
       recovery: applyType === "destroy_apply"
         ? "Use apps apply with the same app, --destroy-plan and --observe-only for readback."
