@@ -45,7 +45,7 @@ The private service implements:
 | `fetchSharedAuth(Request)` | Handle exactly `/auth/oidc/login`, `callback`, `logout` and `session`; return a native `Response` |
 | `authenticateSharedAuth(Request)` | Validate the RP's opaque host-only session and current issuer grant; return an authenticated canonical account ID, unauthenticated, or unavailable |
 | `resolveSharedAuthWorkspace(Request, workspaceId)` | Read the common owner's current active membership; return the same account, exact Workspace and current role, forbidden, or unavailable |
-| `drainSharedAuthRevocations()` (optional) | Purge a bounded slice of expired RP records and retry one pending session family's issuer revocation |
+| `drainSharedAuthRevocations()` (optional) | Purge a bounded slice of expired RP records and retry a bounded batch of pending issuer revocations |
 
 The official staging gateway can opt in to this maintenance with
 `TAKOSUMI_HOSTED_AUTH_MAINTENANCE_ENABLED=1`, a compatible private binding and
