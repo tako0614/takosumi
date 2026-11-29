@@ -1,14 +1,4 @@
-/**
- * Plan / Apply run ledger + operator execution boundary routes.
- * The Capsule + StateVersion reads (`/internal/v1/capsules/:id` and
- * `.../state-versions`) are owned solely by the Capsule route group
- * (`mountDeployControlCapsuleRoutes`); they used to be duplicated here as a
- * separate `/v1` seam, but once both groups collapsed onto `/internal/v1` the
- * registrations became byte-identical, so the duplicate is removed.
- * This group owns its handlers and an internal descriptor slice used only for
- * route metadata; it is intentionally excluded from the internal descriptor
- * inventory surfaced by `/capabilities` and `/openapi.json`.
- */
+/** Registers Plan and Apply Run handlers and runner profiles under the internal control API. */
 
 import type {
   CreateApplyRunRequest,
@@ -16,7 +6,6 @@ import type {
 } from "@takosumi/internal/deploy-control-api";
 import {
   defineRoute,
-  type DeployControlEndpoint,
   type DeployControlRouteContext,
   ensureApplyPermission,
   ensurePlanCreatePermission,
@@ -31,65 +20,6 @@ import {
   TAKOSUMI_PLAN_RUNS_ROUTE,
   TAKOSUMI_RUNNER_PROFILES_ROUTE,
 } from "./deploy_control_route_paths.ts";
-
-export const DEPLOY_CONTROL_LEDGER_ENDPOINTS: readonly DeployControlEndpoint[] =
-  [
-    {
-      method: "GET",
-      path: TAKOSUMI_RUNNER_PROFILES_ROUTE,
-      summary:
-        "Lists operator execution boundaries and provider allowlists for the OpenTofu runner seam.",
-      auth: "deploy-control-token",
-      operationId: "listRunnerProfiles",
-      openapi: { okSchema: "ListRunnerProfilesResponse" },
-      notImplementedMessage: "operator execution boundaries not wired",
-    },
-    {
-      method: "POST",
-      path: TAKOSUMI_PLAN_RUNS_ROUTE,
-      summary:
-        "Creates an OpenTofu plan run for a Git-backed Capsule source.",
-      auth: "deploy-control-token",
-      operationId: "createPlanRun",
-      openapi: {
-        requestSchema: "CreatePlanRunRequest",
-        okStatus: "201",
-        okSchema: "PlanRunResponse",
-      },
-      notImplementedMessage: "plan runs not wired",
-    },
-    {
-      method: "GET",
-      path: TAKOSUMI_PLAN_RUN_ROUTE,
-      summary: "Reads an OpenTofu PlanRun.",
-      auth: "deploy-control-token",
-      operationId: "getPlanRun",
-      openapi: { pathParams: ["planRunId"], okSchema: "PlanRunResponse" },
-      notImplementedMessage: "plan runs not wired",
-    },
-    {
-      method: "POST",
-      path: TAKOSUMI_APPLY_RUNS_ROUTE,
-      summary: "Creates an apply run from a succeeded reviewed PlanRun.",
-      auth: "deploy-control-token",
-      operationId: "createApplyRun",
-      openapi: {
-        requestSchema: "CreateApplyRunRequest",
-        okStatus: "201",
-        okSchema: "ApplyRunResponse",
-      },
-      notImplementedMessage: "apply runs not wired",
-    },
-    {
-      method: "GET",
-      path: TAKOSUMI_APPLY_RUN_ROUTE,
-      summary: "Reads an OpenTofu ApplyRun.",
-      auth: "deploy-control-token",
-      operationId: "getApplyRun",
-      openapi: { pathParams: ["applyRunId"], okSchema: "ApplyRunResponse" },
-      notImplementedMessage: "apply runs not wired",
-    },
-  ];
 
 export function mountDeployControlLedgerRoutes(
   ctx: DeployControlRouteContext,
