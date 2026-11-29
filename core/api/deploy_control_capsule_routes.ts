@@ -33,6 +33,7 @@ import {
   WORKSPACE_ID_PATTERN,
 } from "./deploy_control_shared.ts";
 import { OpenTofuControllerError } from "../domains/deploy-control/errors.ts";
+import { publicCapsule as projectPublicCapsule } from "../domains/deploy-control/projection.ts";
 import { capsuleDeleteIsImmediate } from "../domains/capsules/delete_request.ts";
 import { publicInstallConfigRecord } from "../domains/capsules/public_install_config.ts";
 import {
@@ -81,25 +82,10 @@ const API_PATCHABLE_CAPSULE_STATUSES: ReadonlySet<CapsuleStatus> = new Set([
 
 function publicCapsule(capsule: Capsule): PublicCapsule {
   const {
-    scopeRef: _scopeRef,
-    delegateCapsuleId: _delegateCapsuleId,
-    ownerAccountId: _ownerAccountId,
-    ownershipEpoch: _ownershipEpoch,
-    managementState: _managementState,
-    managementEpoch: _managementEpoch,
-    storageRoot: _storageRoot,
-    currentOutputId: _currentOutputId,
-    autoUpdateAttemptSourceSnapshotId: _autoUpdateAttemptSourceSnapshotId,
-    autoUpdateAttemptPlanRunId: _autoUpdateAttemptPlanRunId,
-    autoUpdateRevision: _autoUpdateRevision,
-    installingPrincipalId: _installingPrincipalId,
     publicOriginReservation: _publicOriginReservation,
-    uninstall,
-    ...publicRecord
+    ...routeCapsule
   } = capsule;
-  if (!uninstall) return publicRecord;
-  const { requester: _requester, ...publicUninstall } = uninstall;
-  return { ...publicRecord, uninstall: publicUninstall };
+  return projectPublicCapsule(routeCapsule);
 }
 
 function capsuleResponse(capsule: Capsule): {
