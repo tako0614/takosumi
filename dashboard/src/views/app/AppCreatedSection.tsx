@@ -5,7 +5,7 @@
  * and what it has cost so far. An unknown cost is said to be unknown.
  */
 import { createMemo, For, type JSX, Match, Show, Switch } from "solid-js";
-import { Badge, Skeleton } from "../../components/ui/index.ts";
+import { Badge, Button, Skeleton } from "../../components/ui/index.ts";
 import type {
   CapsuleCurrentResourceInventory,
   CapsuleUsageSummary,
@@ -30,6 +30,7 @@ export default function AppCreatedSection(props: {
   readonly inventory?: CapsuleCurrentResourceInventory;
   readonly inventoryLoading: boolean;
   readonly inventoryFailed: boolean;
+  readonly onRetryInventory: () => void;
   readonly bindings: readonly ProviderBinding[];
   readonly connections: readonly ProviderConnection[];
   readonly usage?: CapsuleUsageSummary;
@@ -66,7 +67,12 @@ export default function AppCreatedSection(props: {
           <Skeleton variant="row" count={2} />
         </Match>
         <Match when={props.inventoryFailed && !props.inventory}>
-          <p class="wa-error" role="alert">{t("app.created.loadFailed")}</p>
+          <div class="ap-row-actions">
+            <p class="wa-error" role="alert">{t("app.created.loadFailed")}</p>
+            <Button type="button" variant="secondary" size="sm" onClick={props.onRetryInventory}>
+              {t("common.retry")}
+            </Button>
+          </div>
         </Match>
         <Match when={props.inventory?.availability === "legacy_unavailable"}>
           <p class="ap-muted">{t("app.created.legacy")}</p>

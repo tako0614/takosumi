@@ -4,6 +4,7 @@ import {
   ControlApiError,
   getCapsuleAppWithSignal,
   getCapsuleConfigurationContext,
+  getCurrentResourceInventory,
   getRun,
   listAccessibleApps,
   listAccessibleAppsPage,
@@ -215,6 +216,36 @@ test("a successful history body is discarded after its cursor is superseded", as
   await flushContinuations();
   expect(outcome()).toMatchObject({ error: { name: "AbortError" } });
   expect(request).toHaveBeenCalledTimes(1);
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+test("resource inventory discards a decoded response after the app scope retires", async () => {
+  const body = deferred<unknown>();
+  const decode = jest.fn(() => body.promise);
+  const request = jest.fn(async () => ({
+    status: 200,
+    ok: true,
+    headers: new Headers({ "content-type": "application/json" }),
+    json: decode,
+  } as Response));
+  globalThis.fetch = request as unknown as typeof fetch;
+  let current = true;
+  const outcome = observe(getCurrentResourceInventory("cap/fixture", {
+    isCurrent: () => current, cache: "no-store", workspaceId: "ws_fixture",
+  }));
+  await flushContinuations();
+  expect(decode).toHaveBeenCalledTimes(1);
+  current = false;
+  body.resolve({ inventory: {
+    kind: "takosumi.capsule-current-resource-inventory@v1",
+    capsuleId: "cap/fixture", workspaceId: "ws_fixture", availability: "recorded", resources: [],
+  } });
+  await flushContinuations();
+  expect(outcome()).toMatchObject({ error: { name: "AbortError" } });
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith("/api/v1/capsules/cap%2Ffixture/current-resource-inventory", expect.objectContaining({
+    method: "GET", credentials: "include", cache: "no-store", signal: expect.any(AbortSignal),
+  }));
   expect(jest.getTimerCount()).toBe(0);
 });
 

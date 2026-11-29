@@ -52,6 +52,7 @@ import {
   type CapsuleAppAction,
   type CapsuleAppProblem,
   type CapsuleAppView,
+  type CapsuleCurrentResourceInventory,
   type CapsuleRunPage,
   type Capsule,
   ControlApiError,
@@ -508,10 +509,34 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
       ? { workspaceId: workspaceId() } : null),
     (key) => listProviderConnections(key.workspaceId, { reuseRecentSharedAuthProbe: true }),
   );
-  const [inventory, { refetch: refetchInventory }] = createResource(
+  let inventoryRequest: symbol | undefined;
+  const [inventory, { refetch: refetchInventory }] = createResource<
+    { readonly value: CapsuleCurrentResourceInventory; readonly isCurrent: () => boolean },
+    string
+  >(
     () => (managed() && resourcesVisited() ? capsuleId() : null),
-    getCurrentResourceInventory,
+    async (id, { refetching }) => {
+      const scope = reads.readOptions(id, refetching !== false);
+      const forWorkspace = workspaceId();
+      const request = Symbol();
+      inventoryRequest = request;
+      const isCurrent = () => !disposed && inventoryRequest === request &&
+        scope.isCurrent() && workspaceId() === forWorkspace;
+      const value = await getCurrentResourceInventory(id, {
+        isCurrent, workspaceId: forWorkspace,
+        ...(refetching ? { cache: "no-store" } : {}),
+      });
+      return { value, isCurrent };
+    },
   );
+  const inventoryValue = () => {
+    const result = readyOrUndefined(inventory);
+    return result?.isCurrent() ? result.value : undefined;
+  };
+  const retryInventory = () => {
+    if (!ownsPage() || activeSection() !== "created" || inventory.loading) return;
+    void Promise.resolve(refetchInventory()).catch(() => undefined);
+  };
   const [usage, { refetch: refetchUsage }] = createResource(
     () => (managed() && resourcesVisited() ? capsuleId() : null),
     getCapsuleUsageSummary,
@@ -2333,9 +2358,10 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
               </Show>
               <Show when={managed() && resourcesVisited()}>
                 <AppCreatedSection
-                  inventory={settledValue(inventory)}
+                  inventory={inventoryValue()}
                   inventoryLoading={inventory.loading}
                   inventoryFailed={Boolean(inventory.error)}
+                  onRetryInventory={retryInventory}
                   bindings={isSettled(bindingSet) ? (settledValue(bindingSet)?.bindings ?? []) : []}
                   connections={settledValue(connections) ?? []}
                   usage={settledValue(usage)}
