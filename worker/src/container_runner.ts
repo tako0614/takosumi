@@ -430,7 +430,7 @@ export class CloudflareContainerOpenTofuRunner
     return committedApplyReceiptProbeCommand({ runner: this, runId,
       inspect: async (action) => {
         completed = undefined;
-        // The local substrate's fetch-only proxy does not expose these RPCs.
+        // Keep local-substrate Destroy on its existing dispatch path.
         if (action === "destroy" && this.env.LOCAL_SUBSTRATE_TEST_BED === "1" &&
           this.env.TAKOSUMI_LOCAL_OPENTOFU_RUNNER_URL?.trim()) return "ordinary";
         if (!stub?.inspectMutationAuthority || !stub.adoptDeterminedMutation) return "hold";
