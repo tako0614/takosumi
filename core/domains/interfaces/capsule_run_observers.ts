@@ -1,4 +1,5 @@
 import type { OpenTofuController } from "../deploy-control/mod.ts";
+import { capsuleInterfaceMaterializationIntentId } from "../deploy-control/interface_materialization_intent.ts";
 import { applyRunMutationDispatched } from "../deploy-control/store.ts";
 import type { CapsuleInterfaceMaterializationIntentDrainer } from "./materialization_intent_drain.ts";
 import type { InterfaceService } from "./service.ts";
@@ -99,7 +100,7 @@ export function registerCapsuleInterfaceRunObservers(
   controller.setPostApplyLeaseReleasedObserver(
     async (run, materializationSourceApplyRunId = run.id) => {
       await drainer.drainIntent(
-        `cimi_${materializationSourceApplyRunId}`,
+        capsuleInterfaceMaterializationIntentId(materializationSourceApplyRunId),
       );
     },
   );
