@@ -1957,7 +1957,9 @@ function Inner(props: { readonly session: SessionRecord }) {
                 title={t(isRunReadDenied(run.error) ? "run.accessDeniedTitle" : "run.notFoundTitle")}
                 message={t(isRunReadDenied(run.error) ? "run.accessDeniedMessage" : "run.notFoundMessage")}
                 action={
-                  <Button variant="secondary" href="/">
+                  // Reload Home under the current session. A different account
+                  // may be signed in from another tab.
+                  <Button variant="secondary" href="/" rel={isRunReadDenied(run.error) ? "external" : undefined}>
                     {t("app.backHome")}
                   </Button>
                 }
