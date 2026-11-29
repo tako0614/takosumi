@@ -23,7 +23,6 @@ import type {
   RunWorkspace,
   CommandContext,
   SourceSyncSource,
-  SourceCredentialFile,
   SourceCredentials,
   SourceGitContext,
 } from "./types.ts";
@@ -54,17 +53,17 @@ import {
   assertSourceUrlPolicy,
   normalizeSourceSubtreePath,
   assertSafeArchiveObjectKey,
-  assertSafeCredentialFileName,
-  assertSafeCredentialFileMode,
   assertSafeZstdTarArchive,
   sourceArchiveEntryLimit,
   assertResolvedHostNotBlocked,
   assertSafeGitSelector,
 } from "./policy.ts";
 import {
+  parseSourceCredentials,
   sourceCredentialRedactionValues,
   baseCommandEnv,
 } from "./credentials.ts";
+export { parseSourceCredentials } from "./credentials.ts";
 import { workspaceForRun, writeModuleInfo } from "./artifacts.ts";
 import { RunnerPhaseTimer, withPhaseTimings } from "./timing.ts";
 import {
@@ -315,41 +314,6 @@ export function parseSourceSyncSource(request: unknown): SourceSyncSource {
   const rawPath = stringField(source, "path") ?? ".";
   const path = normalizeSourceSubtreePath(rawPath);
   return { url, ref, path };
-}
-
-export function parseSourceCredentials(request: unknown): SourceCredentials {
-  const credentials = recordField(request, "credentials");
-  if (!isRecord(credentials)) return { env: {}, files: [] };
-  const env: Record<string, string> = {};
-  const rawEnv = recordField(credentials, "env");
-  if (isRecord(rawEnv)) {
-    for (const [name, value] of Object.entries(rawEnv)) {
-      if (typeof value === "string" && SOURCE_CREDENTIAL_ENV_NAMES.has(name)) {
-        env[name] = value;
-      }
-    }
-  }
-  const files: SourceCredentialFile[] = [];
-  const rawFiles = recordField(credentials, "files");
-  if (Array.isArray(rawFiles)) {
-    for (const entry of rawFiles) {
-      if (!isRecord(entry)) continue;
-      const path = stringField(entry, "path");
-      const content = entry.content;
-      const mode = entry.mode;
-      if (
-        typeof path !== "string" ||
-        typeof content !== "string" ||
-        typeof mode !== "number"
-      ) {
-        throw new Error("source_sync credential file is malformed");
-      }
-      assertSafeCredentialFileName(path);
-      assertSafeCredentialFileMode(mode);
-      files.push({ path, mode: Math.floor(mode), content });
-    }
-  }
-  return { env, files };
 }
 
 interface ReusableSourceSnapshot {
