@@ -1087,8 +1087,7 @@ test("actual coordinator replays the retained create key and lost Apply ACK obse
     revokeAfterHistory = true;
     output.length = 0;
     expect(await main(["apps", "apply", h.appId, "--plan", planId, "--observe-only", "--url", ORIGIN, "--token", TOKEN, "--json"], io)).toBe(1);
-    expect(JSON.parse(output[0]!)).toMatchObject({ status: "indeterminate", runId });
-    expect(JSON.parse(output[0]!).runStatus).toBeUndefined();
+    expect(JSON.parse(output[0]!)).toEqual({ status: "refused", appId: h.appId, planRunId: planId, runId, code: "invalid_token" });
     expect(currentReadStatus).toBe(401);
     expect(requests.slice(beforeRevokedRead).map(r => `${r.method} ${new URL(r.url).pathname}`)).toEqual([
       `GET /api/v1/runs/${planId}`,
