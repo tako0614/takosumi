@@ -351,6 +351,76 @@ test("apps list rejects repeated cursors instead of looping", async () => {
   }
 });
 
+test.each([
+  { scenario: "initial authorization refusal", legacy: false, status: 403 },
+  { scenario: "second page", legacy: false, status: 200 },
+  { scenario: "second legacy page", legacy: true, status: 200 },
+])("apps list ends an unfinished HTTP body on the $scenario", async ({ legacy, status }) => {
+  const paths: string[] = [];
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const appPath = "/api/v1/apps";
+  const legacyPath = "/api/v1/workspaces/ws_legacy/installed-apps";
+  const listPath = legacy ? legacyPath : appPath;
+  const pagePath = `${listPath}?cursor=page-2`;
+  const field = legacy ? "installedApps" : "apps";
+  let stall = true;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url);
+      const path = url.pathname + url.search;
+      paths.push(`${request.method} ${path}`);
+      if (legacy && path === appPath) return new Response("route missing", { status: 404 });
+      if (status === 200 && path === listPath) {
+        return Response.json({ [field]: [{ capsuleId: "cap_first" }], nextCursor: "page-2" });
+      }
+      if (!stall && path === pagePath) return Response.json({ [field]: [{ capsuleId: "cap_second" }] });
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new TextEncoder().encode("{")); },
+      }), { status, headers: { "content-type": "application/json" } });
+    },
+  });
+  const args = [
+    "apps", "list", "--url", server.url.origin, "--token", "synthetic-fixture-pat", "--json",
+    "--timeout-ms", "500", ...(legacy || status === 403 ? ["--workspace", "ws_legacy"] : []),
+  ];
+  const io = { stdout: (line: string) => stdout.push(line), stderr: (line: string) => stderr.push(line) };
+  const command = main(args, io);
+  let guard: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([command, new Promise<"fixture guard">(resolve => {
+      guard = setTimeout(() => resolve("fixture guard"), 2_000);
+    })]);
+    expect(result).toBe(1);
+    expect(stdout).toEqual([]);
+    const expectedRequests = (status === 403 ? [appPath] : [
+      ...(legacy ? [appPath] : []), listPath, pagePath,
+    ]).map(path => `GET ${path}`);
+    expect(paths).toEqual(expectedRequests);
+    expect(stderr).toHaveLength(1);
+    if (status === 403) {
+      expect(stderr[0]).toBe("HTTP 403");
+    } else {
+      expect(stderr[0]).toContain("apps list");
+      stall = false;
+      stderr.length = 0;
+      expect(await main(args, io)).toBe(0);
+      expect(paths).toEqual([...expectedRequests, ...expectedRequests]);
+      expect(stderr).toEqual([]);
+      expect(stdout).toHaveLength(1);
+      expect(JSON.parse(stdout[0]!)).toEqual({
+        [field]: [{ capsuleId: "cap_first" }, { capsuleId: "cap_second" }],
+      });
+    }
+  } finally {
+    clearTimeout(guard);
+    await server.stop(true);
+    await command;
+  }
+});
+
 test("apps list never falls back on a non-404 response", async () => {
   const originalFetch = globalThis.fetch;
   let requests = 0;
