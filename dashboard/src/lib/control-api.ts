@@ -16,7 +16,7 @@
  * types remain assignable to the dashboard view models.
  */
 
-import type { DestroyProviderConnectionReplacement } from "takosumi-contract";
+import { CAPSULE_CURRENT_RESOURCE_INVENTORY_KIND, type DestroyProviderConnectionReplacement } from "takosumi-contract";
 import { randomUuid } from "./random-uuid.ts";
 import {
   canReuseRecentSharedAuthProbe,
@@ -3682,13 +3682,32 @@ export type CapsuleCurrentResourceInventory =
  */
 export async function getCurrentResourceInventory(
   capsuleId: string,
+  options: ControlReadScope & { readonly workspaceId?: string } = {},
 ): Promise<CapsuleCurrentResourceInventory> {
-  const body = await controlFetch<{
-    readonly inventory: CapsuleCurrentResourceInventory;
-  }>(
-    `${BASE}/capsules/${encodeURIComponent(capsuleId)}/current-resource-inventory`,
-  );
-  return body.inventory;
+  let refusalStatus: number | undefined;
+  const path = `${BASE}/capsules/${encodeURIComponent(capsuleId)}/current-resource-inventory`;
+  const body = await withControlDeadline("Resource inventory read", options, (scope) =>
+    controlFetch<{ readonly inventory?: CapsuleCurrentResourceInventory }>(path, {
+      ...scope,
+      onResponseStatus: (status) => {
+        if (status === 403 || status === 404) refusalStatus = status;
+      },
+    })).catch((failure: unknown) => {
+    throwIfReadRetired(options);
+    throw clientRejectionOnDeadline(refusalStatus, failure) ?? failure;
+  });
+  const inventory = body?.inventory;
+  if (
+    inventory?.kind !== CAPSULE_CURRENT_RESOURCE_INVENTORY_KIND ||
+    inventory.capsuleId !== capsuleId ||
+    (options.workspaceId !== undefined && inventory.workspaceId !== options.workspaceId) ||
+    (inventory.availability === "recorded"
+      ? !Array.isArray(inventory.resources)
+      : inventory.availability !== "legacy_unavailable" && inventory.availability !== "recovery_unknown")
+  ) {
+    throw new ControlApiError(502, "invalid_resource_inventory_response", "Resource inventory read returned an invalid response.");
+  }
+  return inventory;
 }
 
 /**
