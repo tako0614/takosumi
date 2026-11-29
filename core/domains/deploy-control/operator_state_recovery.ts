@@ -18,15 +18,16 @@ import type { ActivityEvent } from "takosumi-contract/activity";
 import { stableJsonDigest, stableStringify } from "../../adapters/source/digest.ts";
 import type { OpenTofuControlStore, StoredRunRecord, StoredSource, WorkspaceManagementAuthority } from "./store.ts";
 import { OpenTofuControllerError } from "./errors.ts";
+import {
+  recoveryPlanForStateVersion,
+  recoveryPlanMatchesSource,
+  stateVersionIdForRecoveryRun,
+} from "./recovery_plan_provenance.ts";
+export { recoveryPlanForStateVersion, stateVersionIdForRecoveryRun } from "./recovery_plan_provenance.ts";
 
 export const VERIFIED_RECOVERY_ARTIFACT_FORMAT =
   "takosumi.verified-state-recovery-artifact/v1" as const;
 
-/** Stable canonical identity shared by the recovery writer and state readers. */
-export async function stateVersionIdForRecoveryRun(runId: string): Promise<string> {
-  const digest = await stableJsonDigest({ kind: "takosumi.state-recovery-state-version-id@v1", runId });
-  return `state_${digest.slice("sha256:".length)}`;
-}
 /** Returned only by an operator-selected encrypted state adapter verifier. */
 export interface VerifiedRecoveryArtifact {
   readonly format: typeof VERIFIED_RECOVERY_ARTIFACT_FORMAT;
@@ -140,53 +141,6 @@ export function assertVerifiedRecoveryArtifact(value: unknown): asserts value is
 
 export function recoveryConflict(message: string): OpenTofuControllerError {
   return new OpenTofuControllerError("failed_precondition", message, { reason: "state_recovery_conflict" });
-}
-
-/** Resolve a recovered StateVersion only through its exact failed Apply + pinned Plan. */
-export async function recoveryPlanForStateVersion(
-  reader: Pick<OpenTofuControlStore, "getStateRecoveryRun" | "getApplyRun" | "getPlanRun" | "getSourceSnapshot">,
-  capsule: Capsule,
-  state: StateVersion,
-): Promise<PlanRun | undefined> {
-  const run = await reader.getStateRecoveryRun(state.createdByRunId);
-  if (!run || run.id !== state.createdByRunId ||
-    state.id !== await stateVersionIdForRecoveryRun(run.id) ||
-    run.type !== "state_recovery" || run.status !== "succeeded" ||
-    run.workspaceId !== capsule.workspaceId || run.capsuleId !== capsule.id ||
-    run.environment !== capsule.environment || run.executionEvidence !== undefined ||
-    state.workspaceId !== capsule.workspaceId || state.capsuleId !== capsule.id ||
-    state.environment !== capsule.environment || state.generation !== 1 ||
-    run.stateRecovery?.recoveredStateVersionId !== state.id ||
-    run.stateRecovery.plaintextSha256 !== state.digest ||
-    run.stateRecovery.sourceSnapshotId !== run.sourceSnapshotId ||
-    !run.planRunId) return undefined;
-  const [failed, plan, snapshot] = await Promise.all([
-    reader.getApplyRun(run.stateRecovery.failedApplyRunId),
-    reader.getPlanRun(run.planRunId),
-    reader.getSourceSnapshot(run.sourceSnapshotId!),
-  ]);
-  return failed?.id === run.stateRecovery.failedApplyRunId &&
-    failed.status === "failed" && failed.operation === "create" &&
-    failed.workspaceId === capsule.workspaceId && failed.capsuleId === capsule.id &&
-    failed.stateVersionId === undefined && failed.outputId === undefined &&
-    failed.planRunId === plan?.id &&
-    plan?.status === "succeeded" && plan.operation === "create" &&
-    plan.baseStateGeneration === 0 && plan.capsuleCurrentStateVersionId == null &&
-    (plan.appliedApplyRunId === undefined || plan.appliedApplyRunId === failed.id) &&
-    plan.workspaceId === capsule.workspaceId && plan.capsuleId === capsule.id &&
-    plan.sourceSnapshotId === run.sourceSnapshotId &&
-    snapshot !== undefined && recoveryPlanMatchesSource(capsule, plan, snapshot)
-    ? plan : undefined;
-}
-
-function recoveryPlanMatchesSource(capsule: Capsule, plan: PlanRun, snapshot: SourceSnapshot): boolean {
-  return plan.capsuleContext?.workspaceId === capsule.workspaceId &&
-    plan.capsuleContext.capsuleId === capsule.id &&
-    plan.capsuleContext.environment === capsule.environment &&
-    snapshot.workspaceId === capsule.workspaceId && snapshot.sourceId === capsule.sourceId &&
-    snapshot.origin === "git" && plan.source.kind === "git" &&
-    plan.source.url === snapshot.url &&
-    plan.source.commit?.toLowerCase() === snapshot.resolvedCommit.toLowerCase();
 }
 
 export function exactRecoveryReplay(

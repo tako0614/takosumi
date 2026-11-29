@@ -13,7 +13,7 @@ import type { Capsule, CapsuleAppVersion } from "takosumi-contract/capsules";
 import type { StateVersion } from "takosumi-contract/state-versions";
 import { isCanonicalRepositoryDirectoryPath, type SourceSnapshot } from "takosumi-contract/sources";
 import { OpenTofuControllerError } from "./errors.ts";
-import { recoveryPlanForStateVersion } from "./operator_state_recovery.ts";
+import { recoveryPlanForStateVersion } from "./recovery_plan_provenance.ts";
 import type { OpenTofuControlStore } from "./store.ts";
 
 /** The provenance reader, reusable inside a storage transaction/observation. */
