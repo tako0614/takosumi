@@ -107,6 +107,7 @@ import {
   type RetryCapsuleInterfaceMaterializationFailureInput,
 } from "./domains/interfaces/materialization_intent_failures.ts";
 import { createSqlInterfaceStores } from "./domains/interfaces/sql_stores.ts";
+import { registerCapsuleInterfaceRunObservers } from "./domains/interfaces/capsule_run_observers.ts";
 import { InMemoryAppOwnershipStore, SqlAppOwnershipStore, type AppOwnershipStore } from "./domains/app-ownership/store.ts";
 import type { AppViewerLists } from "./domains/app-ownership/list-visibility.ts";
 import type { AppAccessResolver } from "takosumi-contract/app-access";
@@ -182,7 +183,6 @@ import type {
   TakosumiResourceCapabilities,
 } from "takosumi-contract/capabilities";
 import {
-  applyRunMutationDispatched,
   createCapsuleExecutionAuthorityResolver,
   InMemoryOpenTofuControlStore,
   type CapsuleExecutionAuthorityResolver,
@@ -1677,106 +1677,11 @@ export async function createTakosumiService(
       return [...names].sort((left, right) => left.localeCompare(right));
     },
   );
-  opentofuController.setPlanRunQueuedObserver(async (run) => {
-    if (!run.capsuleId) return;
-    await interfaceService.markCapsulePlanPending(
-      run.workspaceId,
-      run.capsuleId,
-      run.id,
-    );
-  });
-  opentofuController.setTerminalRunObserver(async (run) => {
-    if (!run.capsuleId) return;
-    if (!("planRunId" in run)) {
-      // Plan completion never publishes a runtime revision. It clears only the
-      // matching pending-observation condition. A successful read-only drift
-      // plan records/clears Drifted while retaining the pinned revision.
-      const driftChangeCount =
-        (run.summary?.add ?? 0) +
-        (run.summary?.change ?? 0) +
-        (run.summary?.destroy ?? 0);
-      await interfaceService.completeCapsulePlanObservation(
-        run.workspaceId,
-        run.capsuleId,
-        run.id,
-        run.driftCheck === true && run.status === "succeeded"
-          ? { drift: driftChangeCount > 0 ? "detected" : "clear" }
-          : {},
-      );
-      return;
-    }
-    if (run.status === "succeeded") {
-      if (run.operation === "destroy") {
-        await interfaceService.retireCapsule(run.workspaceId, run.capsuleId);
-      }
-      return;
-    }
-    if (run.status === "cancelled" && run.startedAt === undefined) {
-      // Queued destroy cancellation must undo the early Terminating fence;
-      // no provider dispatch occurred, so the pinned output is still valid.
-      if (run.operation === "destroy") {
-        await interfaceService.reconcileCapsule(run.workspaceId, run.capsuleId);
-      }
-      return;
-    }
-    // The same predicate as Capsule runtime safety: a structured
-    // pre-provider runner failure is not a mutation, while any lifecycle
-    // action that actually ran is.
-    const runtimeMutationDispatched = applyRunMutationDispatched(run);
-    if (
-      (run.status === "failed" && runtimeMutationDispatched) ||
-      (run.status === "expired" && run.startedAt !== undefined)
-    ) {
-      await interfaceService.markCapsuleUnknown(
-        run.workspaceId,
-        run.capsuleId,
-        `OpenTofu ${run.operation} ${run.status}`,
-      );
-      return;
-    }
-    if (
-      run.operation === "destroy" &&
-      run.status === "failed" &&
-      !runtimeMutationDispatched
-    ) {
-      // The queued destroy fence made Interfaces Terminating, but a missing
-      // activator/credential/precondition failed before any lifecycle or
-      // provider mutation. Reconcile from the still-safe pinned apply.
-      await interfaceService.reconcileCapsule(run.workspaceId, run.capsuleId);
-    }
-  });
-  opentofuController.setPostApplyLeaseReleasedObserver(
-    async (run, materializationSourceApplyRunId = run.id) => {
-      await interfaceMaterializationIntentDrainer.drainIntent(
-        `cimi_${materializationSourceApplyRunId}`,
-      );
-    },
+  registerCapsuleInterfaceRunObservers(
+    opentofuController,
+    interfaceService,
+    interfaceMaterializationIntentDrainer,
   );
-  opentofuController.setApplyRunQueuedObserver(async (run) => {
-    if (run.operation === "destroy" && run.capsuleId) {
-      await interfaceService.markCapsuleTerminating(
-        run.workspaceId,
-        run.capsuleId,
-      );
-    }
-  });
-  opentofuController.setRestoreRunObserver(async ({ phase, run }) => {
-    const capsuleId = run.capsuleId;
-    if (!capsuleId) return;
-    if (phase === "succeeded") {
-      await interfaceService.reconcileCapsule(run.workspaceId, capsuleId);
-      return;
-    }
-    // Restore replaces the pinned state/output generation. Fence runtime
-    // delivery before dispatch and keep it fail-closed when restore fails.
-    await interfaceService.markCapsuleUnknown(
-      run.workspaceId,
-      capsuleId,
-      phase === "started"
-        ? "OpenTofu restore started"
-        : "OpenTofu restore failed",
-    );
-  });
   assertInterfaceApiAuth({
     environment: runtimeConfig.environment,
     exposed: role === "takosumi-api",
