@@ -180,10 +180,10 @@ test("Workspace-free Principal Binding discovery accepts only the consumer app's
       // By-id reads apply the same evidence restriction.
       for (const name of ["two", "cotenant-capsule", "cotenant-workspace", "pre-ownership", "foreign-binding", "unrecorded"]) {
         await expect(
-          service.getAuthorizedForPrincipal(created[name]!, "principal_app", "mcp.invoke", appOne), `${label} ${name}`,
+          service.reconcileAndGetAuthorizedForPrincipal(created[name]!, "principal_app", "mcp.invoke", appOne), `${label} ${name}`,
         ).rejects.toMatchObject({ code: "not_found" });
       }
-      expect((await service.getAuthorizedForPrincipal(created.two!, "principal_app", "mcp.invoke", appTwo)).metadata.id, label)
+      expect((await service.reconcileAndGetAuthorizedForPrincipal(created.two!, "principal_app", "mcp.invoke", appTwo)).metadata.id, label)
         .toBe(created.two!);
       // The partitioned projection keeps every Binding in the partition,
       // and narrows to the app's evidence when given the consumer.

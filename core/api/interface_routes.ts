@@ -355,7 +355,7 @@ export function registerInterfaceRoutes(
       const consumer = await runtimeConsumer(c, options, auth.actor);
       if (!consumer.ok) return consumer.response;
       const record = isRuntimePrincipal(auth.actor)
-        ? await options.service.getAuthorizedForPrincipal(
+        ? await options.service.reconcileAndGetAuthorizedForPrincipal(
             c.req.param("id"),
             auth.actor.actorAccountId,
             requireRuntimePermission(c),
@@ -385,7 +385,7 @@ export function registerInterfaceRoutes(
       const permission = runtimePermission(body.permission);
       const consumer = await runtimeConsumer(c, options, runtimeActor);
       if (!consumer.ok) return consumer.response;
-      const iface = await options.service.getAuthorizedForPrincipal(
+      const iface = await options.service.reconcileAndGetAuthorizedForPrincipal(
         c.req.param("id"),
         runtimeActor.actorAccountId,
         permission,
@@ -405,7 +405,7 @@ export function registerInterfaceRoutes(
         throw new InterfaceServiceError("failed_precondition", "Authenticated app-data member context is unavailable");
       }
       const sourceBinding = body.dataScope === undefined && consumer.consumer && options.resolveInterfaceInvocationSource
-        ? (await options.service.listAuthorizedBindingsForPrincipal(iface.metadata.id, runtimeActor.actorAccountId, permission, consumer.consumer))
+        ? (await options.service.reconcileAndListAuthorizedBindingsForPrincipal(iface.metadata.id, runtimeActor.actorAccountId, permission, consumer.consumer))
           .find(binding => binding.spec.delivery.type === "oauth2" && binding.spec.delivery.credentialRef === undefined &&
             binding.spec.delivery.options === undefined) : undefined;
       const capturesSource = sourceBinding?.metadata.materializedFrom?.source === "capsule_required_interface" &&
@@ -551,7 +551,7 @@ export function registerInterfaceRoutes(
       const consumer = await runtimeConsumer(c, options, auth.actor);
       if (!consumer.ok) return consumer.response;
       const iface = isRuntimePrincipal(auth.actor)
-        ? await options.service.getAuthorizedForPrincipal(
+        ? await options.service.reconcileAndGetAuthorizedForPrincipal(
             c.req.param("id"),
             auth.actor.actorAccountId,
             requireRuntimePermission(c),
@@ -568,7 +568,7 @@ export function registerInterfaceRoutes(
       return c.json(
         {
           bindings: isRuntimePrincipal(scoped.actor)
-            ? await options.service.listAuthorizedBindingsForPrincipal(
+            ? await options.service.reconcileAndListAuthorizedBindingsForPrincipal(
                 c.req.param("id"),
                 scoped.actor.actorAccountId,
                 requireRuntimePermission(c),
@@ -588,7 +588,7 @@ export function registerInterfaceRoutes(
       const consumer = await runtimeConsumer(c, options, auth.actor);
       if (!consumer.ok) return consumer.response;
       const iface = isRuntimePrincipal(auth.actor)
-        ? await options.service.getAuthorizedForPrincipal(
+        ? await options.service.reconcileAndGetAuthorizedForPrincipal(
             c.req.param("id"),
             auth.actor.actorAccountId,
             requireRuntimePermission(c),
@@ -604,7 +604,7 @@ export function registerInterfaceRoutes(
       if (!scoped.ok) return scoped.response;
       if (isRuntimePrincipal(scoped.actor)) {
         const binding = (
-          await options.service.listAuthorizedBindingsForPrincipal(
+          await options.service.reconcileAndListAuthorizedBindingsForPrincipal(
             c.req.param("id"),
             scoped.actor.actorAccountId,
             requireRuntimePermission(c),

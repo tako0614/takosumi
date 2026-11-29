@@ -94,7 +94,7 @@ test("authorized binding list reads one link and each Capsule once", async () =>
   const get = f.stores.links.get.bind(f.stores.links);
   let linkReads = 0;
   f.stores.links.get = async (id) => { linkReads += 1; return await get(id); };
-  expect(await f.service.listAuthorizedBindingsForPrincipal(f.providers[0]!.metadata.id, "pairwise_consumer", "mcp.read")).toHaveLength(1);
+  expect(await f.service.reconcileAndListAuthorizedBindingsForPrincipal(f.providers[0]!.metadata.id, "pairwise_consumer", "mcp.read")).toHaveLength(1);
   expect(linkReads).toBe(1);
   expect(f.state.capsuleReads.sort()).toEqual(["consumer", "provider_a"]);
 });

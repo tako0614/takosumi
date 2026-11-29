@@ -1555,7 +1555,8 @@ export class InterfaceService {
     return { capsuleId: capsule.id, workspaceId: capsule.workspaceId, status: capsule.status };
   }
 
-  async getAuthorizedForPrincipal(
+  /** Reconciles lifecycle state, then returns the Interface only if its exact current Principal grant authorizes it. */
+  async reconcileAndGetAuthorizedForPrincipal(
     interfaceId: string,
     subjectId: string,
     permission: string,
@@ -1578,7 +1579,8 @@ export class InterfaceService {
     return iface;
   }
 
-  async listAuthorizedBindingsForPrincipal(
+  /** Reconciles lifecycle state, then returns the exact current authorized Principal Bindings. */
+  async reconcileAndListAuthorizedBindingsForPrincipal(
     interfaceId: string,
     subjectId: string,
     permission: string,
