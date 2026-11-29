@@ -688,6 +688,54 @@ async function seedCapsuleViaRoutes(
   return { app, capsuleId, store, workspaceId };
 }
 
+test("Capsule routes omit reservation and uninstall requester from detail and list responses", async () => {
+  const { app, capsuleId, store, workspaceId } = await seedCapsuleViaRoutes(fakeRunner());
+  const capsule = await store.getCapsule(capsuleId);
+  if (!capsule) throw new Error("seeded Capsule is missing");
+  const at = "2026-01-01T00:00:00.000Z";
+  await store.putCapsule({
+    ...capsule,
+    status: "uninstalled",
+    publicOriginReservation: {
+      reservationRef: "synthetic-reservation",
+      origin: "https://capsule.example.test",
+      requestedLabel: "capsule",
+      reservedAt: at,
+    },
+    uninstall: {
+      id: "uninstall_projection_fixture",
+      revision: 1,
+      phase: "scheduled",
+      requestedAt: at,
+      scheduledDestroyAt: at,
+      previousStatus: "active",
+      requester: { subject: "synthetic-requester" },
+    },
+  });
+
+  const stored = await store.getCapsule(capsuleId);
+  expect(stored?.publicOriginReservation?.reservationRef).toBe("synthetic-reservation");
+  expect(stored?.uninstall?.requester?.subject).toBe("synthetic-requester");
+
+  const detail = await app.request(`/internal/v1/capsules/${capsuleId}`, {
+    headers: headers(),
+  });
+  expect(detail.status).toBe(200);
+  const detailCapsule = (await detail.json()).capsule;
+  expect(detailCapsule.publicOriginReservation).toBeUndefined();
+  expect(detailCapsule.uninstall).toMatchObject({ phase: "scheduled" });
+  expect(detailCapsule.uninstall.requester).toBeUndefined();
+
+  const list = await app.request(`/internal/v1/workspaces/${workspaceId}/capsules`, {
+    headers: headers(),
+  });
+  expect(list.status).toBe(200);
+  const listCapsule = (await list.json()).capsules.find((item: { id: string }) => item.id === capsuleId);
+  expect(listCapsule).toBeDefined();
+  expect(listCapsule.publicOriginReservation).toBeUndefined();
+  expect(listCapsule.uninstall.requester).toBeUndefined();
+});
+
 test("deployControl e2e exposes OpenTofu plan and apply runs", async () => {
   const { app, capsuleId, store } = await seedCapsuleViaRoutes(fakeRunner());
 
