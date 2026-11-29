@@ -435,6 +435,79 @@ const scheduledUninstallResponse = {
   graceDays: 7,
 };
 
+const authorizationBlockedReservation = {
+  ...uninstallReservation,
+  blockedReason: "uninstall_requester_denied",
+  authorizationRejectedAt: "2026-12-04T00:00:00Z",
+};
+
+test.each([
+  { label: "authorization refusal", status: "uninstalled", reservation: authorizationBlockedReservation,
+    markers: { blocked: true, authorizationRejected: true } },
+  { label: "unknown failure", status: "uninstalled",
+    reservation: { ...uninstallReservation, blockedReason: "fixture-opaque-detail" },
+    markers: { blocked: true } },
+  { label: "unblocked reservation", status: "uninstalled", reservation: uninstallReservation, markers: {} },
+  { label: "cancelled reservation", status: "active",
+    reservation: { ...authorizationBlockedReservation, phase: "cancelled" }, markers: {} },
+  { label: "completed teardown", status: "destroyed",
+    reservation: { ...authorizationBlockedReservation, phase: "destroying" }, markers: {} },
+])("apps uninstall --status safely reports $label", async ({ status, reservation, markers }) => {
+  const originalFetch = globalThis.fetch;
+  const requests: Request[] = [];
+  const stdout: string[] = [];
+  globalThis.fetch = (async (input, init) => {
+    requests.push(new Request(input, init));
+    return Response.json({ capsule: {
+      id: "cap_owned", status,
+      uninstall: { ...reservation, requester: { grant: { tokenId: "fixture-private-id" } } },
+    } });
+  }) as typeof fetch;
+  try {
+    expect(await main(["apps", "uninstall", "cap_owned", "--status", "--json", "--url", "https://takosumi.example.test", "--token", "account-pat"], {
+      ...quietIo, stdout: line => stdout.push(line),
+    })).toBe(0);
+    expect(requests.map(request => [request.method, new URL(request.url).pathname])).toEqual([["GET", "/api/v1/capsules/cap_owned"]]);
+    expect(JSON.parse(stdout[0]!)).toEqual({
+      capsuleId: "cap_owned", status, uninstall: { ...uninstallReservation, phase: reservation.phase, ...markers },
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test.each([
+  { mode: "--status", locale: "ja", phase: "scheduled", method: "GET", detail: "予約し直してください" },
+  { mode: "--yes", locale: "en", phase: "scheduled", method: "POST", detail: "schedule it again" },
+  { mode: "--status", locale: "en", phase: "destroying", method: "GET", detail: "Review the reservation" },
+])("apps uninstall $mode explains an authorization refusal in $locale for $phase", async ({ mode, locale, phase, method, detail }) => {
+  const originalFetch = globalThis.fetch;
+  const originalLanguage = process.env.TAKOSUMI_LANG;
+  const requests: Request[] = [];
+  const stdout: string[] = [];
+  globalThis.fetch = (async (input, init) => {
+    requests.push(new Request(input, init));
+    return Response.json({
+      capsule: { ...scheduledUninstallResponse.capsule, uninstall: { ...authorizationBlockedReservation, phase } },
+    }, { status: method === "POST" ? 202 : 200 });
+  }) as typeof fetch;
+  try {
+    process.env.TAKOSUMI_LANG = locale;
+    expect(await main(["apps", "uninstall", "cap_owned", mode, "--url", "https://takosumi.example.test", "--token", "account-pat"], {
+      ...quietIo, stdout: line => stdout.push(line),
+    })).toBe(0);
+    expect(requests.map(request => request.method)).toEqual([method]);
+    expect(stdout[0]).toContain(uninstallReservation.id);
+    expect(stdout[0]).toContain(detail);
+    expect(stdout[0]).not.toContain(authorizationBlockedReservation.blockedReason);
+    if (phase === "destroying") expect(stdout[0]).not.toContain("cancel this reservation");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalLanguage === undefined) delete process.env.TAKOSUMI_LANG;
+    else process.env.TAKOSUMI_LANG = originalLanguage;
+  }
+});
+
 test("apps uninstall calls the app-scoped uninstall route and returns the saved reservation", async () => {
   const originalFetch = globalThis.fetch;
   let request: Request | undefined;

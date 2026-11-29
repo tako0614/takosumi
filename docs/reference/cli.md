@@ -152,6 +152,8 @@ takosumi apps uninstall cap_example --status --url https://takosumi.example.com 
 
 `--status` は一回のGETで、アプリ状態と保存されている予約のID・段階・要求時刻・削除予定時刻を表示します。`uninstall: null` は読取り時点に予約が見えていない状態です。途中で切れた要求の結果は引き続き不明です。
 
+削除が停止している予約は `uninstall.blocked: true` と表示します。`uninstall.authorizationRejected: true` は予約時の権限を確認できなかったことを示します。アプリの管理画面で予約を確認し、段階が `scheduled` で取り消せる場合は、現在の権限で予約し直してください。
+
 ## 手動のアンインストールを確認する
 
 出力の反映に失敗した適用結果が `apply_output_projection_failed` を返した場合、保存済みの状態を使って手動でアンインストールを確認できます。現在の接続を使える場合やProviderを使わない場合は、接続の差し替えを指定せずに削除Planを作成します。
