@@ -31,13 +31,13 @@ import type {
   RunType,
 } from "takosumi-contract/runs";
 import {
-  applyRunRunnerUsagePending,
   type OpenTofuControlStore,
   type RecoverableOpenTofuRunListOptions,
   type RunListPosition,
   type StoredRunRecord,
-  storedRunRecordTimestamp,
 } from "./store.ts";
+import { applyRunRunnerUsagePending } from "./run_finalization.ts";
+import { storedRunRecordTimestamp } from "./run_timestamp.ts";
 import { OpenTofuControllerError, requireNonEmptyString } from "./errors.ts";
 import {
   planRunAwaitsApproval,
@@ -68,11 +68,27 @@ type LocatedRunRecord =
   | { kind: "source_sync"; row: SourceSyncRun }
   | { kind: "compatibility_check" | "backup_or_restore" | "state_recovery"; row: Run };
 
+type RunQueryStore = Pick<OpenTofuControlStore,
+  | "getApplyRun"
+  | "getBackupRun"
+  | "getCompatibilityCheckRun"
+  | "getPlanRun"
+  | "getPlanRunsByIds"
+  | "getSourceSyncRun"
+  | "getStateRecoveryRun"
+  | "listCredentialMintEventsForRun"
+  | "listPendingRuntimeSecretRetirementRuns"
+  | "listRecoverableOpenTofuRuns"
+  | "listRunsByCapsulePage"
+  | "listRunsByWorkspace"
+  | "listRunsByWorkspacePage"
+>;
+
 /** Read-only unified Run projections over the run ledger. */
 export class RunQueryService {
-  readonly #store: OpenTofuControlStore;
+  readonly #store: RunQueryStore;
 
-  constructor(store: OpenTofuControlStore) {
+  constructor(store: RunQueryStore) {
     this.#store = store;
   }
 
