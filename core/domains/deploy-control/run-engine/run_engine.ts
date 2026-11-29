@@ -3311,107 +3311,16 @@ export class RunEngine {
           recoverySnapshotId: internal.sourceSnapshotId,
         })
       : undefined;
-    // The rollback-plan path pins a specific SourceSnapshot from a prior
-    // StateVersion; otherwise resolve the registered Source's latest snapshot.
-    const destroySnapshotId = destroySourceLineage?.destroySnapshotId;
-    const acceptedRepositoryInstallUx =
-      installConfig.installExperience?.repositoryInstallUx?.status ===
-        "accepted" &&
-      !capsule.currentStateVersionId &&
-      !destroy;
-    const repositoryInstallUxSnapshotId = pendingReAdoption?.sourceSnapshotId ??
-      (acceptedRepositoryInstallUx ? installConfig.internal?.sourceSnapshotId : undefined);
-    if (acceptedRepositoryInstallUx && !repositoryInstallUxSnapshotId) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        "repository_install_ux_snapshot_missing: the initial Plan has no reviewed SourceSnapshot pin",
-      );
-    }
-    if (
-      repositoryInstallUxSnapshotId &&
-      internal.sourceSnapshotId &&
-      internal.sourceSnapshotId !== repositoryInstallUxSnapshotId
-    ) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        "repository_install_ux_snapshot_mismatch: an initial Plan cannot replace the reviewed SourceSnapshot pin",
-        { reason: "repository_install_ux_snapshot_mismatch" },
-      );
-    }
-    const adoptedSnapshot =
-      !destroy &&
-      !internal.sourceSnapshotId &&
-      !repositoryInstallUxSnapshotId &&
-      capsule.currentStateVersionId
-        ? await planCreationStage(
-            "source_snapshot_adopted",
-            getCapsuleAdoptedSourceSnapshot(this.#store, capsule),
-          )
-        : undefined;
-    const resolved = internal.sourceSnapshotId
-      ? await planCreationStage(
-          "source_snapshot_pin",
-          this.#requireSourceSnapshotForSource(
-            stored.id,
-            internal.sourceSnapshotId,
-          ),
-        )
-      : destroySnapshotId
-        ? await planCreationStage(
-            "source_snapshot_destroy_pin",
-            this.#requireSourceSnapshotForSource(stored.id, destroySnapshotId),
-          )
-        : repositoryInstallUxSnapshotId
-          ? await planCreationStage(
-              "source_snapshot_install_ux_pin",
-              this.#requireSourceSnapshotForSource(
-                stored.id,
-                repositoryInstallUxSnapshotId,
-              ),
-            )
-          : adoptedSnapshot
-            ? await planCreationStage(
-                "source_snapshot_tracked_latest",
-                this.#resolveLatestSnapshot(
-                  stored.id,
-                  adoptedSnapshot.ref,
-                  adoptedSnapshot.path,
-                ),
-              )
-          : await planCreationStage(
-              "source_snapshot_latest",
-              this.#resolveLatestSnapshot(
-                stored.id,
-                stored.defaultRef,
-                stored.defaultPath,
-              ),
-            );
-    if (!resolved) {
-      const ref = adoptedSnapshot?.ref ?? stored.defaultRef;
-      const path = adoptedSnapshot?.path ?? stored.defaultPath;
-      throw sourceSyncRequiredError(
-        `source_sync_required: Capsule ${capsuleId} has no ` +
-          `SourceSnapshot for source ${stored.id} ref ${ref} ` +
-          `path ${path}; run a source sync first`,
-      );
-    }
-    const snapshot: SourceSnapshot = resolved;
-    if (
-      repositoryInstallUxSnapshotId &&
-      (snapshot.repositoryManifest?.status !== "present" ||
-        !installConfig.internal?.repositoryInstallUxDigest ||
-        snapshot.repositoryManifest.digest !==
-          installConfig.internal.repositoryInstallUxDigest ||
-        (installConfig.installExperience?.repositoryInstallUx?.apiVersion !== undefined &&
-          installConfig.installExperience.repositoryInstallUx.apiVersion !==
-            snapshot.repositoryManifest.document.apiVersion))
-    ) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        "repository_install_ux_snapshot_mismatch: the initial Plan snapshot does not match the reviewed install configuration",
-        { reason: "repository_install_ux_snapshot_mismatch" },
-      );
-    }
+    const snapshot = await this.#resolveCapsulePlanSourceSnapshot({
+      capsuleId,
+      capsule,
+      source,
+      installConfig,
+      destroy,
+      explicitSnapshotId: internal.sourceSnapshotId,
+      destroySnapshotId: destroySourceLineage?.destroySnapshotId,
+      readoptedSnapshotId: pendingReAdoption?.sourceSnapshotId,
+    });
     // The Capsule's current state generation drives the dispatch
     // restore/persist arithmetic. No prior StateVersion -> generation 0.
     const latestState = await planCreationStage(
@@ -3558,7 +3467,106 @@ export class RunEngine {
     return await this.#dispatchPreparedPlanRun(prepared);
   }
 
-  /** Read teardown lineage before rollback or provider recovery preparation. */
+  /** Resolve the Plan snapshot using the Capsule's pin and tracking rules. */
+  async #resolveCapsulePlanSourceSnapshot({
+    capsuleId,
+    capsule,
+    source,
+    installConfig,
+    destroy,
+    explicitSnapshotId,
+    destroySnapshotId,
+    readoptedSnapshotId,
+  }: {
+    readonly capsuleId: string;
+    readonly capsule: Capsule;
+    readonly source: Source;
+    readonly installConfig: InstallConfig;
+    readonly destroy: boolean;
+    readonly explicitSnapshotId: string | undefined;
+    readonly destroySnapshotId: string | undefined;
+    readonly readoptedSnapshotId: string | undefined;
+  }): Promise<SourceSnapshot> {
+    const acceptedRepositoryInstallUx =
+      installConfig.installExperience?.repositoryInstallUx?.status ===
+        "accepted" &&
+      !capsule.currentStateVersionId &&
+      !destroy;
+    const repositoryInstallUxSnapshotId = readoptedSnapshotId ??
+      (acceptedRepositoryInstallUx ? installConfig.internal?.sourceSnapshotId : undefined);
+    if (acceptedRepositoryInstallUx && !repositoryInstallUxSnapshotId) {
+      throw new OpenTofuControllerError(
+        "failed_precondition",
+        "repository_install_ux_snapshot_missing: the initial Plan has no reviewed SourceSnapshot pin",
+      );
+    }
+    if (
+      repositoryInstallUxSnapshotId &&
+      explicitSnapshotId &&
+      explicitSnapshotId !== repositoryInstallUxSnapshotId
+    ) {
+      throw new OpenTofuControllerError(
+        "failed_precondition",
+        "repository_install_ux_snapshot_mismatch: an initial Plan cannot replace the reviewed SourceSnapshot pin",
+        { reason: "repository_install_ux_snapshot_mismatch" },
+      );
+    }
+    const adoptedSnapshot =
+      !destroy &&
+      !explicitSnapshotId &&
+      !repositoryInstallUxSnapshotId &&
+      capsule.currentStateVersionId
+        ? await planCreationStage(
+            "source_snapshot_adopted",
+            getCapsuleAdoptedSourceSnapshot(this.#store, capsule),
+          )
+        : undefined;
+    const pin = explicitSnapshotId
+      ? { id: explicitSnapshotId, stage: "source_snapshot_pin" }
+      : destroySnapshotId
+        ? { id: destroySnapshotId, stage: "source_snapshot_destroy_pin" }
+        : repositoryInstallUxSnapshotId
+          ? { id: repositoryInstallUxSnapshotId, stage: "source_snapshot_install_ux_pin" }
+          : undefined;
+    const resolved = pin
+      ? await planCreationStage(pin.stage, this.#requireSourceSnapshotForSource(source.id, pin.id))
+      : await planCreationStage(
+        adoptedSnapshot ? "source_snapshot_tracked_latest" : "source_snapshot_latest",
+        this.#resolveLatestSnapshot(
+          source.id,
+          adoptedSnapshot ? adoptedSnapshot.ref : source.defaultRef,
+          adoptedSnapshot ? adoptedSnapshot.path : source.defaultPath,
+        ),
+      );
+    if (!resolved) {
+      const ref = adoptedSnapshot?.ref ?? source.defaultRef;
+      const path = adoptedSnapshot?.path ?? source.defaultPath;
+      throw sourceSyncRequiredError(
+        `source_sync_required: Capsule ${capsuleId} has no ` +
+          `SourceSnapshot for source ${source.id} ref ${ref} ` +
+          `path ${path}; run a source sync first`,
+      );
+    }
+    const snapshot: SourceSnapshot = resolved;
+    if (
+      repositoryInstallUxSnapshotId &&
+      (snapshot.repositoryManifest?.status !== "present" ||
+        !installConfig.internal?.repositoryInstallUxDigest ||
+        snapshot.repositoryManifest.digest !==
+          installConfig.internal.repositoryInstallUxDigest ||
+        (installConfig.installExperience?.repositoryInstallUx?.apiVersion !== undefined &&
+          installConfig.installExperience.repositoryInstallUx.apiVersion !==
+            snapshot.repositoryManifest.document.apiVersion))
+    ) {
+      throw new OpenTofuControllerError(
+        "failed_precondition",
+        "repository_install_ux_snapshot_mismatch: the initial Plan snapshot does not match the reviewed install configuration",
+        { reason: "repository_install_ux_snapshot_mismatch" },
+      );
+    }
+    return snapshot;
+  }
+
   async #loadDestroyAppliedState(
     capsule: Capsule,
   ): Promise<{ readonly plan: PlanRun; readonly producer: StateVersion } | undefined> {
