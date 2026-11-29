@@ -97,6 +97,7 @@ takosumi apps history cap_example --limit 10 --url https://takosumi.example.com 
 ```
 
 If the response includes `nextCursor`, pass it to `--cursor` for the same app to read the next page.
+An interrupted read returns `unconfirmed` and exits 1. Run `apps history` again with the same server, Accounts identity, app, and `--cursor` and `--limit` options.
 
 `apps rollback` prepares a Plan for the selected StateVersion ID. It checks that the StateVersion belongs to the app and uses the Accounts personal access token. `review_required` returns the target `stateVersionId` and the saved `planRunId`.
 
