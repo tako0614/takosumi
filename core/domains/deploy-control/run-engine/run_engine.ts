@@ -303,19 +303,25 @@ import {
   type RuntimeInputMaterializer,
 } from "../runtime_input_materializer.ts";
 import { runtimeInputWiringFromResolved } from "../runtime_input_wiring.ts";
+import {
+  jsonRecordFromPublicOutputs,
+  releaseActivationCommands,
+  releaseActivationOutputs,
+} from "./release_activation.ts";
+import type {
+  ReleaseActivationAction,
+  ReleaseActivationCommand,
+} from "./release_activation.ts";
 // These controller collaborators remain runtime imports while their owning
 // modules are split into focused deploy-control modules.
 import {
   auditEvent,
   defaultProviderMirrorRequiredForProfile,
-  jsonRecordFromPublicOutputs,
   newId,
   providerInstallationAuditEvents,
   publicCapsule,
   publicPlanRun,
   redactRunApproval,
-  releaseActivationCommands,
-  releaseActivationOutputs,
 } from "../mod.ts";
 import {
   isTerminalStatus,
@@ -428,8 +434,6 @@ import type {
   OpenTofuRunnerExecutorRegistry,
   PlanCompletionVerdict,
   PlanPolicyLayers,
-  ReleaseActivationAction,
-  ReleaseActivationCommand,
   ReleaseActivationResult,
   ReleaseActivationStatus,
   ReleaseActivator,
