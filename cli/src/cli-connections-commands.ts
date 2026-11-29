@@ -22,7 +22,7 @@ import {
   DeployControlApiError,
   requestDeployControlApi,
 } from "./cli-deploy-control-api.ts";
-import { MAX_APP_OBSERVATION_MS, withinAppObservation } from "./cli-app-update-commands.ts";
+import { parseObservationTimeout, withinAppObservation } from "./cli-observation.ts";
 import {
   CONNECTIONS_PATH,
   CONNECTION_PATH,
@@ -47,18 +47,6 @@ export async function runConnections(
   io.stderr(`Unknown connections command: ${command}`);
   io.stderr(connectionsHelpText());
   return 2;
-}
-
-function connectionObservationTimeout(options: CliOptions, io: CliIo): number | undefined {
-  const value = options.timeoutMs;
-  const timeoutMs = value === undefined ? MAX_APP_OBSERVATION_MS : Number(value);
-  if (value === true || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_APP_OBSERVATION_MS) {
-    io.stderr(isJapaneseCli()
-      ? "--timeout-ms には 1〜120000 の整数を指定してください。"
-      : "--timeout-ms must be an integer between 1 and 120000");
-    return undefined;
-  }
-  return timeoutMs;
 }
 
 async function observeConnectionRequest(
@@ -121,7 +109,7 @@ export async function runConnectionsList(
       : "--workspace requires a non-blank Workspace ID.");
     return 2;
   }
-  const timeoutMs = connectionObservationTimeout(options, io);
+  const timeoutMs = parseObservationTimeout(options.timeoutMs, io);
   if (timeoutMs === undefined) return 2;
 
   let responseStatus: number | undefined;
@@ -229,7 +217,7 @@ async function runConnectionCheck(command: "show" | "test", args: string[], io: 
     io.stderr("connection id is required");
     return 2;
   }
-  const timeoutMs = connectionObservationTimeout(options, io);
+  const timeoutMs = parseObservationTimeout(options.timeoutMs, io);
   if (timeoutMs === undefined) return 2;
   try {
     const response = await observeConnectionRequest(command, connectionId, options, timeoutMs);
