@@ -271,9 +271,11 @@ import {
 import type { RunQueryService } from "../run_query.ts";
 import type { BillingService } from "../billing_service.ts";
 import type { DriftService } from "../drift_service.ts";
-import type {
-  ResolvedRunEnvironment,
-  RunEnvResolver,
+import {
+  type ResolvedRunEnvironment,
+  type RunEnvResolver,
+  runEnvironmentFailedRun,
+  withRunEnvironmentEvidence,
 } from "../run_env_resolver.ts";
 import type { RunVerificationService } from "../run_verification.ts";
 import type { SourceLifecycleService } from "../source_lifecycle.ts";
@@ -314,8 +316,6 @@ import {
   redactRunApproval,
   releaseActivationCommands,
   releaseActivationOutputs,
-  runEnvironmentFailedRun,
-  withRunEnvironmentEvidence,
 } from "../mod.ts";
 import {
   isTerminalStatus,

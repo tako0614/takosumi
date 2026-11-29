@@ -275,11 +275,7 @@ import type {
   RuntimeInputMaterializer,
 } from "./runtime_input_materializer.ts";
 import type { RuntimeInputProviderInstanceWiring } from "./runtime_input_wiring.ts";
-import {
-  RunEnvironmentResolutionError,
-  RunEnvResolver,
-  type ResolvedRunEnvironment,
-} from "./run_env_resolver.ts";
+import { RunEnvResolver } from "./run_env_resolver.ts";
 import { RunVerificationService } from "./run_verification.ts";
 import { RUN_RENEWAL_INTERVAL_MS } from "./run_lifecycle.ts";
 export {
@@ -332,6 +328,7 @@ export {
 export type { PlanRunInternalContext, RestoreRunLifecycleEvent } from "./run-engine/run_engine.ts";
 export { mergeJsonVariableDefaults, snapshotModuleSource } from "./validation.ts";
 export { moduleDispatchFromInputs } from "./run-engine/run_engine.ts";
+export { runEnvironmentFailedRun, withRunEnvironmentEvidence } from "./run_env_resolver.ts";
 
 export function publicCapsule(capsule: Capsule): PublicCapsule {
   const {
@@ -409,27 +406,6 @@ export interface RunCredentialRuntimeInputs {
   readonly names: readonly string[];
   /** `{}` at plan and destroy; exactly `names` at a create/update apply. */
   readonly values: Readonly<Record<string, string>>;
-}
-
-export function withRunEnvironmentEvidence<R extends PlanRun | ApplyRun>(
-  run: R,
-  resolved: ResolvedRunEnvironment,
-): R {
-  return {
-    ...run,
-    providerResolutions: resolved.providerResolutions,
-    runEnvironmentEvidenceDigest: resolved.runEnvironmentEvidenceDigest,
-    redactionProfileId: resolved.redactionProfileId,
-  };
-}
-
-export function runEnvironmentFailedRun<R extends PlanRun | ApplyRun>(
-  run: R,
-  error: unknown,
-): R {
-  return error instanceof RunEnvironmentResolutionError
-    ? withRunEnvironmentEvidence(run, error.runEnvironment)
-    : run;
 }
 
 /**
