@@ -10,10 +10,17 @@ import {
   connectionsListHelpText,
   connectionsRevokeHelpText,
   connectionsTestHelpText,
+  isJapaneseCli,
 } from "./cli-help.ts";
 import { isRecord, parseJson, stringValue } from "./cli-util.ts";
 import type { CliIo } from "./cli-io.ts";
-import { requestDeployControlApi } from "./cli-deploy-control-api.ts";
+import {
+  type CliOptions,
+  deployControlApiBase,
+  DeployControlApiError,
+  requestDeployControlApi,
+} from "./cli-deploy-control-api.ts";
+import { MAX_APP_OBSERVATION_MS, withinAppObservation } from "./cli-app-update-commands.ts";
 import {
   CONNECTIONS_PATH,
   type CreateConnectionFile,
@@ -37,6 +44,56 @@ export async function runConnections(
   return 2;
 }
 
+function connectionObservationTimeout(options: CliOptions, io: CliIo): number | undefined {
+  const value = options.timeoutMs;
+  const timeoutMs = value === undefined ? MAX_APP_OBSERVATION_MS : Number(value);
+  if (value === true || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_APP_OBSERVATION_MS) {
+    io.stderr(isJapaneseCli()
+      ? "--timeout-ms には 1〜120000 の整数を指定してください。"
+      : "--timeout-ms must be an integer between 1 and 120000");
+    return undefined;
+  }
+  return timeoutMs;
+}
+
+async function observeConnectionRequest(options: CliOptions, timeoutMs: number, connectionId?: string): Promise<unknown> {
+  const url = deployControlApiBase(options);
+  const test = connectionId !== undefined;
+  const path = test ? `${CONNECTIONS_PATH}/${encodeURIComponent(connectionId)}/test` : CONNECTIONS_PATH;
+  let responseStatus: number | undefined;
+  try {
+    const response = await withinAppObservation(timeoutMs, (signal) => requestDeployControlApi({
+      path,
+      options: { ...options, url },
+      ...(test ? { method: "POST", body: {}, redirect: "error" as const } : {}),
+      signal,
+      onResponseStatus: (status) => {
+        if (!signal.aborted) responseStatus = status;
+      },
+    }));
+    if (test) {
+      const status = isRecord(response) ? response.status : undefined;
+      if (status !== "verified" && status !== "pending" && status !== "expired") {
+        throw new Error("Connection test response is missing a valid status.");
+      }
+    }
+    return response;
+  } catch (error) {
+    const status = error instanceof DeployControlApiError ? error.status : responseStatus;
+    const diagnostic = error instanceof DeployControlApiError ? error.message
+      : status !== undefined && status >= 300 ? `HTTP ${status}`
+      : error instanceof Error && error.message === "observation_timeout"
+        ? `Connection ${test ? "test" : "list"} timed out after ${timeoutMs}ms`
+        : error instanceof Error ? error.message : String(error);
+    const definiteRefusal = status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
+    if (!test || definiteRefusal) throw new Error(diagnostic);
+    const recovery = isJapaneseCli()
+      ? "接続確認の結果は未確定です。同じサーバーと同じアカウントで takosumi connections list を実行し、同じ接続の保存状態を確認してください。保存済みの verified は今回の確認結果を示すものではありません。"
+      : "Connection verification outcome is unconfirmed. Run takosumi connections list against the same server with the same account and find the same connection. A saved verified status does not confirm this attempt.";
+    throw new Error(`${diagnostic}\n${recovery}`);
+  }
+}
+
 export async function runConnectionsList(
   args: string[],
   io: CliIo,
@@ -46,11 +103,10 @@ export async function runConnectionsList(
     io.stdout(connectionsListHelpText());
     return 0;
   }
+  const timeoutMs = connectionObservationTimeout(options, io);
+  if (timeoutMs === undefined) return 2;
   try {
-    const response = await requestDeployControlApi({
-      path: CONNECTIONS_PATH,
-      options,
-    });
+    const response = await observeConnectionRequest(options, timeoutMs);
     io.stdout(formatConnectionsList(response, booleanOption(options, "json")));
     return 0;
   } catch (error) {
@@ -88,8 +144,8 @@ export async function runConnectionsTest(
   args: string[],
   io: CliIo,
 ): Promise<number> {
-  const [connectionId, ...rest] = args;
-  const options = parseOptions(rest);
+  const [connectionId] = args;
+  const options = parseOptions(args);
   if (options.help) {
     io.stdout(connectionsTestHelpText());
     return 0;
@@ -98,13 +154,10 @@ export async function runConnectionsTest(
     io.stderr("connection id is required");
     return 2;
   }
+  const timeoutMs = connectionObservationTimeout(options, io);
+  if (timeoutMs === undefined) return 2;
   try {
-    const response = await requestDeployControlApi({
-      path: `${CONNECTIONS_PATH}/${encodeURIComponent(connectionId)}/test`,
-      method: "POST",
-      body: {},
-      options,
-    });
+    const response = await observeConnectionRequest(options, timeoutMs, connectionId);
     io.stdout(formatConnectionTest(response, booleanOption(options, "json")));
     return 0;
   } catch (error) {

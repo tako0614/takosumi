@@ -140,6 +140,7 @@ export function connectionsListHelpText(): string {
       "オプション:",
       "  --url <deploy-control-url>",
       "  --token <deploy-control-bearer>",
+      "  --timeout-ms <1..120000>  応答の待機上限。既定は120000。",
       "  --json",
       "",
       "環境変数:",
@@ -153,6 +154,7 @@ export function connectionsListHelpText(): string {
     "Options:",
     "  --url <deploy-control-url>",
     "  --token <deploy-control-bearer>",
+    "  --timeout-ms <1..120000>  Response deadline in milliseconds (default: 120000)",
     "  --json",
     "",
     "Environment:",
@@ -218,6 +220,7 @@ export function connectionsTestHelpText(): string {
       "オプション:",
       "  --url <deploy-control-url>",
       "  --token <deploy-control-bearer>",
+      "  --timeout-ms <1..120000>  応答の待機上限。既定は120000。",
       "  --json",
     ].join("\n");
   }
@@ -227,6 +230,7 @@ export function connectionsTestHelpText(): string {
     "Options:",
     "  --url <deploy-control-url>",
     "  --token <deploy-control-bearer>",
+    "  --timeout-ms <1..120000>  Response deadline in milliseconds (default: 120000)",
     "  --json",
   ].join("\n");
 }
