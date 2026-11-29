@@ -82,6 +82,71 @@ test("apps history refuses query mistakes and mismatched history without partial
   expect(mismatch.result).toEqual({ status: "refused", appId: "cap_owned", code: "state_version_identity_mismatch" });
 });
 
+test("apps history advises an explicit read of the same page after a temporary failure", async () => {
+  const cursor = "next/opaque+value=";
+  const args = [...historyArgs, "--limit", "1", "--cursor", cursor];
+  const readPage = (request: Request) => {
+    expect(request.method).toBe("GET");
+    expect(request.headers.get("authorization")).toBe("Bearer synthetic-account-pat");
+    expect(request.url).toBe(`${origin}/api/v1/capsules/cap_owned/state-versions?limit=1&cursor=next%2Fopaque%2Bvalue%3D`);
+  };
+
+  for (const status of [408, 429, 503]) {
+    const failed = await invoke(args, request => { readPage(request); return new Response(null, { status }); });
+    expect(failed.code).toBe(1);
+    expect(failed.calls).toHaveLength(1);
+    expect(failed.result).toMatchObject({ status: "unconfirmed", appId: "cap_owned", code: `http_${status}` });
+    expect(failed.result.recovery).toContain("apps history");
+    expect(failed.result.recovery).toContain("--cursor");
+    expect(failed.result.recovery).toContain("--limit");
+    expect(failed.result).not.toHaveProperty("stateVersions");
+    expect(failed.result).not.toHaveProperty("nextCursor");
+  }
+
+  const transport = await invoke(args, request => { readPage(request); throw new TypeError("fixture transport interrupted"); });
+  expect(transport.calls).toHaveLength(1);
+  expect(transport.result).toMatchObject({ status: "unconfirmed", appId: "cap_owned", code: "request_not_confirmed" });
+
+  const resumed = await invoke(args, request => { readPage(request); return Response.json({ stateVersions: [historyVersion] }); });
+  expect(resumed.code).toBe(0);
+  expect(resumed.calls).toHaveLength(1);
+  expect(resumed.result.stateVersions[0].id).toBe(historyVersion.id);
+});
+
+test.each([200, 401, 403, 404])("apps history keeps the HTTP %i decision when the body stops", async status => {
+  let close: (() => void) | undefined;
+  let aborted = false;
+  const result = await invoke([...historyArgs, "--timeout-ms", "40"], request => {
+    request.signal.addEventListener("abort", () => { aborted = true; });
+    return new Response(new ReadableStream({ start(controller) { close = () => controller.close(); } }), { status });
+  });
+  close?.();
+  expect(aborted).toBe(true);
+  expect(result.calls.map(request => request.method)).toEqual(["GET"]);
+  expect(result.code).toBe(1);
+  if (status === 200) {
+    expect(result.result).toMatchObject({ status: "unconfirmed", appId: "cap_owned", code: "observation_timeout" });
+    expect(result.result.recovery).toContain("apps history");
+  } else {
+    expect(result.result).toEqual({ status: "refused", appId: "cap_owned", code: `http_${status}` });
+  }
+});
+
+test("apps history rejects invalid or repeated pages without recovery advice", async () => {
+  for (const response of [
+    Response.json({ stateVersions: [historyVersion], nextCursor: "same" }),
+    Response.json({ stateVersions: {} }),
+    new Response('{"stateVersions":'),
+  ]) {
+    const result = await invoke([...historyArgs, "--cursor", "same"], () => response);
+    expect(result.code).toBe(1);
+    expect(result.calls.map(request => request.method)).toEqual(["GET"]);
+    expect(result.result).toMatchObject({ status: "refused", appId: "cap_owned" });
+    expect(result.result).not.toHaveProperty("recovery");
+    expect(result.result).not.toHaveProperty("stateVersions");
+  }
+});
+
 function normal(req: Request, overrides: { plan?: object; capsule?: object; history?: object; apply?: object } = {}) {
   const path = new URL(req.url).pathname;
   if (path === `/api/v1/runs/${plan.id}`) return Response.json({ run: overrides.plan ?? plan });

@@ -90,6 +90,7 @@ takosumi apps history cap_example --limit 10 --url https://takosumi.example.com 
 ```
 
 続きがある場合は`nextCursor`が返ります。同じアプリを指定し、`--cursor`にその値を渡すと次のページを読めます。
+読み取りが中断した場合は`unconfirmed`を返し、終了コードは1です。同じ接続先、Accountsの本人、アプリ、`--cursor`、`--limit`で`apps history`をもう一度実行してください。
 
 `apps rollback`は、選んだ状態バージョンIDを指定して復旧Planを作ります。
 指定した状態バージョンが対象アプリに属することを確認し、Accountsの個人PATで実行します。結果の`review_required`には、対象の`stateVersionId`と保存済みの`planRunId`が含まれます。
