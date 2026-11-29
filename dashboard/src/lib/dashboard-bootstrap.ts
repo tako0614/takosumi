@@ -6,6 +6,7 @@ import {
 import {
   canReuseRecentSharedAuthProbe,
   invalidateRecentSharedAuthProbe,
+  isKnownSharedAuthRoutePresent,
   preflightSharedAuthSession,
   requireSharedAuthReadResponse,
   SharedAuthSessionPreflightError,
@@ -139,6 +140,7 @@ export function fetchDashboardBootstrap(options: {
   readonly includeNotifications?: boolean;
   readonly selectedWorkspaceId?: string;
   readonly initialHealthTicket?: InitialSharedAuthHealthTicket;
+  readonly freshSignal?: AbortSignal;
 }): Promise<DashboardBootstrapResponse | undefined>;
 export function fetchDashboardBootstrap(
   options: {
@@ -146,6 +148,7 @@ export function fetchDashboardBootstrap(
     readonly includeNotifications?: boolean;
     readonly selectedWorkspaceId?: string;
     readonly initialHealthTicket?: InitialSharedAuthHealthTicket;
+    readonly freshSignal?: AbortSignal;
   } = {},
 ): Promise<DashboardBootstrapResponse | undefined> {
   const path =
@@ -155,34 +158,40 @@ export function fetchDashboardBootstrap(
           options.includeNotifications === true,
         )
       : dashboardSessionBootstrapPath(options);
-  const current = inflight.get(path);
+  const { freshSignal } = options;
+  const current = freshSignal ? undefined : inflight.get(path);
   if (current) return current;
   if (typeof fetch === "undefined") return Promise.resolve(undefined);
 
   const reusedProbe = !options.initialHealthTicket &&
     options.includeWorkspaces !== true && canReuseRecentSharedAuthProbe();
+  const guarded = reusedProbe || (freshSignal !== undefined && isKnownSharedAuthRoutePresent());
   let preflight: Promise<void> | undefined;
   try {
     if (!reusedProbe) {
-      preflight = preflightSharedAuthSession(undefined, options.initialHealthTicket);
+      preflight = preflightSharedAuthSession(freshSignal, options.initialHealthTicket);
     }
   } catch (error) {
     return Promise.reject(error);
   }
-  const send = () =>
-    fetch(path, {
+  const send = () => {
+    freshSignal?.throwIfAborted();
+    return fetch(path, {
       method: "GET",
       headers: {
         accept: "application/json",
-        ...(reusedProbe ? { [SHARED_AUTH_READ_HEADER]: "1" } : {}),
+        ...(guarded ? { [SHARED_AUTH_READ_HEADER]: "1" } : {}),
       },
       credentials: "include",
-      ...(reusedProbe ? { cache: "no-store" } : {}),
+      ...(reusedProbe || freshSignal ? { cache: "no-store" } : {}),
+      ...(freshSignal ? { signal: freshSignal, redirect: "error" } : {}),
     });
+  };
   const request = (preflight ? preflight.then(send) : send())
     .then(async (res): Promise<DashboardBootstrapResponse | undefined> => {
-      if (reusedProbe) requireSharedAuthReadResponse(res);
-      if (res.status === 401 && inflight.get(path) === request) {
+      freshSignal?.throwIfAborted();
+      if (guarded) requireSharedAuthReadResponse(res);
+      if (res.status === 401 && (freshSignal ? !freshSignal.aborted : inflight.get(path) === request)) {
         invalidateRecentSharedAuthProbe();
       }
       if (res.status === 401 || res.status === 404) return undefined;
@@ -194,7 +203,7 @@ export function fetchDashboardBootstrap(
     .finally(() => {
       if (inflight.get(path) === request) inflight.delete(path);
     });
-  inflight.set(path, request);
+  if (!freshSignal) inflight.set(path, request);
   return request;
 }
 

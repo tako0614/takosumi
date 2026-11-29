@@ -8,8 +8,10 @@ import {
   readSession,
   readSessionState,
   refreshSession,
+  refreshSessionAfterHomeReturn,
   refreshSessionState,
   signOutSession,
+  suspendSessionRefreshWhileHomeIsHidden,
   SessionError,
 } from "../../../../dashboard/src/views/account/lib/session.ts";
 import {
@@ -17,7 +19,7 @@ import {
   listWorkspacesCached,
 } from "../../../../dashboard/src/lib/workspace-list.ts";
 import { handleSharedAuthRouteRequest } from "../../../../worker/src/shared_auth_rpc.ts";
-import { appOwnershipAvailable, listAccessibleApps } from "../../../../dashboard/src/lib/control-api.ts";
+import { appOwnershipAvailable, listAccessibleApps, listAccessibleAppsPage } from "../../../../dashboard/src/lib/control-api.ts";
 
 const realFetch = globalThis.fetch;
 const workspaceBootstrapPath =
@@ -948,5 +950,161 @@ describe("dashboard session bootstrap", () => {
     expect(appReads).toBe(3);
   });
 
+  test("Home return supersedes a previous session GET and discards its late identity", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const states: string[] = [];
+    const off = onSessionStateChange(state => {
+      if (state.kind === "authenticated") states.push(state.session.subject);
+    });
+    let sessionReads = 0;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      if (++sessionReads === 2) return pending.promise;
+      if (sessionReads === 3) {
+        expect(init?.cache).toBe("no-store");
+        expect(init?.redirect).toBe("error");
+        expect(init?.signal).toBeInstanceOf(AbortSignal);
+        return Response.json({ session: { subject: "second" } });
+      }
+      return Response.json({ session: { subject: "first" } });
+    }) as typeof fetch;
+    try {
+      await refreshSession();
+      const retired = refreshSession();
+      expect(await refreshSessionAfterHomeReturn()).toMatchObject({ subject: "second" });
+      pending.resolve(Response.json({ session: { subject: "first" } }));
+      expect(await retired).toMatchObject({ subject: "second" });
+      expect(readSession()).toMatchObject({ subject: "second" });
+      expect(states).toEqual(["first", "second"]);
+      expect(sessionReads).toBe(3);
+    } finally {
+      pending.resolve(Response.json({ session: { subject: "first" } }));
+      off();
+    }
+  });
+
+  for (const previousRead of ["Home verification", "background session read"]) {
+    test(`a retired ${previousRead} cannot sign out the still-open document`, async () => {
+      const started = Promise.withResolvers<void>();
+      const abandoned = Promise.withResolvers<Response>();
+      const visibility = new AbortController();
+      const states: string[] = [];
+      const off = onSessionStateChange(state => states.push(state.kind));
+      let reads = 0;
+      let abandonedSignal: AbortSignal | null | undefined;
+      let releaseHiddenVerification: (() => void) | undefined;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === "DELETE") return new Response(null, { status: 204 });
+        if (String(input) === hostedSessionPath) return Response.json({ authenticated: true });
+        reads++;
+        if (reads === 2) {
+          abandonedSignal = init?.signal;
+          started.resolve();
+          return await abandoned.promise;
+        }
+        return Response.json({ session: { subject: reads === 1 ? "first" : "current" } }, {
+          headers: { "x-takosumi-shared-auth-read": "1" },
+        });
+      }) as typeof fetch;
+      try {
+        await refreshSession(initialSessionOptions);
+        const retired = previousRead === "Home verification"
+          ? refreshSessionAfterHomeReturn(visibility.signal)
+          : refreshSession();
+        await started.promise;
+        visibility.abort();
+        releaseHiddenVerification = suspendSessionRefreshWhileHomeIsHidden();
+        if (previousRead === "Home verification") expect(abandonedSignal?.aborted).toBe(true);
+        abandoned.resolve(new Response(null, { status: 401 }));
+        expect(await retired).toMatchObject({ subject: "first" });
+        expect(await refreshSessionAfterHomeReturn()).toMatchObject({ subject: "current" });
+        expect(states).toEqual(["authenticated", "authenticated"]);
+        expect(reads).toBe(3);
+      } finally {
+        abandoned.resolve(new Response(null, { status: 401 }));
+        releaseHiddenVerification?.();
+        off();
+      }
+    });
+  }
+
+  test("same-person Home verification discards apps resolved during a switch away and back", async () => {
+    const pending = Promise.withResolvers<Response>();
+    let appReads = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      if (String(input) === "/api/v1/apps") {
+        return ++appReads === 1 ? await pending.promise : Response.json({
+          apps: [{ capsuleId: "cap_first", role: "owner" }],
+        });
+      }
+      return Response.json({ session: { subject: "first" } });
+    }) as typeof fetch;
+    await refreshSession();
+    const previous = listAccessibleAppsPage();
+    pending.resolve(Response.json({ apps: [{ capsuleId: "cap_other", role: "owner" }] }));
+    expect((await previous)?.apps[0]?.capsuleId).toBe("cap_other");
+    expect(await refreshSessionAfterHomeReturn()).toMatchObject({ subject: "first" });
+    expect((await listAccessibleAppsPage())?.apps[0]?.capsuleId).toBe("cap_first");
+    expect(appReads).toBe(2);
+  });
+
+  for (const beforeVerification of [true, false]) {
+    test(`the previous Home list 401 cannot redirect or evict current apps (before verification completes: ${beforeVerification})`, async () => {
+      const previousLocation = globalThis.location;
+      const redirects: string[] = [];
+      const started = Promise.withResolvers<void>();
+      const previousList = Promise.withResolvers<Response>();
+      const checking = Promise.withResolvers<void>();
+      const verified = Promise.withResolvers<Response>();
+      let subject = "first";
+      let currentReads = 0;
+      globalThis.location = { pathname: "/", search: "", hash: "", assign: (url: string) => redirects.push(url) } as unknown as Location;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === "DELETE") return new Response(null, { status: 204 });
+        const path = String(input);
+        if (path === "/api/v1/dashboard/bootstrap?includeWorkspaces=false") {
+          if (subject === "first") return Response.json({ session: { subject } });
+          checking.resolve();
+          return await verified.promise;
+        }
+        if (path === "/api/v1/apps") {
+          if (subject === "first") {
+            started.resolve();
+            return await previousList.promise;
+          }
+          currentReads++;
+          return Response.json({ apps: [{ capsuleId: "cap_second", role: "owner" }] });
+        }
+        throw new Error(`unexpected fetch: ${path}`);
+      }) as typeof fetch;
+      try {
+        await refreshSession();
+        const retired = listAccessibleAppsPage().catch(error => error);
+        await started.promise;
+        subject = "second";
+        const verification = refreshSessionAfterHomeReturn();
+        await checking.promise;
+        if (beforeVerification) {
+          previousList.resolve(new Response(null, { status: 401 }));
+          expect(await retired).toMatchObject({ name: "AbortError" });
+          expect(redirects).toEqual([]);
+        }
+        verified.resolve(Response.json({ session: { subject } }));
+        expect(await verification).toMatchObject({ subject });
+        expect((await listAccessibleAppsPage())?.apps[0]?.capsuleId).toBe("cap_second");
+        previousList.resolve(new Response(null, { status: 401 }));
+        expect(await retired).toMatchObject({ name: "AbortError" });
+        expect(readSession()?.subject).toBe(subject);
+        expect(redirects).toEqual([]);
+        expect((await listAccessibleAppsPage())?.apps[0]?.capsuleId).toBe("cap_second");
+        expect(currentReads).toBe(1);
+      } finally {
+        previousList.resolve(new Response(null, { status: 401 }));
+        verified.resolve(Response.json({ session: { subject } }));
+        globalThis.location = previousLocation;
+      }
+    });
+  }
 
 });

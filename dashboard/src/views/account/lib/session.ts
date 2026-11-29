@@ -35,7 +35,7 @@ import {
 import { TAKOSUMI_SHARED_DASHBOARD_SESSION_CAPABILITY } from "takosumi-contract";
 import { hasPlatformExtensionCapability } from "../../../lib/runtime-capabilities.ts";
 import { SESSION_ME } from "./paths.ts";
-import { resetAppOwnershipCache, type Workspace } from "../../../lib/control-api.ts";
+import { beginControlSessionVerification, clearControlSessionProjections, type Workspace } from "../../../lib/control-api.ts";
 import { clearNotificationFeeds } from "../../../lib/notifications.ts";
 import { clearCapsuleListCache } from "../../../lib/capsule-list.ts";
 import { clearInstallConfigListCache } from "../../../lib/install-config-list.ts";
@@ -184,7 +184,7 @@ interface SessionProbeResult {
 }
 
 function clearSessionProjections(): void {
-  resetAppOwnershipCache();
+  clearControlSessionProjections();
   clearNotificationFeeds();
   clearWorkspaceListCache();
   clearCapsuleListCache();
@@ -193,6 +193,7 @@ function clearSessionProjections(): void {
 
 async function fetchSessionMe(
   options: SessionRefreshOptions = {},
+  freshSignal?: AbortSignal,
 ): Promise<SessionProbeResult> {
   if (typeof fetch === "undefined") {
     throw new SessionError(
@@ -224,13 +225,14 @@ async function fetchSessionMe(
       })
       : await fetchDashboardBootstrap({
         initialHealthTicket: initialHealth?.ticket,
+        freshSignal,
       });
     if (!data) {
       // A present Hosted RP never falls back to a second account-session
       // projection when canonical bootstrap denied the request.
       return { session: sharedAuthRoute === "present"
         ? null
-        : await fetchAccountSessionMe() };
+        : await fetchAccountSessionMe(freshSignal ? { signal: freshSignal, allowMissingSession: true } : undefined) };
     }
     const session = pickResponseRecord(data);
     if (!session) {
@@ -287,7 +289,7 @@ async function fetchSessionMe(
 }
 
 async function fetchAccountSessionMe(
-  confirmation?: { readonly signal: AbortSignal },
+  confirmation?: { readonly signal: AbortSignal; readonly allowMissingSession?: boolean },
   path = SESSION_ME_PATH,
 ): Promise<SessionRecord | null> {
   try {
@@ -299,7 +301,7 @@ async function fetchAccountSessionMe(
     });
     // Legacy bootstrap can tolerate a missing mirror route. A sign-out
     // readback needs an affirmative answer from the session owner.
-    if (!confirmation && (res.status === 401 || res.status === 404)) return null;
+    if ((!confirmation || confirmation.allowMissingSession) && (res.status === 401 || res.status === 404)) return null;
     const body = await readResponseBody(res);
     if (!res.ok || (confirmation && res.status !== 200)) throw sessionErrorFromResponse(res, body);
     const session = pickResponseRecord(body as SessionMeResponse);
@@ -378,14 +380,46 @@ function sessionStateFromError(error: SessionError): SessionState {
 export function refreshSession(
   options: SessionRefreshOptions = {},
 ): Promise<SessionRecord | null> {
-  if (inflight) return inflight;
+  return inflight ?? startSessionRefresh(() => fetchSessionMe(options));
+}
+
+/** Keep the previous session until Home can verify the active cookie. */
+export function suspendSessionRefreshWhileHomeIsHidden(): () => void {
+  if (cachedSession) inflight = null;
+  return beginControlSessionVerification();
+}
+
+/** Observe the current cookie after returning to Home, even if a read was already pending. */
+export function refreshSessionAfterHomeReturn(ownerSignal?: AbortSignal): Promise<SessionRecord | null> {
+  if (ownerSignal?.aborted) return Promise.resolve(cachedSession);
+  if (signOutInFlight?.stillCurrent()) {
+    return signOutInFlight.request.then((signedOut) => signedOut ? null : refreshSessionAfterHomeReturn(ownerSignal));
+  }
+  const finishVerification = beginControlSessionVerification();
+  return startSessionRefresh(
+    () => withSessionDeadline(10_000, signal => fetchSessionMe({}, ownerSignal ? AbortSignal.any([signal, ownerSignal]) : signal)),
+    { finish: finishVerification, signal: ownerSignal },
+  );
+}
+
+function startSessionRefresh(
+  read: () => Promise<SessionProbeResult>,
+  verification?: { readonly finish: () => void; readonly signal?: AbortSignal },
+): Promise<SessionRecord | null> {
   const epoch = sessionEpoch;
-  const request = fetchSessionMe(options)
+  function replacement(): Promise<SessionRecord | null> | SessionRecord | null {
+    if (epoch !== sessionEpoch) return null;
+    if (inflight && inflight !== request) return inflight;
+    if (cachedError) throw cachedError;
+    return cachedSession;
+  }
+  const request = read()
     .then(({ session: s, workspaces }) => {
-      if (epoch !== sessionEpoch) return null;
+      verification?.finish();
+      if (epoch !== sessionEpoch || inflight !== request || verification?.signal?.aborted) return replacement();
       // A refresh can observe revocation before the sign-out response arrives.
       const preserveReturn = !signOutInFlight?.stillCurrent();
-      if (!s || cachedSession?.subject !== s.subject || cachedSession?.primaryAccountId !== s.primaryAccountId) {
+      if (verification || !s || cachedSession?.subject !== s.subject || cachedSession?.primaryAccountId !== s.primaryAccountId) {
         clearSessionProjections();
       }
       cachedSession = s;
@@ -402,7 +436,8 @@ export function refreshSession(
       return s;
     })
     .catch((error) => {
-      if (epoch !== sessionEpoch) return null;
+      verification?.finish();
+      if (epoch !== sessionEpoch || inflight !== request || verification?.signal?.aborted) return replacement();
       clearSessionProjections();
       const typed =
         error instanceof SessionError ? error : sessionErrorFromUnknown(error);

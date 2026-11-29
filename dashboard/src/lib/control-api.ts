@@ -241,10 +241,31 @@ function throwIfReadRetired(options: RequestOpts): void {
   if (!options.isCurrent()) throw new DOMException("Read owner was retired.", "AbortError");
 }
 
+let controlSessionEpoch = 0;
+let sessionVerification: symbol | undefined;
+
+/** The foreground session check owns the sign-in decision while Home is covered. */
+export function beginControlSessionVerification(): () => void {
+  const verification = Symbol();
+  controlSessionEpoch++;
+  sessionVerification = verification;
+  return () => {
+    if (sessionVerification === verification) sessionVerification = undefined;
+  };
+}
+
+/** Discard app projections and retire auth side effects from the previous session. */
+export function clearControlSessionProjections(): void {
+  controlSessionEpoch++;
+  resetAppOwnershipCache();
+}
+
 export async function controlFetch<T>(
   path: string,
   opts: RequestOpts = {},
 ): Promise<T> {
+  const sessionEpoch = controlSessionEpoch;
+  const verifyingSession = sessionVerification !== undefined;
   throwIfReadRetired(opts);
   const headers: Record<string, string> = {
     accept: "application/json",
@@ -292,6 +313,9 @@ export async function controlFetch<T>(
   opts.onResponseStatus?.(res.status);
   if (reusedProbe) requireSharedAuthReadResponse(res);
   if (res.status === 401) {
+    if (sessionEpoch !== controlSessionEpoch || verifyingSession) {
+      throw new DOMException("Request session was retired.", "AbortError");
+    }
     invalidateRecentSharedAuthProbe();
     resetAppOwnershipCache();
     // The control routes share the account-plane session gate. On expiry, send
@@ -4256,8 +4280,12 @@ export async function transferAppOwnership(id: string, toAccountId: string): Pro
   resetAppOwnershipCache();
   return transfer;
 }
-export async function acceptAppOwnershipTransfer(id: string): Promise<void> {
-  await controlFetch(`${BASE}/ownership-transfers/${encodeURIComponent(id)}/accept`, { method: "POST" });
+export async function acceptAppOwnershipTransfer(
+  id: string,
+  owner: Pick<RequestOpts, "signal" | "isCurrent"> = {},
+): Promise<void> {
+  await controlFetch(`${BASE}/ownership-transfers/${encodeURIComponent(id)}/accept`, { ...owner, method: "POST" });
+  throwIfReadRetired(owner);
   resetAppOwnershipCache();
 }
 export async function cancelAppOwnershipTransfer(id: string): Promise<void> {
@@ -4277,7 +4305,7 @@ export interface AppOwnershipTransfer {
 
 async function listOwnershipTransfers(
   path: string,
-  options: Pick<RequestOpts, "signal" | "reuseRecentSharedAuthProbe">,
+  options: Pick<RequestOpts, "signal" | "isCurrent" | "reuseRecentSharedAuthProbe">,
 ): Promise<readonly AppOwnershipTransfer[] | undefined> {
   try {
     return await fetchAllPages<AppOwnershipTransfer>(path, (body) => {
@@ -4297,9 +4325,11 @@ export async function listAppOwnershipTransfers(capsuleId: string, signal?: Abor
   return await listOwnershipTransfers(`${BASE}/capsules/${encodeURIComponent(capsuleId)}/ownership-transfers?state=pending`, { signal });
 }
 
-export async function listIncomingOwnershipTransfers(signal?: AbortSignal): Promise<readonly AppOwnershipTransfer[] | undefined> {
+export async function listIncomingOwnershipTransfers(
+  owner: Pick<RequestOpts, "signal" | "isCurrent"> = {},
+): Promise<readonly AppOwnershipTransfer[] | undefined> {
   return await listOwnershipTransfers(`${BASE}/ownership-transfers?state=pending`, {
-    signal, reuseRecentSharedAuthProbe: true,
+    ...owner, reuseRecentSharedAuthProbe: true,
   });
 }
 
