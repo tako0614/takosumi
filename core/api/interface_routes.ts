@@ -23,7 +23,7 @@ import {
 } from "../domains/interfaces/mod.ts";
 import { apiError, readJsonObject, requestIdFromContext } from "./errors.ts";
 import { parsePageQuery } from "./page_query.ts";
-import type { ApiEndpoint } from "./route_families.ts";
+import type { ApiEndpoint } from "./api_endpoint.ts";
 
 export interface RegisterInterfaceRoutesOptions {
   /** Private source provenance captured from this exact authenticated Request. */

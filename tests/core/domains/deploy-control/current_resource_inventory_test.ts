@@ -11,6 +11,7 @@ import {
   CURRENT_RESOURCE_INVENTORY_LINEAGE_MISMATCH_REASON,
   CURRENT_RESOURCE_INVENTORY_UNKNOWN_ACTION_REASON,
 } from "../../../../core/domains/deploy-control/current_resource_inventory.ts";
+import { OpenTofuController } from "../../../../core/domains/deploy-control/mod.ts";
 import { InMemoryOpenTofuControlStore } from "../../../../core/domains/deploy-control/store.ts";
 
 const workspace = {
@@ -174,7 +175,8 @@ test("projects only surviving value-free resources in stable order", async () =>
     },
   ]);
 
-  const response = await getCurrentResourceInventory(store, "cap_inventory");
+  const controller = new OpenTofuController({ store });
+  const response = await controller.getCurrentResourceInventory("cap_inventory");
   expect(response.inventory.availability).toBe("recorded");
   if (response.inventory.availability !== "recorded") throw new Error("unreachable");
   expect(response.inventory.kind).toBe(
@@ -202,8 +204,17 @@ test("projects only surviving value-free resources in stable order", async () =>
 });
 
 test("distinguishes recorded empty from a legacy plan without the projection", async () => {
+  const store = await lineage([]);
   const empty = await getCurrentResourceInventory(
-    await lineage([]),
+    {
+      getCapsule: store.getCapsule.bind(store),
+      getWorkspace: store.getWorkspace.bind(store),
+      getStateVersion: store.getStateVersion.bind(store),
+      getStateRecoveryRun: store.getStateRecoveryRun.bind(store),
+      getApplyRun: store.getApplyRun.bind(store),
+      getPlanRun: store.getPlanRun.bind(store),
+      getSourceSnapshot: store.getSourceSnapshot.bind(store),
+    },
     "cap_inventory",
   );
   expect(empty.inventory.availability).toBe("recorded");

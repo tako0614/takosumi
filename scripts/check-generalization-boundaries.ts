@@ -51,6 +51,7 @@ const SOURCE_EXTENSIONS = new Set([
   ".yml",
 ]);
 const IGNORED_DIRS = new Set([
+  ".desloppify",
   ".git",
   ".vitepress",
   ".wrangler",

@@ -25,7 +25,7 @@
  */
 
 import type { Hono } from "hono";
-import type { ApiEndpoint } from "./route_families.ts";
+import type { ApiEndpoint } from "./api_endpoint.ts";
 import {
   createDeployControlBodyLimit,
   type DeployControlEndpoint,

@@ -1,7 +1,7 @@
 import type { Context, Hono as HonoApp } from "hono";
 import { readErrorDataString } from "../shared/errors.ts";
 import { apiError, registerApiErrorHandler } from "./errors.ts";
-import type { ApiEndpoint } from "./route_families.ts";
+import type { ApiEndpoint } from "./api_endpoint.ts";
 
 export const TAKOSUMI_SERVICE_READINESS_PATHS = {
   ready: "/readyz",

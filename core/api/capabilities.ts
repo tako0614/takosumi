@@ -3,9 +3,8 @@ import {
   type TakosumiProcessRole,
   type TakosumiProcessRoleDescription,
 } from "../process/mod.ts";
+import type { ApiEndpointAuth, ApiEndpointMethod } from "./api_endpoint.ts";
 import {
-  type ApiEndpointAuth,
-  type ApiEndpointMethod,
   mountedEndpoints,
   type RouteFamilyMountedFlags,
 } from "./route_families.ts";

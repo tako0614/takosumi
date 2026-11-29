@@ -94,7 +94,7 @@ import {
 import type { Output } from "takosumi-contract/outputs";
 import type { StateVersion } from "takosumi-contract/state-versions";
 import type { ProviderConnectionResolutionEvidence } from "takosumi-contract/provider-resolution";
-import { assertRunExecutionEvidence, type Run } from "takosumi-contract/runs";
+import { assertRunExecutionEvidence, type Run, type RunPlanOrigin } from "takosumi-contract/runs";
 import type {
   Source,
   SourceSnapshot,
@@ -237,6 +237,7 @@ import {
   WorkspaceManagementAdmissionConflictError,
   PlanRunPreparationConflictError,
   planRunPreparationExactlyMatches,
+  type CapsulePlanCreationFence,
   type SourceSyncPlanAdmission,
   sourceSyncPlanAdmissionMatches,
   assertWorkspaceFreezeExpectation,
@@ -293,21 +294,15 @@ import {
   type RuntimeInputMaterializer,
 } from "../runtime_input_materializer.ts";
 import { runtimeInputWiringFromResolved } from "../runtime_input_wiring.ts";
-// Shared helpers, constants, and run-engine types stay in the controller module
-// (`../mod.ts`) so the domain's public entry point and external importers are
-// unchanged; this engine imports the ones its moved bodies reference. The
-// resulting `mod.ts <-> run_engine.ts` cycle is runtime-only (every symbol is
-// used inside a method, never at module-evaluation time).
+// The engine uses these controller helpers inside methods, after both modules initialize.
 import {
   assertStateGenerationMatches,
   auditEvent,
   checkApplyExpected,
   defaultProviderMirrorRequiredForProfile,
-  isTerminalStatus,
   jsonRecordFromPublicOutputs,
   mergeJsonVariableDefaults,
   newId,
-  NON_TERMINAL_RUN_STATUSES,
   providerInstallationAuditEvents,
   publicCapsule,
   publicPlanRun,
@@ -315,13 +310,17 @@ import {
   releaseActivationCommands,
   releaseActivationOutputs,
   applyExpectedGuardFromPlanRun,
-  RUN_HEARTBEAT_STALE_MS,
-  RUN_RENEWAL_INTERVAL_MS,
   runEnvironmentFailedRun,
   snapshotModuleSource,
   moduleDispatchFromInputs,
   withRunEnvironmentEvidence,
 } from "../mod.ts";
+import {
+  isTerminalStatus,
+  NON_TERMINAL_RUN_STATUSES,
+  RUN_HEARTBEAT_STALE_MS,
+  RUN_RENEWAL_INTERVAL_MS,
+} from "../run_lifecycle.ts";
 import { executionEvidenceAuthoritiesEqual } from "../runner_profiles.ts";
 
 interface RuntimeSecretRetirementIntent {
@@ -376,7 +375,6 @@ import type {
   OpenTofuRunnerExecutorRegistry,
   PlanCompletionVerdict,
   PlanPolicyLayers,
-  PlanRunInternalContext,
   ReleaseActivationAction,
   ReleaseActivationCommand,
   ReleaseActivationResult,
@@ -501,9 +499,58 @@ export async function destroyRuntimeInputNonce(input: {
 }
 
 /**
- * The marker is controller-owned context, not a request-body field. Only
- * #createLegacySourcelessDestroyPlan constructs it after inventory checks.
+ * Plan creation options accepted by RunEngine callers. Capsule flows supply
+ * the context internally. The raw `/internal/v1/plan-runs` route leaves it empty.
  */
+export interface PlanRunInternalContext {
+  readonly sourceSyncPlan?: SourceSyncPlanAdmission;
+  readonly rollbackInstallConfig?: PlanRun["rollbackInstallConfig"];
+  readonly destroyConnectionRecovery?: PlanRun["destroyConnectionRecovery"];
+  readonly capsuleContext?: PlanRunCapsuleContext;
+  readonly sourceSnapshotId?: string;
+  /**
+   * Server-reserved exact Plan Run identity for a durable coordinator. Public
+   * request bodies never control this value; it lets a retry probe the same
+   * canonical row after a lost acknowledgement instead of minting another Run.
+   */
+  readonly planRunId?: string;
+  readonly compatibilityReportId?: string;
+  readonly lifecycleActions?: InstallConfig["lifecycleActions"];
+  /** The Capsule's current state generation (its latest StateVersion, or 0). */
+  readonly baseStateGeneration?: number;
+  /**
+   * Exact Capsule authority fence required before this configuration Plan is
+   * inserted. Ordinary plan callers omit it; the configuration coordinator
+   * supplies it so the store can reject a late successor/state race in the
+   * same transaction as Run persistence.
+   */
+  readonly expectedCapsulePlanAuthority?: CapsulePlanCreationFence;
+  /** Provider/root wiring for a Capsule plan when a wrapper is required. */
+  readonly capsulePlan?: CapsulePlanContext;
+  /** Optional generated-root dispatch for a plain Git OpenTofu Capsule. */
+  readonly genericRootDispatch?: GenericRootDispatchContext;
+  /**
+   * Marks this plan as a §19 `drift_check` (Phase 8). Stamped onto the PlanRun
+   * so it projects `type: "drift_check"`, never parks `waiting_approval`, and is
+   * rejected by `createApplyRun`.
+   */
+  readonly driftCheck?: true;
+  /** The change flow creating this plan; stamped onto the PlanRun. */
+  readonly origin?: RunPlanOrigin;
+  /**
+   * Executes the ordinary plan/apply pair with OpenTofu refresh-only
+   * semantics. This is execution evidence, not a new public Run type.
+   */
+  readonly refreshOnly?: true;
+  /**
+   * Server-side auto-continue (auto-update pipeline): stamped onto the PlanRun
+   * so the RunOwner creates the apply run itself when the completed plan
+   * is CLEAN (`succeeded`). See {@link PlanRun.autoApplyRequested}.
+   */
+  readonly autoApplyRequested?: true;
+}
+
+/** Preparation context assembled by RunEngine for its own lifecycle flows. */
 type RunEnginePlanRunInternalContext = PlanRunInternalContext & {
   readonly legacySourcelessDestroyRecovery?: true;
   readonly appliedDestroyProviderScope?: true;
@@ -2228,10 +2275,18 @@ export class RunEngine {
     );
   }
 
-  async createPlanRun(
-    request: InternalCreatePlanRunRequest,
+  createPlanRun(
+    request: CreatePlanRunRequest,
     context: DeployControlActorContext = {},
-    internal: RunEnginePlanRunInternalContext = {},
+    internal: PlanRunInternalContext = {},
+  ): Promise<PlanRunResponse> {
+    return this.#createPlanRun(request, context, internal);
+  }
+
+  async #createPlanRun(
+    request: InternalCreatePlanRunRequest,
+    context: DeployControlActorContext,
+    internal: RunEnginePlanRunInternalContext,
   ): Promise<PlanRunResponse> {
     return await this.#dispatchPreparedPlanRun(
       await this.#preparePlanRun(request, context, internal),
@@ -5150,7 +5205,7 @@ export class RunEngine {
       requiredProviders,
       requiredProviderRequirements,
     });
-    return await this.createPlanRun(
+    return await this.#createPlanRun(
       {
         workspaceId: capsule.workspaceId,
         capsuleId: capsule.id,

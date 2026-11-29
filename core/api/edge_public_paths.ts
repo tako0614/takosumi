@@ -23,8 +23,8 @@
  */
 
 import { isInternalV1Path } from "takosumi-contract/api-surface";
+import type { ApiEndpoint } from "./api_endpoint.ts";
 import {
-  type ApiEndpoint,
   ROUTE_FAMILIES,
   type RouteFamilyId,
 } from "./route_families.ts";

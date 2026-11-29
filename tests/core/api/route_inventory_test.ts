@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
+import type { ApiEndpoint } from "../../../core/api/api_endpoint.ts";
 import { createApiApp } from "../../../core/api/app.ts";
 import { createApiCapabilitiesDescription } from "../../../core/api/capabilities.ts";
 import { createInMemoryInterfaceStores, InterfaceService } from "../../../core/domains/interfaces/mod.ts";
@@ -21,7 +22,6 @@ import { DEPLOY_CONTROL_RUN_ENDPOINTS } from "../../../core/api/deploy_control_r
 import { TAKOSUMI_WORKSPACE_CAPSULES_ROUTE } from "../../../core/api/deploy_control_route_paths.ts";
 import {
   ALWAYS_MOUNTED_ENDPOINTS,
-  type ApiEndpoint,
   mountedEndpoints,
   ROUTE_FAMILIES,
   type RouteFamilyMountedFlags,

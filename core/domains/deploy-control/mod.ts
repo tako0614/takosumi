@@ -43,7 +43,6 @@ import type {
   OutputResponse,
   InstallConfig,
   OpenTofuModuleSource,
-  PlanRunCapsuleContext,
   ListConnectionsResponse,
   ListStateVersionsResponse,
   ListRunnerProfilesResponse,
@@ -193,7 +192,6 @@ import type {
   RunServiceDataRestoreResult,
   RunType,
 } from "takosumi-contract/runs";
-import { IN_FLIGHT_RUN_STATUSES, runIsInFlight } from "takosumi-contract/runs";
 import type {
   CreateRestoreRequest,
   ServiceDataBackupPointer,
@@ -213,7 +211,6 @@ import type {
 } from "./runtime_secret_file_materializer.ts";
 import { projectApplyRun, projectPlanRun } from "./projection_run.ts";
 import {
-  DEFAULT_CAPSULE_LEASE_TTL_MS,
   type CapsuleCoordination,
   type LeaseHandle,
   withCapsuleLease,
@@ -233,6 +230,7 @@ import type {
 import type { PlanPinnedCapsuleInterfaceMaterialization } from "./interface_materialization_intent.ts";
 import { ConnectionManagement } from "./connection_management.ts";
 import { CapsuleQuery } from "./capsule_query.ts";
+import { getCurrentResourceInventory } from "./current_resource_inventory.ts";
 import { RunQueryService } from "./run_query.ts";
 import {
   BillingService,
@@ -284,8 +282,14 @@ import {
   type ResolvedRunEnvironment,
 } from "./run_env_resolver.ts";
 import { RunVerificationService } from "./run_verification.ts";
+import { RUN_RENEWAL_INTERVAL_MS } from "./run_lifecycle.ts";
+export {
+  isTerminalStatus,
+  NON_TERMINAL_RUN_STATUSES,
+  RUN_HEARTBEAT_STALE_MS,
+  RUN_RENEWAL_INTERVAL_MS,
+} from "./run_lifecycle.ts";
 import {
-  type CapsulePlanContext,
   PlanResolutionService,
   providerBindingsFromResolved,
 } from "./plan_resolution.ts";
@@ -321,7 +325,7 @@ export {
   resolveEnabledRunnerProfiles,
 } from "./runner_profiles.ts";
 export { providerMatches } from "./policy.ts";
-export type { RestoreRunLifecycleEvent } from "./run-engine/run_engine.ts";
+export type { PlanRunInternalContext, RestoreRunLifecycleEvent } from "./run-engine/run_engine.ts";
 
 export function publicCapsule(capsule: Capsule): PublicCapsule {
   const {
@@ -1099,37 +1103,6 @@ export interface OpenTofuRunDispatch {
 
 export type EnqueueRun = (dispatch: OpenTofuRunDispatch) => Promise<void>;
 
-/**
- * Stale-heartbeat takeover window. A run left `running` by a crashed consumer
- * may be retried once its heartbeat is older than this; a fresh `running`
- * heartbeat means a sibling consumer holds the run and the duplicate no-ops.
- */
-export const RUN_HEARTBEAT_STALE_MS = 10 * 60 * 1000;
-
-/**
- * Renewal cadence for a long-running apply/destroy: re-stamp the run heartbeat
- * and renew the lease at a fraction of the tighter of the lease TTL and the
- * heartbeat-stale window, so a sibling never observes the run as crashed while
- * the single blocking runner fetch is in flight. `/3` leaves room for at least
- * two renewals before either deadline elapses.
- */
-export const RUN_RENEWAL_INTERVAL_MS = Math.floor(
-  Math.min(DEFAULT_CAPSULE_LEASE_TTL_MS, RUN_HEARTBEAT_STALE_MS) / 3,
-);
-
-/**
- * The non-terminal run statuses a TERMINAL transition (succeeded / failed /
- * cancelled) is allowed to fire from. A run already in a terminal state is
- * never re-terminalized (the fenced CAS loses and the existing row stands).
- *
- * Derived from the contract's one exhaustive `RUN_PROGRESS_PHASE` map rather
- * than restated: a new `RunStatus` fails to compile until it is classified
- * there, instead of silently becoming a state no terminal transition may fire
- * from.
- */
-export const NON_TERMINAL_RUN_STATUSES: readonly RunStatus[] =
-  IN_FLIGHT_RUN_STATUSES;
-
 export function providersRequiringProviderBindings(
   providers: readonly string[],
   runnerProfile?: Pick<RunnerProfile, "requireProviderBindings">,
@@ -1331,60 +1304,6 @@ export interface GenericRootDispatchContext {
    * silent.
    */
   readonly diagnostics?: readonly RunDiagnostic[];
-}
-
-/**
- * Internal plan-creation context for the Capsule-driven flow. Carried only
- * by {@link OpenTofuController.createCapsulePlan} /
- * `createCapsuleDestroyPlan`; the raw `/internal/v1/plan-runs` create path leaves
- * it empty.
- */
-export interface PlanRunInternalContext {
-  readonly sourceSyncPlan?: SourceSyncPlanAdmission;
-  readonly rollbackInstallConfig?: PlanRun["rollbackInstallConfig"];
-  readonly destroyConnectionRecovery?: PlanRun["destroyConnectionRecovery"];
-  readonly capsuleContext?: PlanRunCapsuleContext;
-  readonly sourceSnapshotId?: string;
-  /**
-   * Server-reserved exact Plan Run identity for a durable coordinator. Public
-   * request bodies never control this value; it lets a retry probe the same
-   * canonical row after a lost acknowledgement instead of minting another Run.
-   */
-  readonly planRunId?: string;
-  readonly compatibilityReportId?: string;
-  readonly lifecycleActions?: InstallConfig["lifecycleActions"];
-  /** The Capsule's current state generation (its latest StateVersion, or 0). */
-  readonly baseStateGeneration?: number;
-  /**
-   * Exact Capsule authority fence required before this configuration Plan is
-   * inserted. Ordinary plan callers omit it; the configuration coordinator
-   * supplies it so the store can reject a late successor/state race in the
-   * same transaction as Run persistence.
-   */
-  readonly expectedCapsulePlanAuthority?: CapsulePlanCreationFence;
-  /** Provider/root wiring for a Capsule plan when a wrapper is required. */
-  readonly capsulePlan?: CapsulePlanContext;
-  /** Optional generated-root dispatch for a plain Git OpenTofu Capsule. */
-  readonly genericRootDispatch?: GenericRootDispatchContext;
-  /**
-   * Marks this plan as a §19 `drift_check` (Phase 8). Stamped onto the PlanRun
-   * so it projects `type: "drift_check"`, never parks `waiting_approval`, and is
-   * rejected by `createApplyRun`.
-   */
-  readonly driftCheck?: true;
-  /** The change flow creating this plan; stamped onto the PlanRun. */
-  readonly origin?: RunPlanOrigin;
-  /**
-   * Executes the ordinary plan/apply pair with OpenTofu refresh-only
-   * semantics. This is execution evidence, not a new public Run type.
-   */
-  readonly refreshOnly?: true;
-  /**
-   * Server-side auto-continue (auto-update pipeline): stamped onto the PlanRun
-   * so the RunOwner creates the apply run itself when the completed plan
-   * is CLEAN (`succeeded`). See {@link PlanRun.autoApplyRequested}.
-   */
-  readonly autoApplyRequested?: true;
 }
 
 /**
@@ -1953,7 +1872,7 @@ export class OpenTofuController {
   createPlanRun(
     request: CreatePlanRunRequest,
     context: DeployControlActorContext = {},
-    internal: PlanRunInternalContext = {},
+    internal: Parameters<RunEngine["createPlanRun"]>[2] = {},
   ): Promise<PlanRunResponse> {
     return this.#runEngine.createPlanRun(request, context, internal);
   }
@@ -2216,7 +2135,7 @@ export class OpenTofuController {
   async getCurrentResourceInventory(
     capsuleId: string,
   ): Promise<CapsuleCurrentResourceInventoryResponse> {
-    return await this.#capsules.getCurrentResourceInventory(capsuleId);
+    return await getCurrentResourceInventory(this.#store, capsuleId);
   }
 
   /** Internal domain read used by adapters following an ApplyRun.outputId. */
@@ -3331,18 +3250,4 @@ export function redactRunApproval(
 
 export function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
-}
-
-/**
- * Whether a run status is settled — the run engine will not dispatch / re-run it.
- * The unified RunStatus has no `blocked`; `waiting_approval` is settled for this
- * purpose (the plan execution finished and is parked awaiting a human approval,
- * so a DLQ retry must NOT re-fail it).
- *
- * The exact complement of {@link NON_TERMINAL_RUN_STATUSES}, and derived from
- * the same map so the two can never disagree about a status one of them has
- * been taught about and the other has not.
- */
-export function isTerminalStatus(status: RunStatus): boolean {
-  return !runIsInFlight(status);
 }

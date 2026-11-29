@@ -10,7 +10,7 @@ import {
 import { findGeneralizationBoundaryViolations } from "../../scripts/lib/generalization-boundaries";
 
 describe("generalization boundary scanner", () => {
-  test("collects scripts, shared libraries, and OpenTofu module sources", async () => {
+  test("collects project sources and excludes local tool state", async () => {
     expect(GENERALIZATION_SCAN_ROOTS).toEqual(
       expect.arrayContaining(["scripts", "lib", "opentofu-modules"]),
     );
@@ -19,6 +19,7 @@ describe("generalization boundary scanner", () => {
       "lib/rootgen/src/example.ts",
       "opentofu-modules/example/main.tf",
       "scripts/example.mjs",
+      "worker/src/example.ts",
     ];
     try {
       for (const path of expectedPaths) {
@@ -26,9 +27,14 @@ describe("generalization boundary scanner", () => {
         await mkdir(dirname(absolutePath), { recursive: true });
         await writeFile(absolutePath, "// coverage fixture\n", "utf8");
       }
-      const ignoredPath = join(root, "scripts/node_modules/ignored.ts");
-      await mkdir(dirname(ignoredPath), { recursive: true });
-      await writeFile(ignoredPath, "// ignored fixture\n", "utf8");
+      for (const path of [
+        "scripts/node_modules/ignored.ts",
+        "worker/.desloppify/state-typescript.json",
+      ]) {
+        const absolutePath = join(root, path);
+        await mkdir(dirname(absolutePath), { recursive: true });
+        await writeFile(absolutePath, "{}\n", "utf8");
+      }
 
       const sources = await collectGeneralizationBoundarySources(root);
       expect(sources.map((source) => source.path).sort()).toEqual(

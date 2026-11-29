@@ -5,8 +5,8 @@ import {
   RUN_POLICY_REASON_CODES,
   RUN_POLICY_REASON_LIMIT,
 } from "takosumi-contract/runs";
+import type { ApiEndpoint } from "./api_endpoint.ts";
 import {
-  type ApiEndpoint,
   endpointTag,
   mountedEndpoints,
   mountedOpenApiTags,

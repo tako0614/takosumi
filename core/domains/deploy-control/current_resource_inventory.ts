@@ -24,6 +24,17 @@ import { OpenTofuControllerError, requireNonEmptyString } from "./errors.ts";
 import { recoveryPlanForStateVersion } from "./operator_state_recovery.ts";
 import type { OpenTofuControlStore } from "./store.ts";
 
+type CurrentResourceInventoryReader = Pick<
+  OpenTofuControlStore,
+  | "getCapsule"
+  | "getWorkspace"
+  | "getStateVersion"
+  | "getStateRecoveryRun"
+  | "getApplyRun"
+  | "getPlanRun"
+  | "getSourceSnapshot"
+>;
+
 /** Deterministic response bound for one current Capsule inventory. */
 export const MAX_CURRENT_RESOURCE_INVENTORY_ITEMS = 1_000;
 
@@ -51,7 +62,7 @@ const DATA_SOURCE_ADDRESS_PATTERN =
 
 /** Read the complete current inventory for one Capsule. */
 export async function getCurrentResourceInventory(
-  store: OpenTofuControlStore,
+  store: CurrentResourceInventoryReader,
   capsuleId: string,
 ): Promise<CapsuleCurrentResourceInventoryResponse> {
   requireNonEmptyString(capsuleId, "capsuleId");

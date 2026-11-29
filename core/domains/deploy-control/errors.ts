@@ -7,7 +7,7 @@
  */
 
 import type { DeployControlErrorCode } from "@takosumi/internal/deploy-control-api";
-import { ConnectionVaultError } from "../../adapters/vault/mod.ts";
+import { ConnectionVaultError } from "../../adapters/vault/errors.ts";
 
 // Re-exported from the shared guard home so deploy-control consumers can keep
 // importing `isRecord` from this module while there is a single canonical

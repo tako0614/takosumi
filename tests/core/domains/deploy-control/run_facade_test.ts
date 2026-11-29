@@ -250,11 +250,45 @@ test("getRun returns a source-scoped compatibility_check run", async () => {
   });
 });
 
-test("getRun throws not_found for an unknown id", async () => {
+for (const type of ["backup", "restore"] as const) {
+  test(`Run reads preserve recorded ${type} diagnostics and empty audit events`, async () => {
+    const store = new InMemoryOpenTofuControlStore();
+    const run = await store.putBackupRun({
+      id: "recorded_run",
+      workspaceId: "ws_backup",
+      type,
+      status: "failed",
+      errorCode: "backup_store_unavailable",
+      createdBy: "system",
+      createdAt: "2026-06-07T00:00:00.000Z",
+    });
+    const controller = new OpenTofuController({ store });
+
+    await expect(controller.getRun(run.id)).resolves.toEqual(run);
+    await expect(controller.getRunLogs(run.id)).resolves.toEqual({
+      diagnostics: [{
+        severity: "error",
+        code: run.errorCode,
+        message: run.errorCode,
+      }],
+      auditEvents: [],
+      credentialMints: [],
+    });
+    await expect(controller.getRunEvents(run.id)).resolves.toEqual({ auditEvents: [] });
+    await expect(controller.getRunCost(run.id)).rejects.toMatchObject({
+      code: "not_found",
+      message: `cost not available for run ${run.id}`,
+    });
+  });
+}
+
+test("Run reads throw not_found for an unknown id", async () => {
   const controller = new OpenTofuController({ now: () => 1 });
-  await expect(controller.getRun("plan_missing")).rejects.toBeInstanceOf(
-    OpenTofuControllerError,
-  );
+  const expected = { code: "not_found", message: "run plan_missing not found" };
+  await expect(controller.getRun("plan_missing")).rejects.toBeInstanceOf(OpenTofuControllerError);
+  await expect(controller.getRun("plan_missing")).rejects.toMatchObject(expected);
+  await expect(controller.getRunLogs("plan_missing")).rejects.toMatchObject(expected);
+  await expect(controller.getRunEvents("plan_missing")).rejects.toMatchObject(expected);
 });
 
 test("cancelRun cancels a queued plan run and is rejected once running/terminal", async () => {

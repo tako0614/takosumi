@@ -20,3 +20,9 @@ app-docs/.vitepress/dist/
 /test-results/
 # Self-host secrets created by `cp .env.example .env` (docs/self-host/bun-postgres.md).
 /deploy/node-postgres/.env
+
+# Local code health tooling
+.desloppify/
+/.agents/skills/desloppify
+/.agents/skills/codebase-design
+/.agents/skills/incremental-implementation
