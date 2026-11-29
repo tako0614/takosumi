@@ -5199,14 +5199,19 @@ export const OpenTofuRunnerObject = createOpenTofuRunnerObjectClass(
 );
 export type OpenTofuRunnerObject = InstanceType<typeof OpenTofuRunnerObject>;
 const LocalProxyRunnerObject = createOpenTofuRunnerObjectClass(LocalContainerRuntime);
+const LocalRunnerDurableObject: new (ctx: ContainerHostContext, env: CloudflareWorkerEnv) => object =
+  await import("cloudflare:workers").then(
+    ({ DurableObject }) => DurableObject,
+    () => LocalContainerRuntime,
+  );
 
 /**
  * Miniflare must not bind the Container-derived class directly: it interprets
  * that binding as a Cloudflare Container and rejects it before the local proxy
- * can run. This plain Durable Object uses the same relay implementation with
- * the local base and exists only for the local-substrate wrapper.
+ * can run. Use the local relay implementation and workerd's DurableObject base
+ * so RunOwner can inspect and adopt persisted mutation receipts by private RPC.
  */
-export class LocalSubstrateOpenTofuRunnerProxyObject {
+export class LocalSubstrateOpenTofuRunnerProxyObject extends LocalRunnerDurableObject {
   readonly #delegate: OpenTofuRunnerObject;
 
   constructor(ctx: ContainerHostContext, env: CloudflareWorkerEnv) {
@@ -5218,6 +5223,7 @@ export class LocalSubstrateOpenTofuRunnerProxyObject {
         "LocalSubstrateOpenTofuRunnerProxyObject is local-substrate-only",
       );
     }
+    super(ctx, env);
     this.#delegate = new LocalProxyRunnerObject(ctx, env);
   }
 
@@ -5227,6 +5233,21 @@ export class LocalSubstrateOpenTofuRunnerProxyObject {
 
   alarm(alarmProps?: unknown): Promise<void> {
     return this.#delegate.alarm(alarmProps);
+  }
+
+  inspectMutationAuthority(
+    applyRunId: string,
+    action: RunnerMutationAction,
+  ): Promise<RunnerMutationAuthorityInspection> {
+    return this.#delegate.inspectMutationAuthority(applyRunId, action);
+  }
+
+  adoptDeterminedMutation(
+    applyRunId: string,
+    action: RunnerMutationAction,
+    allocation: Parameters<OpenTofuRunnerObject["adoptDeterminedMutation"]>[2],
+  ): Promise<Response> {
+    return this.#delegate.adoptDeterminedMutation(applyRunId, action, allocation);
   }
 }
 

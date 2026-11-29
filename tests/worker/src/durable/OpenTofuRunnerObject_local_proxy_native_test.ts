@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-test("local Runner proxy works in a native DO without enabling Cloudflare Containers", async () => {
+test("local Runner proxy relays HTTP and receipt RPC without enabling Cloudflare Containers", async () => {
   const directory = await mkdtemp(join(tmpdir(), "takosumi-local-runner-native-"));
   let runtime: Miniflare | undefined;
   const outbound: string[] = [];
@@ -16,6 +16,11 @@ test("local Runner proxy works in a native DO without enabling Cloudflare Contai
       export default {
         async fetch(request, env) {
           const stub = env.LOCAL.get(env.LOCAL.idFromName("native-proxy-regression"));
+          if (new URL(request.url).pathname === "/receipt") {
+            const inspection = await stub.inspectMutationAuthority("apply_saved", "apply");
+            const adoption = await stub.adoptDeterminedMutation("apply_saved", "apply", {});
+            return Response.json({ inspection, status: adoption.status, result: await adoption.json() });
+          }
           return await stub.fetch(new Request("http://runner/runs/source_ref_missing", request));
         }
       };
@@ -47,6 +52,18 @@ test("local Runner proxy works in a native DO without enabling Cloudflare Contai
       },
     });
     await runtime.ready;
+    const receipt = await runtime.dispatchFetch("http://proxy.test/receipt");
+    expect(receipt.status).toBe(200);
+    expect(await receipt.json()).toMatchObject({
+      inspection: {
+        kind: "takosumi.runner-mutation-inspection@v1",
+        runId: "apply_saved",
+        authority: { status: "absent" },
+      },
+      status: 409,
+      result: { errorCode: "runner_mutation_indeterminate", evidence: { redispatchBlocked: true } },
+    });
+    expect(outbound).toEqual([]);
     const body = JSON.stringify({
       kind: "takosumi.opentofu-run@v1", action: "source_sync", runId: "source_ref_missing",
       request: { action: "source_sync", archiveRef: "apps/native_proxy/sources/missing/source.tar.zst" },
