@@ -429,16 +429,21 @@ takosumi connections create \
   --secret-partition provider-credentials \
   --values-file <path-to-credential-env-json>
 
-takosumi connections list
+takosumi connections list --workspace ws_example
 takosumi connections test conn_...
 takosumi connections revoke conn_...
 ```
 
-Without `--workspace`, a ProviderConnection is operator-scoped, and by default it cannot back
-a Capsule's provider assignment. A ProviderConnection created from the CLI names its target
-provider explicitly with
+Omitting `--workspace` on creation produces an operator-scoped ProviderConnection, which
+by default cannot back a Capsule's provider assignment. A ProviderConnection created from
+the CLI names its target provider explicitly with
 `--provider`, as a fully-qualified source such as `registry.opentofu.org/example/example`;
 the CLI never infers one.
+
+`connections list --workspace <id>` reads all pages of connections in the specified Workspace
+using the selected server and deploy-control bearer. Without `--workspace`, `connections list`
+shows operator connections. `--timeout-ms <1..120000>` limits the wait for the full list
+(default: 120000). The command prints a list only after the read completes.
 
 ## Deployment secrets
 

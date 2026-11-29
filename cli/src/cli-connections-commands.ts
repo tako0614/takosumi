@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import process from "node:process";
 import {
   booleanOption,
   optionalStringOption,
@@ -113,16 +114,78 @@ export async function runConnectionsList(
     io.stdout(connectionsListHelpText());
     return 0;
   }
+  const workspaceId = optionalStringOption(options, "workspace");
+  if (options.workspace !== undefined && !workspaceId?.trim()) {
+    io.stderr(isJapaneseCli()
+      ? "--workspace に Workspace ID を指定してください。"
+      : "--workspace requires a non-blank Workspace ID.");
+    return 2;
+  }
+  const timeoutMs = connectionObservationTimeout(options, io);
+  if (timeoutMs === undefined) return 2;
+
+  let responseStatus: number | undefined;
   try {
-    const response = await requestDeployControlApi({
-      path: CONNECTIONS_PATH,
-      options,
+    const url = deployControlApiBase(options);
+    const token = optionalStringOption(options, "token") ?? process.env.TAKOSUMI_DEPLOY_CONTROL_TOKEN;
+    const target = { ...options, url, ...(token ? { token } : {}) };
+    const response = await withinAppObservation(timeoutMs, (signal) => {
+      const read = (path: string) => {
+        signal.throwIfAborted();
+        responseStatus = undefined;
+        return requestDeployControlApi({
+          path, options: target, signal,
+          ...(workspaceId === undefined ? {} : { redirect: "error" }),
+          onResponseStatus: (status) => {
+            if (!signal.aborted) responseStatus = status;
+          },
+        });
+      };
+      return workspaceId === undefined ? read(CONNECTIONS_PATH) : readWorkspaceConnections(workspaceId, read);
     });
     io.stdout(formatConnectionsList(response, booleanOption(options, "json")));
     return 0;
   } catch (error) {
-    io.stderr(error instanceof Error ? error.message : String(error));
+    if (error instanceof DeployControlApiError) {
+      io.stderr(error.message);
+    } else if (responseStatus !== undefined && responseStatus >= 300) {
+      io.stderr(`HTTP ${responseStatus}`);
+    } else if (error instanceof Error && error.message === "observation_timeout") {
+      io.stderr(isJapaneseCli()
+        ? `接続一覧の読み取りが ${timeoutMs} ms で時間切れになりました。同じオプションで connections list をもう一度実行してください。`
+        : `Connection list timed out after ${timeoutMs}ms. Run connections list again with the same options.`);
+    } else {
+      io.stderr(error instanceof Error ? error.message : String(error));
+    }
     return 1;
+  }
+}
+
+async function readWorkspaceConnections(workspaceId: string, read: (path: string) => Promise<unknown>) {
+  const connections: Record<string, unknown>[] = [];
+  const seenIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  const query = new URLSearchParams({ workspaceId });
+  while (true) {
+    const page = await read(`${CONNECTIONS_PATH}?${query}`);
+    if (!isRecord(page) || !Array.isArray(page.connections)) {
+      throw new Error("Connection list returned an invalid Workspace page.");
+    }
+    for (const row of page.connections) {
+      if (!isRecord(row) || row.scope !== "workspace" || row.workspaceId !== workspaceId ||
+        typeof row.id !== "string" || !row.id.trim() || seenIds.has(row.id)) {
+        throw new Error("Connection list returned an invalid or mismatched Workspace connection.");
+      }
+      seenIds.add(row.id);
+      connections.push(row);
+    }
+    const cursor = page.nextCursor;
+    if (cursor === undefined) return { connections };
+    if (typeof cursor !== "string" || !cursor.trim() || seenCursors.has(cursor) || page.connections.length === 0) {
+      throw new Error("Connection list returned an invalid or repeated pagination cursor.");
+    }
+    seenCursors.add(cursor);
+    query.set("cursor", cursor);
   }
 }
 
