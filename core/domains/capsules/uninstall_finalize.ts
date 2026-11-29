@@ -51,7 +51,7 @@ import type {
 import type { ActivityRecorder } from "../activity/mod.ts";
 import { NOOP_ACTIVITY_RECORDER } from "../activity/mod.ts";
 import { OpenTofuControllerError } from "../deploy-control/errors.ts";
-import { applyExpectedGuardFromPlanRun } from "../deploy-control/mod.ts";
+import { applyExpectedGuardFromPlanRun } from "../deploy-control/validation.ts";
 import type { CapsulesService } from "./mod.ts";
 import type { AppOwnershipStore } from "../app-ownership/store.ts";
 import {

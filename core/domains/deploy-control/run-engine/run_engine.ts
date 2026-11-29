@@ -253,7 +253,10 @@ import {
   planRunExecutionInputsDigestMaterial,
 } from "../store.ts";
 import {
+  applyExpectedGuardFromPlanRun,
   assertCapsuleAcceptsOperation,
+  assertStateGenerationMatches,
+  checkApplyExpected,
   mergeInstallContextVariables,
   normalizeProviders,
   normalizeVariables,
@@ -296,9 +299,7 @@ import {
 import { runtimeInputWiringFromResolved } from "../runtime_input_wiring.ts";
 // The engine uses these controller helpers inside methods, after both modules initialize.
 import {
-  assertStateGenerationMatches,
   auditEvent,
-  checkApplyExpected,
   defaultProviderMirrorRequiredForProfile,
   jsonRecordFromPublicOutputs,
   mergeJsonVariableDefaults,
@@ -309,7 +310,6 @@ import {
   redactRunApproval,
   releaseActivationCommands,
   releaseActivationOutputs,
-  applyExpectedGuardFromPlanRun,
   runEnvironmentFailedRun,
   snapshotModuleSource,
   moduleDispatchFromInputs,
