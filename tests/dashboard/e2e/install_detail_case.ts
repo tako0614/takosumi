@@ -2356,6 +2356,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       await section.getByRole("button", { name: "Uninstall", exact: true }).click();
       await page.getByRole("dialog").getByRole("button", { name: "Uninstall", exact: true }).click();
       await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-state", "uninstall_scheduled");
+      await expect(page.getByTestId("app-uninstall-recovery")).toBeVisible();
       await page.getByTestId("app-section-back").click();
       const reread = page.waitForResponse((response) => response.request().method() === "GET" &&
         new URL(response.url()).pathname === `/api/v1/capsules/${capId}/app`);

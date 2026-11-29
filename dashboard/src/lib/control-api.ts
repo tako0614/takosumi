@@ -2725,10 +2725,11 @@ export async function listCapsuleRuns(
   for (const type of options.types ?? []) params.append("type", type);
   if (options.planRunId !== undefined) params.set("planRunId", options.planRunId);
   const search = params.toString();
-  const body = await controlFetch<{ runs?: unknown; nextCursor?: unknown }>(
-    `${BASE}/capsules/${encodeURIComponent(capsuleId)}/runs${search ? `?${search}` : ""}`,
-    { signal: options.signal, ...(options.isCurrent ? { isCurrent: options.isCurrent } : {}) },
-  );
+  const body = await withControlDeadline("App history read", options, (scope) =>
+    controlFetch<{ runs?: unknown; nextCursor?: unknown }>(
+      `${BASE}/capsules/${encodeURIComponent(capsuleId)}/runs${search ? `?${search}` : ""}`,
+      scope,
+    ));
   // A page without its list is unreadable, never an empty history.
   if (
     !isRecord(body) ||

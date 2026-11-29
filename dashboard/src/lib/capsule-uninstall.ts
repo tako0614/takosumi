@@ -176,6 +176,7 @@ export function observeUninstallReadback(
       (previous === undefined || previous.phase === "cancelled") &&
       (record.phase === "scheduled" || record.phase === "destroying") &&
       scheduled?.phase === record.phase && scheduled.requestedAt === record.requestedAt &&
+      (scheduled.id === undefined || scheduled.id === record.id) &&
       scheduled.deleteAfter === record.scheduledDestroyAt &&
       (app.state === "uninstall_scheduled" || app.state === "uninstalling")
     ? "reservation" : "unverified";
