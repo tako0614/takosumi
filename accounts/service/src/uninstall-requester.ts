@@ -7,7 +7,7 @@ import {
   oauthAccessTokenHasScope,
   personalAccessTokenHasScope,
 } from "./account-session.ts";
-import { personalAccessTokenIsActive } from "./pat-routes.ts";
+import { personalAccessTokenIsActive } from "./pat-record-policy.ts";
 
 /**
  * The canonical Workspace role is checked separately in Core. This port only
