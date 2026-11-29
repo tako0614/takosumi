@@ -317,12 +317,13 @@ import type {
 import {
   auditEvent,
   defaultProviderMirrorRequiredForProfile,
-  newId,
   providerInstallationAuditEvents,
+} from "../mod.ts";
+import {
   publicCapsule,
   publicPlanRun,
   redactRunApproval,
-} from "../mod.ts";
+} from "../projection.ts";
 import {
   isTerminalStatus,
   NON_TERMINAL_RUN_STATUSES,

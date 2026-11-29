@@ -12,11 +12,15 @@ import type { JsonValue } from "takosumi-contract";
 import type {
   OpenTofuOutputEnvelope,
   OpenTofuPlanArtifact,
+  PlanRun,
   PlanRunSummary,
+  PublicPlanRun,
   RunDiagnostic,
+  RunApproval,
   RunnerStateBackend,
   RunnerStateLockEvidence,
 } from "@takosumi/internal/deploy-control-api";
+import type { Capsule, PublicCapsule } from "takosumi-contract/capsules";
 import type {
   OutputAllowlistEntry,
   OutputValueType,
@@ -32,6 +36,49 @@ import {
   containsSecretLikeString,
   redactString,
 } from "takosumi-contract/redaction";
+
+export function publicCapsule(capsule: Capsule): PublicCapsule {
+  const {
+    scopeRef: _scopeRef,
+    delegateCapsuleId: _delegateCapsuleId,
+    ownerAccountId: _ownerAccountId,
+    ownershipEpoch: _ownershipEpoch,
+    managementState: _managementState,
+    managementEpoch: _managementEpoch,
+    storageRoot: _storageRoot,
+    currentOutputId: _currentOutputId,
+    autoUpdateAttemptSourceSnapshotId: _autoUpdateAttemptSourceSnapshotId,
+    autoUpdateAttemptPlanRunId: _autoUpdateAttemptPlanRunId,
+    autoUpdateRevision: _autoUpdateRevision,
+    installingPrincipalId: _installingPrincipalId,
+    uninstall,
+    ...publicRecord
+  } = capsule;
+  if (!uninstall) return publicRecord;
+  const { requester: _requester, ...publicUninstall } = uninstall;
+  return { ...publicRecord, uninstall: publicUninstall };
+}
+
+export function publicPlanRun(planRun: PlanRun): PublicPlanRun {
+  const {
+    executionInputsDigest: _executionInputsDigest,
+    rollbackInstallConfig: _rollbackInstallConfig,
+    providerLockArtifact: _providerLockArtifact,
+    pendingAutoApplyRunId: _pendingAutoApplyRunId,
+    ...publicRecord
+  } = planRun;
+  return publicRecord;
+}
+
+export function redactRunApproval(
+  approval: RunApproval | undefined,
+): RunApproval | undefined {
+  if (!approval) return undefined;
+  return {
+    ...approval,
+    ...(approval.reason ? { reason: redactString(approval.reason) } : {}),
+  };
+}
 
 /**
  * Keeps the cleartext Workspace-local Output row bounded. The raw encrypted
