@@ -6,6 +6,19 @@ import {
 } from "../deploy-control/store.ts";
 import { OpenTofuControllerError, requireNonEmptyString } from "../deploy-control/errors.ts";
 
+/** Same Control primary, limited to enrollment and retained-reference reads. */
+type WorkspaceBillingBindingsStore = Pick<
+  OpenTofuControlStore,
+  | "getWorkspace"
+  | "getWorkspaceMember"
+  | "getWorkspaceManagement"
+  | "getWorkspaceBillingBindingIntent"
+  | "getWorkspaceBillingBinding"
+  | "readWorkspaceBillingBindingRecords"
+  | "prepareWorkspaceBillingBinding"
+  | "claimWorkspaceBillingBinding"
+>;
+
 function publicIntent(intent: StoredWorkspaceBillingBindingIntent): WorkspaceBillingBindingIntent {
   return {
     intentId: intent.intentId, workspaceId: intent.workspaceId, billingAuthority: intent.billingAuthority,
@@ -31,11 +44,11 @@ export interface ClaimWorkspaceBillingBindingRequest {
 
 /** Append-only references: no relink, rollback, delete, wallet, or Org implementation. */
 export class WorkspaceBillingBindingsService {
-  readonly #store: OpenTofuControlStore;
+  readonly #store: WorkspaceBillingBindingsStore;
   readonly #newId: (prefix: string) => string;
   readonly #now: () => Date;
 
-  constructor(input: { readonly store: OpenTofuControlStore; readonly newId?: (prefix: string) => string; readonly now?: () => Date }) {
+  constructor(input: { readonly store: WorkspaceBillingBindingsStore; readonly newId?: (prefix: string) => string; readonly now?: () => Date }) {
     this.#store = input.store;
     this.#newId = input.newId ?? ((prefix) => `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`);
     this.#now = input.now ?? (() => new Date());
