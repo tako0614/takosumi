@@ -640,6 +640,12 @@ interface DestroySourceLineage {
   readonly destroySnapshotId?: string;
 }
 
+interface CapsulePlanSourceSelection {
+  readonly source: Source;
+  readonly snapshot: SourceSnapshot;
+  readonly appliedDestroyModulePath?: string;
+}
+
 /** Only the reviewed plans and configuration needed after state provenance checks. */
 interface CapsulePlanStateProvenance {
   readonly appliedPlan: PlanRun | undefined;
@@ -3283,35 +3289,17 @@ export class RunEngine {
           internal,
         })
       : undefined;
-    const stored = await planCreationStage(
-      "source_load",
-      this.#store.getSource(capsule.sourceId),
-    );
-    if (!stored) {
-      throw new OpenTofuControllerError(
-        "not_found",
-        `source ${capsule.sourceId} not found for Capsule ${capsuleId}`,
-      );
-    }
-    const source: Source = stored;
-    const destroySourceLineage = destroy
-      ? await this.#selectDestroySourceLineage({
-          capsule,
-          appliedPlan,
-          source,
-          recoverySnapshotId: internal.sourceSnapshotId,
-        })
-      : undefined;
-    const snapshot = await this.#resolveCapsulePlanSourceSnapshot({
-      capsuleId,
-      capsule,
-      source,
-      installConfig,
-      destroy,
-      explicitSnapshotId: internal.sourceSnapshotId,
-      destroySnapshotId: destroySourceLineage?.destroySnapshotId,
-      readoptedSnapshotId: pendingReAdoption?.sourceSnapshotId,
-    });
+    const { source, snapshot, appliedDestroyModulePath } =
+      await this.#selectCapsulePlanSource({
+        capsuleId,
+        sourceId: capsule.sourceId,
+        capsule,
+        installConfig,
+        appliedPlan,
+        destroy,
+        explicitSnapshotId: internal.sourceSnapshotId,
+        readoptedSnapshotId: pendingReAdoption?.sourceSnapshotId,
+      });
     // The Capsule's current state generation drives the dispatch
     // restore/persist arithmetic. No prior StateVersion -> generation 0.
     const latestState = await planCreationStage(
@@ -3329,7 +3317,7 @@ export class RunEngine {
         : "create";
     const modulePath = rollbackPlan
       ? this.#assertAppliedPlanSource({ operation: "rollback", capsule, source, snapshot, planRun: rollbackPlan })
-      : destroy && appliedPlan ? destroySourceLineage?.appliedModulePath : installConfig.modulePath;
+      : destroy && appliedPlan ? appliedDestroyModulePath : installConfig.modulePath;
     const compatibilityReportFromHint =
       !destroy && Boolean(internal.compatibilityReportId);
     const compatibilityReport = destroy
@@ -3506,6 +3494,53 @@ export class RunEngine {
       }
     }
     return { appliedPlan, rollbackPlan: rollbackState?.plan, variableConfig, rollbackInstallConfig };
+  }
+
+  /** Select the Source, destroy lineage, and snapshot in their admission order. */
+  async #selectCapsulePlanSource(input: {
+    readonly capsuleId: string;
+    readonly sourceId: string;
+    readonly capsule: Capsule;
+    readonly installConfig: InstallConfig;
+    readonly appliedPlan: PlanRun | undefined;
+    readonly destroy: boolean;
+    readonly explicitSnapshotId: string | undefined;
+    readonly readoptedSnapshotId: string | undefined;
+  }): Promise<CapsulePlanSourceSelection> {
+    const stored = await planCreationStage(
+      "source_load",
+      this.#store.getSource(input.sourceId),
+    );
+    if (!stored) {
+      throw new OpenTofuControllerError(
+        "not_found",
+        `source ${input.sourceId} not found for Capsule ${input.capsuleId}`,
+      );
+    }
+    const source: Source = stored;
+    const destroySourceLineage = input.destroy
+      ? await this.#selectDestroySourceLineage({
+          capsule: input.capsule,
+          appliedPlan: input.appliedPlan,
+          source,
+          recoverySnapshotId: input.explicitSnapshotId,
+        })
+      : undefined;
+    const snapshot = await this.#resolveCapsulePlanSourceSnapshot({
+      capsuleId: input.capsuleId,
+      capsule: input.capsule,
+      source,
+      installConfig: input.installConfig,
+      destroy: input.destroy,
+      explicitSnapshotId: input.explicitSnapshotId,
+      destroySnapshotId: destroySourceLineage?.destroySnapshotId,
+      readoptedSnapshotId: input.readoptedSnapshotId,
+    });
+    return {
+      source,
+      snapshot,
+      appliedDestroyModulePath: destroySourceLineage?.appliedModulePath,
+    };
   }
 
   /** Resolve the Plan snapshot using the Capsule's pin and tracking rules. */
