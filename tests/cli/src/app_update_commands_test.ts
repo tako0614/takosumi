@@ -1509,6 +1509,60 @@ test("apps update resumes the exact existing coordinator without another create"
   expect(result.calls.every(request => !request.headers.has("idempotency-key"))).toBe(true);
 });
 
+test.each([408, 429, 503])("saved revision read retains its ID on HTTP %i", async status => {
+  const interrupted = await invoke(resumeUpdateArgs, () => new Response(null, { status }));
+  expect(interrupted.code).toBe(1);
+  expect(interrupted.result).toMatchObject({
+    status: "unconfirmed", revisionPlanId: revision.id, ref, code: `http_${status}`,
+  });
+  expect(interrupted.result.recovery).toContain("--revision-plan");
+  expect(interrupted.calls.map(req => [req.method, new URL(req.url).pathname])).toEqual([["GET", revisionPath]]);
+
+  const resumed = await invoke(resumeUpdateArgs, request => new URL(request.url).pathname === revisionPath
+    ? Response.json({ revisionPlan: revision, nextAction: "review_run" })
+    : Response.json({ run: plan }));
+  expect(resumed.code).toBe(0);
+  expect(resumed.result).toMatchObject({ status: "review_required", revisionPlanId: revision.id, planRunId: plan.id });
+  expect(resumed.calls.map(req => [req.method, new URL(req.url).pathname])).toEqual([
+    ["GET", revisionPath], ["GET", revisionRunPath],
+  ]);
+});
+
+test.each(["coordinator", "run"] as const)("saved revision %s read distinguishes stalled success from refusal", async stage => {
+  for (const status of [200, 403]) {
+    let abortObserved = false;
+    let close: (() => void) | undefined;
+    const interrupted = await invoke([...resumeUpdateArgs, "--timeout-ms", "35"], request => {
+      if (stage === "run" && new URL(request.url).pathname === revisionPath) {
+        return Response.json({ revisionPlan: revision, nextAction: "review_run" });
+      }
+      request.signal.addEventListener("abort", () => { abortObserved = true; });
+      return new Response(new ReadableStream({ start(controller) { close = () => controller.close(); } }), { status });
+    });
+    close?.();
+    expect(abortObserved).toBe(true);
+    expect(interrupted.code).toBe(1);
+    expect(interrupted.result).toMatchObject({
+      status: status === 403 ? "refused" : "unconfirmed",
+      revisionPlanId: revision.id, code: status === 403 ? "http_403" : "observation_timeout",
+    });
+    if (status === 403) expect(interrupted.result.recovery).toBeUndefined();
+    else expect(interrupted.result.recovery).toContain("--revision-plan");
+    expect(interrupted.calls.map(req => [req.method, new URL(req.url).pathname])).toEqual(
+      stage === "coordinator" ? [["GET", revisionPath]] : [["GET", revisionPath], ["GET", revisionRunPath]],
+    );
+  }
+});
+
+test("saved revision refuses a Run belonging to a different workspace", async () => {
+  const result = await invoke(resumeUpdateArgs, request => new URL(request.url).pathname === revisionPath
+    ? Response.json({ revisionPlan: revision, nextAction: "review_run" })
+    : Response.json({ run: { ...plan, workspaceId: "ws_other" } }));
+  expect(result.result).toMatchObject({ status: "refused", revisionPlanId: revision.id, code: "revision_plan_evidence_mismatch" });
+  expect(result.result.recovery).toBeUndefined();
+  expect(result.calls.map(request => request.method)).toEqual(["GET", "GET"]);
+});
+
 test("a mismatched saved coordinator is never reconciled", async () => {
   for (const record of [
     { ...revision, id: "revision_other" },
