@@ -21,7 +21,17 @@ import type {
   PersonalAccessTokenInventoryCursor,
   PersonalAccessTokenRecord,
 } from "./store.ts";
-import { personalAccessTokenStoredAppIdsAreWellFormed } from "./store.ts";
+import {
+  optionalTimestampIsValid,
+  personalAccessTokenAppIdsAreWellFormed,
+  personalAccessTokenAuthorityRecordIsWellFormed,
+  timestampIsValid,
+} from "./pat-record-policy.ts";
+export {
+  personalAccessTokenAppIdsAreWellFormed,
+  personalAccessTokenAuthorityRecordIsWellFormed,
+  personalAccessTokenIsActive,
+} from "./pat-record-policy.ts";
 import {
   base64UrlEncodeBytes,
   base64UrlEncodeJson,
@@ -425,18 +435,6 @@ function personalAccessTokenInventoryRecordIsWellFormed(
   );
 }
 
-function timestampIsValid(value: unknown): value is number {
-  return (
-    Number.isSafeInteger(value) &&
-    (value as number) >= 0 &&
-    Number.isFinite(new Date(value as number).getTime())
-  );
-}
-
-function optionalTimestampIsValid(value: unknown): boolean {
-  return value === undefined || timestampIsValid(value);
-}
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -568,35 +566,6 @@ export async function handleCurrentPersonalAccessTokenAuthority(input: {
     memberships: false,
   });
   return json(currentPersonalAccessTokenAuthorityBody(record, scopes, role));
-}
-
-export function personalAccessTokenAuthorityRecordIsWellFormed(
-  record: PersonalAccessTokenRecord,
-): boolean {
-  return (
-    typeof record.tokenId === "string" &&
-    record.tokenId.length > 0 &&
-    record.tokenId.length <= 256 &&
-    isTakosumiSubject(record.subject) &&
-    Array.isArray(record.scopes) &&
-    record.scopes.length > 0 &&
-    timestampIsValid(record.createdAt) &&
-    optionalTimestampIsValid(record.expiresAt) &&
-    optionalTimestampIsValid(record.revokedAt) &&
-    (record.workspaceId === undefined ||
-      (typeof record.workspaceId === "string" &&
-        record.workspaceId.length > 0 &&
-        record.workspaceId.length <= 256)) &&
-    personalAccessTokenAppIdsAreWellFormed(record.appIds)
-  );
-}
-
-function isTakosumiSubject(value: unknown): value is TakosumiSubject {
-  return (
-    typeof value === "string" &&
-    /^tsub_[^\s]+$/u.test(value) &&
-    value.length <= 256
-  );
 }
 
 function patWorkspaceMembershipIsWellFormed(
@@ -1047,10 +1016,6 @@ function personalAccessTokenAppIdsValue(value: unknown): readonly string[] | und
   return appIds;
 }
 
-export function personalAccessTokenAppIdsAreWellFormed(value: unknown): boolean {
-  return value === undefined || personalAccessTokenStoredAppIdsAreWellFormed(value);
-}
-
 function personalAccessTokenExpiresAtValue(
   value: unknown,
   now: number,
@@ -1069,17 +1034,6 @@ function generatePersonalAccessToken(): string {
 
 function personalAccessTokenPrefix(token: string): string {
   return token.slice(0, "takpat_".length + 8);
-}
-
-export function personalAccessTokenIsActive(
-  record: PersonalAccessTokenRecord,
-  now: number,
-): boolean {
-  return (
-    record.revokedAt === undefined &&
-    personalAccessTokenAppIdsAreWellFormed(record.appIds) &&
-    (record.expiresAt === undefined || record.expiresAt > now)
-  );
 }
 
 export function personalAccessTokenIntrospectionBody(

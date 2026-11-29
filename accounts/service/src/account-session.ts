@@ -14,13 +14,12 @@ import {
   bearerToken,
   json,
 } from "./http-helpers.ts";
-// Shared PAT-activity predicate. Imported (not re-declared) so the activity
-// rule has a single owner and cannot drift between the two call sites.
+// Shared PAT record predicates keep session admission aligned with PAT routes.
 import {
   personalAccessTokenAppIdsAreWellFormed,
   personalAccessTokenAuthorityRecordIsWellFormed,
   personalAccessTokenIsActive,
-} from "./pat-routes.ts";
+} from "./pat-record-policy.ts";
 import { sha256Text } from "./encoding.ts";
 import { reportLegacyWorkspaceClaim } from "./legacy-workspace-telemetry.ts";
 import {

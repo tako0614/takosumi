@@ -2,7 +2,7 @@ import { isInterfaceOAuthRole } from "../../../contract/internal-interface-invoc
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
 import { clearAccountSessionCookie } from "./account-session.ts";
 import { errorJson, json } from "./http-helpers.ts";
-import { personalAccessTokenIsActive } from "./pat-routes.ts";
+import { personalAccessTokenIsActive } from "./pat-record-policy.ts";
 import type {
   AccountsBearerCredentialCandidates,
   AccountsStore,
