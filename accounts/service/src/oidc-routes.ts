@@ -39,7 +39,8 @@ import { authLanguage, authPage, authSignInTitle, escapeAuthHtml, stagingSignInP
 import { requireAccountSession } from "./account-session.ts";
 import { accountAuthenticationGenerationMatches } from "./account-authentication-generation.ts";
 import { HOSTED_CODE_TTL_MS, HOSTED_TOKEN_TTL_SECONDS, HOSTED_REFRESH_IDLE_MS, HOSTED_REFRESH_ABSOLUTE_MS, HOSTED_OIDC_SCOPES, hostedGrantIsActive, hostedIssuerSessionId, hostedOpaqueId } from "./hosted-oidc-profile.ts";
-import { findActiveAccessToken } from "./access-token-activity.ts";
+import { findActiveAccessToken, validateActiveAccessTokenRecord } from "./access-token-activity.ts";
+import type { HostedGrantAuthoritySnapshot } from "./identity-state.ts";
 import type { InterfaceOAuthActivityValidator } from "./access-token-activity.ts";
 import type {
   ControlPlaneOperations,
@@ -2196,8 +2197,7 @@ export async function resolveSharedAccountGrantSession(input: {
 }): Promise<{ok:true;session:SharedHostedSessionContext}|{ok:false;response:Response}> {
   const token = bearerToken(input.request.headers.get("authorization"));
   if (!token) return {ok:false,response:bearerChallenge("invalid_token")};
-  const loadCandidate = async (store: AccountsStore) => {
-    const record = await findActiveAccessToken({store,token});
+  const candidateFromRecord = async (store: AccountsStore, record: TokenRecord | undefined) => {
     if (!record || record.oidcProfile !== "shared-account") return undefined;
     const configured = input.clients.get(record.clientId);
     // Both consumers immediately validate the grant. On a snapshot-capable
@@ -2210,6 +2210,8 @@ export async function resolveSharedAccountGrantSession(input: {
       : await resolveOidcClient({clientId:record.clientId,clients:input.clients,store});
     return client?.profile === "shared-account" ? {store,client,record,issuer:input.issuer} : undefined;
   };
+  const loadCandidate = async (store: AccountsStore) =>
+    await candidateFromRecord(store, await findActiveAccessToken({store,token}));
   const load = async () => {
     const candidate = await loadCandidate(input.store);
     return candidate && await hostedGrantIsActive(candidate) ? candidate.record : undefined;
@@ -2225,17 +2227,34 @@ export async function resolveSharedAccountGrantSession(input: {
     },
   };
   const canonicalSubjectStore = input.canonicalSubjectStore ?? input.store;
-  if (canonicalSubjectStore.findHostedGrantAuthority) {
+  if (canonicalSubjectStore.findHostedGrantAuthority && record.sid && record.issuerSessionId) {
+    const grantKey = {
+      sid: record.sid, subject: record.takosumiSubject,
+      issuerSessionId: record.issuerSessionId, clientId: record.clientId,
+    };
     sharedGrantSubjectReaders.set(session, {
       store: canonicalSubjectStore,
       async readCurrentCanonicalSubject() {
-        const candidate = await loadCandidate(canonicalSubjectStore);
+        let authoritySnapshot: HostedGrantAuthoritySnapshot | null | undefined;
+        let candidate: Awaited<ReturnType<typeof loadCandidate>>;
+        if (canonicalSubjectStore.findHostedGrantAuthorityWithAccessToken) {
+          const snapshot = await canonicalSubjectStore.findHostedGrantAuthorityWithAccessToken(grantKey, token);
+          if (!snapshot) return undefined;
+          authoritySnapshot = snapshot.authority ?? null;
+          const active = await validateActiveAccessTokenRecord({ store: canonicalSubjectStore, token, record: snapshot.record });
+          candidate = await candidateFromRecord(canonicalSubjectStore, active);
+        } else {
+          candidate = await loadCandidate(canonicalSubjectStore);
+        }
         if (!candidate || !canonicalSubjectStore.findHostedGrantAuthority ||
-          candidate.record.subject !== record.subject || candidate.record.sid !== record.sid ||
-          candidate.record.clientId !== record.clientId || candidate.record.issuer !== record.issuer ||
-          candidate.record.issuerSessionId !== record.issuerSessionId) return undefined;
+          candidate.record.subject !== grantKey.subject ||
+          candidate.record.takosumiSubject !== grantKey.subject ||
+          candidate.record.sid !== grantKey.sid ||
+          candidate.record.clientId !== grantKey.clientId ||
+          candidate.record.issuer !== record.issuer ||
+          candidate.record.issuerSessionId !== grantKey.issuerSessionId) return undefined;
         // The snapshot includes the exact canonical account and merge fence.
-        return await hostedGrantIsActive(candidate) ? candidate.record.takosumiSubject : undefined;
+        return await hostedGrantIsActive({ ...candidate, authoritySnapshot }) ? grantKey.subject : undefined;
       },
     });
   }
