@@ -26,7 +26,7 @@ import {
 import {
   assertGeneratedRootFileName,
   assertSafeRelativePath,
-} from "./policy.ts";
+} from "./input_path_validation.ts";
 import { canonicalProviderSource } from "../../contract/provider-env-rules.ts";
 import type { OpenTofuRootProviderRequirement } from "../../lib/opentofu-configuration/src/mod.ts";
 
