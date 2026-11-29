@@ -340,10 +340,20 @@ export default function InstallExecution(props: Props) {
   ]));
   const readScope = createMemo(() => ({ id: runId(), review: executionScope() }));
   const ownsRead = (scope: ReturnType<typeof readScope>) => !disposed && readScope() === scope;
+  let authorizedRunScope: ReturnType<typeof readScope> | undefined;
+  let terminalFrame: { scope: ReturnType<typeof readScope>; run: Run } | undefined;
   const [run, { mutate, refetch }] = createResource(runId, async (id) => {
     const scope = readScope();
+    const frameAtStart = terminalFrame;
     const value = await getRun(id, { isCurrent: () => ownsRead(scope) });
     if (value.id !== id || value.capsuleId !== props.capsuleId) throw new Error(t("installStore.recoveryUnverified"));
+    if (ownsRead(scope)) {
+      authorizedRunScope = scope;
+      // An overlapping GET can still return the Plan's earlier approval state.
+      if (terminalFrame?.scope === scope && terminalFrame !== frameAtStart && installRunNeedsFallbackRead(value)) {
+        return terminalFrame.run;
+      }
+    }
     return value;
   });
   // Never `run()` / `run.latest`: both THROW once a load has failed, and the
@@ -410,26 +420,46 @@ export default function InstallExecution(props: Props) {
   });
 
   createEffect(() => {
-    const id = runId();
-    const close = openRunStream(id, {
-      onRun: (next) => {
-        if (next.id !== runId() || next.capsuleId !== props.capsuleId) return;
-        mutate(next);
-        // A failed read's error outlives `mutate`; re-read so the pushed
-        // status shows now rather than at the next fallback read.
-        if (run.error) void refetch();
-      },
+    const scope = readScope();
+    let close: (() => void) | undefined;
+    // A late fallback response cannot reopen a stream after a terminal frame.
+    let stopped = false;
+    const stopStream = () => {
+      stopped = true;
+      close?.();
+    };
+    createEffect(() => {
+      const latest = runLatest();
+      if (stopped || !latest || authorizedRunScope !== scope || !ownsRead(scope)) return;
+      if (!installRunNeedsFallbackRead(latest)) {
+        stopStream();
+        return;
+      }
+      if (close || run.error) return;
+      close = openRunStream(scope.id, {
+        onRun: (next) => {
+          if (stopped || !ownsRead(scope) || next.id !== scope.id || next.capsuleId !== props.capsuleId) return;
+          if (!installRunNeedsFallbackRead(next)) {
+            terminalFrame = { scope, run: next };
+            stopStream();
+          }
+          mutate(next);
+          // A failed read's error outlives `mutate`; re-read so the pushed
+          // status shows now rather than at the next fallback read.
+          if (run.error) void refetch();
+        },
+      });
     });
     const timer = globalThis.setInterval(() => {
       const latest = runLatest();
       // A pending fallback read already has its own deadline. Keep one read
       // in flight so later ticks cannot replace its eventual result/error.
-      if (!run.loading && installRunNeedsFallbackRead(latest)) {
+      if (ownsRead(scope) && !run.loading && installRunNeedsFallbackRead(latest)) {
         void refetch();
       }
     }, 3_000);
     onCleanup(() => {
-      close();
+      stopStream();
       globalThis.clearInterval(timer);
     });
   });

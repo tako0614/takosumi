@@ -323,6 +323,130 @@ async function expectNothingStored(page: Page, ...values: string[]): Promise<voi
 export function registerInstallDetailCases(mode: string, base: (page: Page, provider: boolean) => Promise<BaseFixture>) {
   test.describe("Inline app detail installation", () => {
     test.skip(mode !== "portable", "controlled API fixture; not production evidence");
+    for (const completion of ["initial GET", "terminal frame", "fallback GET"] as const) {
+      test(`install review retires its Run stream on ${completion}`, async ({ page }) => {
+        const f = await detailFixture(page, base);
+        const runPath = `/api/v1/runs/${planId}`;
+        const streamPath = `${runPath}/stream`;
+        const streamRequests: string[] = [];
+        let reads = 0;
+        let complete = completion === "initial GET";
+        const run = (status: "waiting_approval" | "succeeded") => ({
+          id: planId, workspaceId: "ws_alpha", capsuleId: capId, type: "plan",
+          status, summary: { add: 2, change: 0, destroy: 0 }, policyStatus: "pass",
+          createdAt: now, createdBy: "portable-e2e",
+        });
+        await page.addInitScript((path) => {
+          const close = EventSource.prototype.close;
+          EventSource.prototype.close = function () {
+            if (new URL(this.url).pathname === path) {
+              const root = document.documentElement;
+              root.dataset.installStreamCloses = String(Number(root.dataset.installStreamCloses ?? 0) + 1);
+            }
+            close.call(this);
+          };
+        }, streamPath);
+        page.on("request", (request) => {
+          if (new URL(request.url()).pathname === streamPath) streamRequests.push(request.method());
+        });
+        await page.route((url) => url.pathname === runPath, async (route) => {
+          if (++reads === 1 && completion === "fallback GET") {
+            return route.fulfill({ status: 403, json: { error: { code: "forbidden", message: "Fixture refused the first Run read" } } });
+          }
+          return route.fulfill({ json: { run: run(complete ? "succeeded" : "waiting_approval") } });
+        });
+        await page.route((url) => url.pathname === streamPath, (route) => {
+          if (completion === "fallback GET") return route.abort("failed");
+          return route.fulfill({
+            contentType: "text/event-stream",
+            body: `retry: 10\ndata: ${JSON.stringify({ run: run("succeeded") })}\n\n`,
+          });
+        });
+
+        await page.goto(sourceUrl);
+        await openInstallSheet(page);
+        if (completion === "fallback GET") {
+          await expect(planReview(page).getByRole("alert")).toBeVisible();
+          expect(streamRequests).toEqual([]);
+          await expect.poll(() => streamRequests, { timeout: 5_000 }).toEqual(["GET"]);
+          complete = true;
+        }
+        await waitForPlan(page);
+        if (completion === "initial GET") {
+          expect(streamRequests).toEqual([]);
+          expect(reads).toBe(1);
+        } else {
+          await expect(page.locator("html")).toHaveAttribute("data-install-stream-closes", "1", { timeout: 1_000 });
+          expect(streamRequests).toEqual(["GET"]);
+          if (completion === "fallback GET") expect(reads).toBe(3);
+        }
+        expect(f.mutations.some((entry) => /\/(apply|approve)$/u.test(entry))).toBe(false);
+      });
+    }
+
+    test("an earlier Run read cannot restore approval after an install terminal frame", async ({ page }) => {
+      const f = await detailFixture(page, base);
+      const runPath = `/api/v1/runs/${planId}`;
+      const streamPath = `${runPath}/stream`;
+      const fallbackStarted = Promise.withResolvers<void>();
+      const sendTerminal = Promise.withResolvers<void>();
+      const releaseFallback = Promise.withResolvers<void>();
+      const run = {
+        id: planId, workspaceId: "ws_alpha", capsuleId: capId, type: "plan",
+        status: "waiting_approval", summary: { add: 2, change: 0, destroy: 0 }, policyStatus: "pass",
+        createdAt: now, createdBy: "portable-e2e",
+      };
+      let reads = 0;
+      let streams = 0;
+      await page.addInitScript((path) => {
+        const json = Response.prototype.json;
+        Response.prototype.json = async function () {
+          const body = await json.call(this);
+          if (this.url && new URL(this.url).pathname === path && body.run?.summary?.add === 3) {
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+              document.documentElement.dataset.olderInstallRunBodyRead = "true";
+            }));
+          }
+          return body;
+        };
+      }, runPath);
+      await page.route((url) => url.pathname === runPath, async (route) => {
+        if (++reads === 1) return route.fulfill({ json: { run } });
+        fallbackStarted.resolve();
+        await releaseFallback.promise;
+        return route.fulfill({ json: { run: { ...run, summary: { ...run.summary, add: 3 } } } });
+      });
+      await page.route((url) => url.pathname === streamPath, async (route) => {
+        streams++;
+        await sendTerminal.promise;
+        return route.fulfill({
+          contentType: "text/event-stream",
+          body: `retry: 10\ndata: ${JSON.stringify({ run: { ...run, status: "succeeded" } })}\n\n`,
+        });
+      });
+
+      try {
+        await page.goto(sourceUrl);
+        await openInstallSheet(page);
+        const approve = planReview(page).getByRole("button", { name: "Approve this change", exact: true });
+        await expect(approve).toBeVisible();
+        await fallbackStarted.promise;
+        sendTerminal.resolve();
+        const review = await waitForPlan(page);
+        await expect(approve).toHaveCount(0);
+        releaseFallback.resolve();
+        await expect(page.locator("html")).toHaveAttribute("data-older-install-run-body-read", "true");
+        await expect(approve).toHaveCount(0);
+        await expect(review.getByRole("button", { name: "Install", exact: true })).toBeVisible();
+        expect(reads).toBe(2);
+        expect(streams).toBe(1);
+        expect(f.mutations.some((entry) => /\/(apply|approve)$/u.test(entry))).toBe(false);
+      } finally {
+        sendTerminal.resolve();
+        releaseFallback.resolve();
+      }
+    });
+
     for (const entry of ["Git", "Store", "Git with a refused replay"] as const) {
       test(`reopening the same ${entry} install after a lost creation response resumes the original attempt`, async ({ page }) => {
         const originalStoreModule = "deploy/original";
