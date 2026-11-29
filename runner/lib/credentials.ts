@@ -26,6 +26,7 @@ import type {
   RunWorkspace,
   CommandContext,
   ProviderCredentialFile,
+  SourceCredentialFile,
   SourceCredentials,
   PreparedProviderCredentialFiles,
   RenewableCredentialProjection,
@@ -33,7 +34,7 @@ import type {
   RunCredentialRefreshUpdate,
   CredentialRefreshSessionMetadata,
 } from "./types.ts";
-import { BASE_COMMAND_ENV_NAMES } from "./constants.ts";
+import { BASE_COMMAND_ENV_NAMES, SOURCE_CREDENTIAL_ENV_NAMES } from "./constants.ts";
 import { enterSensitiveFilePhase } from "./source_build_phase_gate.ts";
 import { createPhaseHome, type PhaseHome } from "./phase_home.ts";
 import {
@@ -47,7 +48,6 @@ import {
   assertSafeCredentialFileName,
   assertSafeCredentialFileMode,
 } from "./policy.ts";
-import { parseSourceCredentials } from "./source_sync.ts";
 import {
   runtimeInputRedactionValues,
   runtimeInputsFromRequest,
@@ -78,6 +78,41 @@ type RenewableCredentialIdentity = Omit<RenewableCredentialProjection, "initialV
 const activeCredentialRefreshSessions = new Map<string, CredentialRefreshSession>();
 const activeRunRedactionValues = new Map<string, string[]>();
 const activePrivateRunFileRefreshSessions = new Map<string, PrivateRunFileRefreshSession>();
+
+export function parseSourceCredentials(request: unknown): SourceCredentials {
+  const credentials = recordField(request, "credentials");
+  if (!isRecord(credentials)) return { env: {}, files: [] };
+  const env: Record<string, string> = {};
+  const rawEnv = recordField(credentials, "env");
+  if (isRecord(rawEnv)) {
+    for (const [name, value] of Object.entries(rawEnv)) {
+      if (typeof value === "string" && SOURCE_CREDENTIAL_ENV_NAMES.has(name)) {
+        env[name] = value;
+      }
+    }
+  }
+  const files: SourceCredentialFile[] = [];
+  const rawFiles = recordField(credentials, "files");
+  if (Array.isArray(rawFiles)) {
+    for (const entry of rawFiles) {
+      if (!isRecord(entry)) continue;
+      const path = stringField(entry, "path");
+      const content = entry.content;
+      const mode = entry.mode;
+      if (
+        typeof path !== "string" ||
+        typeof content !== "string" ||
+        typeof mode !== "number"
+      ) {
+        throw new Error("source_sync credential file is malformed");
+      }
+      assertSafeCredentialFileName(path);
+      assertSafeCredentialFileMode(mode);
+      files.push({ path, mode: Math.floor(mode), content });
+    }
+  }
+  return { env, files };
+}
 
 async function stableCredentialManifestDigest(value: unknown): Promise<string> {
   return await digestBytes(new TextEncoder().encode(stableCredentialJson(value)));
