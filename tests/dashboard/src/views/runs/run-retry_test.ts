@@ -11,6 +11,10 @@ import {
   type RetryPlanApi,
 } from "../../../../../dashboard/src/lib/run-retry.ts";
 import type { Capsule, Run } from "../../../../../dashboard/src/lib/control-api.ts";
+import {
+  clearSharedAuthSessionPreflight,
+  probeInitialSharedAuthSession,
+} from "../../../../../dashboard/src/lib/shared-auth-session-preflight.ts";
 
 function recorder(runs: Readonly<Record<string, Run>> = {}) {
   const calls: string[] = [];
@@ -216,6 +220,50 @@ describe("retryPlanForRun", () => {
     expect(await retryPlanForRun(run({ planRunId: "run_plan_failed" }), capsule(), api, () => false)).toBeUndefined();
     expect(calls).toEqual(["read run_plan_failed"]);
   });
+
+  test.each([
+    ["removal", run({ type: "destroy_plan" }), capsule(), "destroy-plan", undefined],
+    ["first install", run({ type: "plan", baseStateGeneration: 0, sourceSnapshotId: "snap_initial", compatibilityReportId: "rep_initial" }),
+      capsule({ currentStateGeneration: 0, currentStateVersionId: undefined, status: "pending", compatibilityReportId: "rep_initial" }),
+      "plan", '{"compatibilityReportId":"rep_initial"}'],
+    ["tracked update", run({ type: "plan", origin: { kind: "update" } }), capsule(), "plan", "{}"],
+  ] as const)(
+    "a %s retry checks its view after the Hosted session probe",
+    async (_kind, prior, target, action, body) => {
+      const realFetch = globalThis.fetch;
+      const healthPath = "/auth/oidc/session";
+      const planPath = `/api/v1/capsules/cap_a/${action}`;
+      const calls: string[] = [];
+      let current = true;
+      let leaveDuringProbe = false;
+      globalThis.fetch = (async (input, init) => {
+        const path = String(input);
+        calls.push(`${init?.method ?? "GET"} ${path}`);
+        if (path === healthPath) {
+          if (leaveDuringProbe) current = false;
+          return Response.json({ authenticated: true });
+        }
+        expect(path).toBe(planPath);
+        expect(init?.body).toBe(body);
+        return Response.json({ run: { id: "plan_new" } }, { status: 201 });
+      }) as typeof fetch;
+      try {
+        await probeInitialSharedAuthSession();
+        calls.length = 0;
+        const api = defaultRetryPlanApi();
+        await expect(retryPlanForRun(prior, target, api, () => current)).resolves.toBe("plan_new");
+        expect(calls).toEqual([`GET ${healthPath}`, `POST ${planPath}`]);
+        calls.length = 0;
+        leaveDuringProbe = true;
+        await expect(retryPlanForRun(prior, target, api, () => current))
+          .rejects.toMatchObject({ name: "AbortError" });
+        expect(calls).toEqual([`GET ${healthPath}`]);
+      } finally {
+        globalThis.fetch = realFetch;
+        clearSharedAuthSessionPreflight();
+      }
+    },
+  );
 
   test.each(["apply", "destroy_apply"] as const)(
     "an indeterminate %s cannot start a replacement Plan",

@@ -57,10 +57,10 @@ export type RetryChange =
 
 export interface RetryPlanApi {
   readonly getRun: typeof getRun;
-  readonly destroyPlanCapsule: (capsuleId: string) => Promise<unknown>;
+  readonly destroyPlanCapsule: typeof destroyPlanCapsule;
   readonly planCapsule: (
     capsuleId: string,
-    options: { readonly compatibilityReportId: string },
+    options: { readonly compatibilityReportId: string; readonly isCurrent?: () => boolean },
   ) => Promise<unknown>;
   /** Plans a version change to `ref`; resolves to the new Plan's id. */
   readonly planRevision: (capsuleId: string, ref: string, isCurrent?: () => boolean) => Promise<string | undefined>;
@@ -70,14 +70,14 @@ export interface RetryPlanApi {
     currentStateVersionId?: string,
   ) => Promise<unknown>;
   /** Plans the app's tracked ref as configured. */
-  readonly planTracked: (capsuleId: string) => Promise<unknown>;
+  readonly planTracked: (capsuleId: string, isCurrent?: () => boolean) => Promise<unknown>;
 }
 
 const STANDARD_REQUESTS = {
   getRun,
   destroyPlanCapsule,
   planCapsule,
-  planTracked: (capsuleId) => planCapsule(capsuleId),
+  planTracked: (capsuleId, isCurrent) => planCapsule(capsuleId, { isCurrent }),
 } satisfies Omit<RetryPlanApi, "planRevision" | "planRollback">;
 
 function isRemoval(type: Run["type"]): boolean {
@@ -154,13 +154,13 @@ export async function retryPlanForRun(
   const capsuleId = capsule.id;
   switch (change.kind) {
     case "removal":
-      return extractRunId(await api.destroyPlanCapsule(capsuleId));
+      return extractRunId(await api.destroyPlanCapsule(capsuleId, { isCurrent }));
     case "initial":
-      return extractRunId(await api.planCapsule(capsuleId, { compatibilityReportId: change.compatibilityReportId }));
+      return extractRunId(await api.planCapsule(capsuleId, { compatibilityReportId: change.compatibilityReportId, isCurrent }));
     case "revision":
       return await api.planRevision(capsuleId, change.ref, isCurrent);
     case "update":
-      return extractRunId(await api.planTracked(capsuleId));
+      return extractRunId(await api.planTracked(capsuleId, isCurrent));
     case "rollback":
     case "installed":
       return extractRunId(await api.planRollback(change.stateVersionId, isCurrent, capsule.currentStateVersionId));
