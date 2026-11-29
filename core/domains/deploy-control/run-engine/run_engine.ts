@@ -252,6 +252,8 @@ import {
   type OpenTofuControlStore,
   withoutPendingAutoApply,
   type PlanRunInputs,
+  type PreparePlanRunInput,
+  type PreparePlanRunResult,
   planRunExecutionInputsDigestMaterial,
 } from "../store.ts";
 import {
@@ -2735,7 +2737,7 @@ export class RunEngine {
       ? { automatic: true, ...(appOwnership !== undefined && context.actor
         ? { authorizationAccountId: context.actor } : {}) }
       : {};
-    let planRun: PlanRun = {
+    const candidate: PlanRun = {
       id: planRunId,
       workspaceId,
       createdBy: context.actor ?? "system",
@@ -2820,8 +2822,8 @@ export class RunEngine {
       const latestCapsule = await this.#requireCapsule(capsule.id);
       assertCapsulePlanStateAuthority(latestCapsule, outerAuthority);
     }
-    const preparation = {
-      run: planRun,
+    const prepared = await this.#persistOrAdoptPlanRun({
+      run: candidate,
       inputs: storedPlanRunInputs,
       ...(internal.sourceSyncPlan ? { sourceSyncPlan: internal.sourceSyncPlan } : {}),
       ...(expectedWorkspaceManagementAuthority
@@ -2830,49 +2832,8 @@ export class RunEngine {
       ...(internal.expectedCapsulePlanAuthority
         ? { expectedCapsulePlanAuthority: internal.expectedCapsulePlanAuthority }
         : {}),
-    };
-    let prepared;
-    try {
-      onPlanSaveStarted?.(planRun.id);
-      prepared = await this.#store.preparePlanRun(preparation);
-    } catch (error) {
-      if (error instanceof CapsulePlanCreationFenceConflictError) {
-        throw new OpenTofuControllerError(
-          "failed_precondition",
-          "The Capsule configuration changed before its Plan could be persisted.",
-          { reason: "capsule_configuration_identity_conflict" },
-        );
-      }
-      if (error instanceof WorkspaceManagementAdmissionConflictError) {
-        throw workspaceManagementAdmissionConflictError();
-      }
-      if (error instanceof PlanRunPreparationConflictError ||
-          !internal.autoApplyRequested || planRun.status !== "queued" ||
-          expectedWorkspaceManagementAuthority === undefined) throw error;
-      // An automatic Plan can already be durable when its save reply is lost.
-      // Read only the original id and preparation, then use the existing
-      // queued redispatch path. Never retry the write or infer success from
-      // an absent, changed, or differently authorized record.
-      const observed = await Promise.all([
-        this.#store.getPlanRun(planRun.id),
-        this.#store.getPlanRunInputs(planRun.id),
-        this.#store.getRunManagementAuthority({
-          id: planRun.id, workspaceId, kind: "plan",
-        }),
-      ]).catch(() => undefined);
-      if (!observed) throw error;
-      const [storedRun, storedInputs, storedAuthority] = observed;
-      if (!planRunPreparationExactlyMatches(storedRun, storedInputs, preparation) ||
-          stableStringify(storedRun) !== stableStringify(planRun) ||
-          stableStringify(storedAuthority) !== stableStringify(expectedWorkspaceManagementAuthority)) throw error;
-      if (internal.sourceSyncPlan) {
-        const witness = await this.#store.getSourceSyncPlanPreparation(planRun.id);
-        if (witness?.executionInputsDigest !== planRun.executionInputsDigest ||
-            stableStringify(witness?.admission) !== stableStringify(internal.sourceSyncPlan)) throw error;
-      }
-      prepared = { status: "existing" as const, run: storedRun };
-    }
-    planRun = prepared.run;
+    }, onPlanSaveStarted);
+    const planRun = prepared.run;
     if (prepared.status === "created") {
       await this.#recordActivity({
         workspaceId: planRun.workspaceId,
@@ -2905,6 +2866,58 @@ export class RunEngine {
       await this.#notifyPlanQueued(planRun);
     }
     return { planRun, profile };
+  }
+
+  /** Persist once, and reconcile an ambiguous automatic save by exact readback. */
+  async #persistOrAdoptPlanRun(
+    preparation: PreparePlanRunInput,
+    onPlanSaveStarted: ((planRunId: string) => void) | undefined,
+  ): Promise<PreparePlanRunResult> {
+    const {
+      run: planRun,
+      sourceSyncPlan,
+      expectedWorkspaceManagementAuthority,
+    } = preparation;
+    try {
+      onPlanSaveStarted?.(planRun.id);
+      return await this.#store.preparePlanRun(preparation);
+    } catch (error) {
+      if (error instanceof CapsulePlanCreationFenceConflictError) {
+        throw new OpenTofuControllerError(
+          "failed_precondition",
+          "The Capsule configuration changed before its Plan could be persisted.",
+          { reason: "capsule_configuration_identity_conflict" },
+        );
+      }
+      if (error instanceof WorkspaceManagementAdmissionConflictError) {
+        throw workspaceManagementAdmissionConflictError();
+      }
+      if (error instanceof PlanRunPreparationConflictError ||
+          !planRun.autoApplyRequested || planRun.status !== "queued" ||
+          expectedWorkspaceManagementAuthority === undefined) throw error;
+      // An automatic Plan can already be durable when its save reply is lost.
+      // Read only the original id and preparation, then use the existing
+      // queued redispatch path. Never retry the write or infer success from
+      // an absent, changed, or differently authorized record.
+      const observed = await Promise.all([
+        this.#store.getPlanRun(planRun.id),
+        this.#store.getPlanRunInputs(planRun.id),
+        this.#store.getRunManagementAuthority({
+          id: planRun.id, workspaceId: planRun.workspaceId, kind: "plan",
+        }),
+      ]).catch(() => undefined);
+      if (!observed) throw error;
+      const [storedRun, storedInputs, storedAuthority] = observed;
+      if (!planRunPreparationExactlyMatches(storedRun, storedInputs, preparation) ||
+          stableStringify(storedRun) !== stableStringify(planRun) ||
+          stableStringify(storedAuthority) !== stableStringify(expectedWorkspaceManagementAuthority)) throw error;
+      if (sourceSyncPlan) {
+        const witness = await this.#store.getSourceSyncPlanPreparation(planRun.id);
+        if (witness?.executionInputsDigest !== planRun.executionInputsDigest ||
+            stableStringify(witness?.admission) !== stableStringify(sourceSyncPlan)) throw error;
+      }
+      return { status: "existing", run: storedRun };
+    }
   }
 
   /**
