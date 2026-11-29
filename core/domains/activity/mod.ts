@@ -24,11 +24,9 @@ import {
   ACTIVITY_WORKSPACE_BATCH_LIMIT,
   boundedActivityWorkspaceIds,
   clampActivityLimit,
-} from "../deploy-control/store.ts";
-import type {
-  ActivityLedgerPageInput,
-  OpenTofuControlStore,
-} from "../deploy-control/store.ts";
+  type ActivityLedgerPageInput,
+} from "./ledger_policy.ts";
+import type { OpenTofuControlStore } from "../deploy-control/store.ts";
 import { log } from "../../shared/log.ts";
 import { redactRecord } from "../../shared/redaction.ts";
 
@@ -47,7 +45,7 @@ export interface RecordActivityContext {
 }
 
 export interface ActivityServiceDependencies {
-  readonly store: OpenTofuControlStore;
+  readonly store: ActivityServiceStore;
   /**
    * Called after an event is stored. It must not throw or block; the host
    * uses it to start the immediate delivery of a notified event (TASK-0119).
@@ -99,8 +97,19 @@ export const NOOP_ACTIVITY_RECORDER: ActivityRecorder = {
   record: () => Promise.resolve(undefined),
 };
 
+type ActivityServiceStore = Pick<
+  OpenTofuControlStore,
+  | "putActivityEvent"
+  | "listActivityEvents"
+  | "listActivityEventsForWorkspaces"
+  | "getActivityEvent"
+  | "listActivityEventsAfter"
+  | "listActivityEventsForWorkspacesPage"
+  | "listActivityEventsForTargetPage"
+>;
+
 export class ActivityService implements ActivityLedger {
-  readonly #store: OpenTofuControlStore;
+  readonly #store: ActivityServiceStore;
   readonly #onRecorded:
     | ((event: ActivityEvent, context?: RecordActivityContext) => void)
     | undefined;
