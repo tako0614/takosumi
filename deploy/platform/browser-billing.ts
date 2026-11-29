@@ -60,6 +60,9 @@ const billingViewText = {
     unconfirmed: "Could not confirm the billing view",
     check: "Return to billing to check the current view.",
     returnToBilling: "Return to billing",
+    signInRequired: "Sign in to open billing",
+    signInPrompt: "Sign in to return to billing for this Workspace.",
+    signIn: "Sign in",
   },
   ja: {
     title: "請求画面へ進む",
@@ -68,6 +71,9 @@ const billingViewText = {
     unconfirmed: "請求画面の準備状況を確認できませんでした",
     check: "請求画面に戻って、現在の状態を確認してください。",
     returnToBilling: "請求画面に戻る",
+    signInRequired: "請求画面を開くにはサインインしてください",
+    signInPrompt: "サインインすると、このワークスペースの請求画面に戻ります。",
+    signIn: "サインイン",
   },
 };
 type BillingLanguage = keyof typeof billingViewText;
@@ -120,12 +126,19 @@ function viewNavigationConfirmation(result: Response, locale: BillingLanguage): 
   });
 }
 
-function viewNavigationRecovery(workspaceId: string, locale: BillingLanguage): Response {
-  const href = `${basePath}?workspaceId=${encodeURIComponent(workspaceId)}&amp;lang=${locale}`;
+function viewNavigationRecovery(workspaceId: string, locale: BillingLanguage, status: 200 | 401 | 503): Response {
+  const returnPath = `${basePath}?workspaceId=${encodeURIComponent(workspaceId)}&lang=${locale}`;
+  const requiresSignIn = status === 401;
+  const href = requiresSignIn
+    ? `/auth/oidc/login?return=${encodeURIComponent(`${returnPath}&resume=1`)}`
+    : returnPath.replaceAll("&", "&amp;");
   const text = billingViewText[locale];
-  const html = `<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>${text.unconfirmed}</title><main><h1>${text.unconfirmed}</h1><p>${text.check}</p><a href="${href}">${text.returnToBilling}</a></main></html>`;
+  const title = requiresSignIn ? text.signInRequired : status === 200 ? text.title : text.unconfirmed;
+  const prompt = requiresSignIn ? text.signInPrompt : text.check;
+  const label = requiresSignIn ? text.signIn : text.returnToBilling;
+  const html = `<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>${title}</title><main><h1>${title}</h1><p>${prompt}</p><a href="${href}">${label}</a></main></html>`;
   return new Response(html, {
-    status: 503,
+    status,
     headers: {
       "content-type": "text/html; charset=utf-8",
       "content-language": locale,
@@ -233,21 +246,32 @@ export async function handlePlatformBrowserBillingRequest(
   }
   const origin = headers.get("origin");
   const site = headers.get("sec-fetch-site");
-  if ((origin !== null && origin !== url.origin) ||
-    (method === "POST" && origin !== url.origin) ||
-    (site !== null && site !== "same-origin" && site !== "none")) {
+  const foreignOrigin = origin !== null && origin !== url.origin;
+  const foreignSite = site !== null && site !== "same-origin" && site !== "none";
+  const query = url.searchParams;
+  const language = query.get("lang");
+  const selectedWorkspace = query.get("workspaceId");
+  const acceptsHtml = headers.get("accept")?.split(",").some((type) => type.trim() === "text/html");
+  // An OIDC redirect chain may still be cross-site after the local callback.
+  // Only this data-free landing is available there. The link starts a fresh
+  // same-origin GET subject to the ordinary billing and RP checks.
+  if (baseView && method === "GET" && acceptsHtml && !signal.aborted &&
+    !foreignOrigin && (!foreignSite || site === "cross-site") &&
+    headers.get("sec-fetch-mode") === "navigate" && headers.get("sec-fetch-dest") === "document" &&
+    query.size === 3 && query.get("resume") === "1" && exactViewWorkspace(selectedWorkspace) &&
+    (language === "en" || language === "ja")) {
+    return viewNavigationRecovery(selectedWorkspace, language, 200);
+  }
+  if (foreignOrigin || (method === "POST" && origin !== url.origin) || foreignSite) {
     return response(403, "csrf_failed");
   }
-  const query = url.searchParams;
   const allowedQuery = method === "GET" ? ["workspaceId", "format"] : ["workspaceId"];
   if (baseView) allowedQuery.push("lang");
-  const language = query.get("lang");
   if ([...query.keys()].some((key) => !allowedQuery.includes(key) || query.getAll(key).length !== 1) ||
     (query.has("format") && query.get("format") !== "json") ||
     (language !== null && language !== "en" && language !== "ja")) {
     return response(400, "invalid_billing_request");
   }
-  const selectedWorkspace = query.get("workspaceId");
   if ((selectedWorkspace !== null && !safeWorkspace.test(selectedWorkspace)) ||
     (method === "GET" && selectedWorkspace === null) ||
     (method === "POST" && url.pathname === basePath && !exactViewWorkspace(selectedWorkspace))) {
@@ -284,6 +308,15 @@ export async function handlePlatformBrowserBillingRequest(
     }
   }
 
+  const acceptLanguage = baseView ? language ?? headers.get("accept-language") : null;
+  const recoveryWorkspace = baseView &&
+    (method === "GET" ? !query.has("format") : contentType === "application/x-www-form-urlencoded") &&
+    acceptsHtml &&
+    exactViewWorkspace(selectedWorkspace) ? selectedWorkspace : undefined;
+  const signInRequired = () => recoveryWorkspace === undefined
+    ? response(401, "unauthenticated")
+    : viewNavigationRecovery(recoveryWorkspace, billingLanguageFromHeader(acceptLanguage), 401);
+
   const privateHeaders = new Headers();
   for (const name of ["cookie", "origin", "sec-fetch-site", "accept", ...(method === "POST" ? ["content-type"] : [])]) {
     const value = headers.get(name);
@@ -298,7 +331,7 @@ export async function handlePlatformBrowserBillingRequest(
       method, headers: privateHeaders, redirect: "manual",
     }), capturedEnv, billingTrace));
   if (signal.aborted) return response(400, "invalid_billing_request");
-  if (identity?.kind === "unauthenticated") return response(401, "unauthenticated");
+  if (identity?.kind === "unauthenticated") return signInRequired();
   if (identity?.kind !== "authenticated") {
     return failed("auth-unavailable", response(503, "billing_unavailable"));
   }
@@ -308,15 +341,10 @@ export async function handlePlatformBrowserBillingRequest(
     dashboardUrl.search = url.search.slice(1).split("&")
       .filter((field) => !new URLSearchParams(field).has("lang")).join("&");
   }
-  const acceptLanguage = baseView ? language ?? headers.get("accept-language") : null;
   if (acceptLanguage !== null) privateHeaders.set("accept-language", acceptLanguage);
-  const recoveryWorkspace = baseView &&
-    (method === "GET" ? !query.has("format") : contentType === "application/x-www-form-urlencoded") &&
-    headers.get("accept")?.split(",").some((type) => type.trim() === "text/html") &&
-    exactViewWorkspace(selectedWorkspace) ? selectedWorkspace : undefined;
   const dispatchUnavailable = () => recoveryWorkspace === undefined
     ? response(503, "billing_unavailable")
-    : viewNavigationRecovery(recoveryWorkspace, billingLanguageFromHeader(acceptLanguage));
+    : viewNavigationRecovery(recoveryWorkspace, billingLanguageFromHeader(acceptLanguage), 503);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const dispatchDeadline = Symbol();
   let awaitingDispatch = false;
@@ -335,6 +363,12 @@ export async function handlePlatformBrowserBillingRequest(
     awaitingDispatch = false;
     if (!(result instanceof Response)) {
       return failed("dispatch-nonresponse", dispatchUnavailable());
+    }
+    if (result.status === 401 && recoveryWorkspace !== undefined) {
+      // The selected Hosted view rechecks the RP after the gateway. Its
+      // unauthenticated response has no browser session headers to forward.
+      void result.body?.cancel().catch(() => undefined);
+      return signInRequired();
     }
     let selectedResult = result;
     if (baseView && method === "POST" && result.status === 303) {
