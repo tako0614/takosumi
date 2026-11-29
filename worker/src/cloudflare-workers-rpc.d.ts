@@ -3,10 +3,13 @@
  *
  * The Worker typecheck intentionally does not load the global
  * `@cloudflare/workers-types` package. Keep this declaration limited to the
- * runtime-owned base class that the named Service Binding entrypoint needs
- * and the per-invocation `waitUntil`.
+ * runtime-owned base classes for private RPC and the per-invocation
+ * `waitUntil`.
  */
 declare module "cloudflare:workers" {
+  export class DurableObject<Env = unknown> {
+    constructor(ctx: unknown, env: Env);
+  }
   export abstract class WorkerEntrypoint<Env = unknown> {
     protected readonly env: Env;
   }
