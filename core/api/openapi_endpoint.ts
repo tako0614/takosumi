@@ -1,4 +1,4 @@
-import type { ApiEndpoint } from "./route_families.ts";
+import type { ApiEndpoint } from "./api_endpoint.ts";
 
 /**
  * Endpoint inventory for the `openapi` family (the self-describing

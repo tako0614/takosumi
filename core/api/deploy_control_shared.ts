@@ -12,7 +12,7 @@
 
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import type { ApiEndpoint, ApiEndpointMethod } from "./route_families.ts";
+import type { ApiEndpoint, ApiEndpointMethod } from "./api_endpoint.ts";
 import { DEPLOY_CONTROL_ERROR_HTTP_STATUS_BY_CODE } from "@takosumi/internal/deploy-control-api";
 import type {
   ConnectionScopeHints,

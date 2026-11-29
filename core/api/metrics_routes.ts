@@ -7,7 +7,7 @@ import {
 } from "../domains/observability/types.ts";
 import { apiError, registerApiErrorHandler } from "./errors.ts";
 import { constantTimeEqualsString } from "../shared/constant_time.ts";
-import type { ApiEndpoint } from "./route_families.ts";
+import type { ApiEndpoint } from "./api_endpoint.ts";
 
 export const TAKOSUMI_METRICS_PATH = "/metrics" as const;
 export const PROMETHEUS_CONTENT_TYPE =
