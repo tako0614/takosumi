@@ -50,11 +50,9 @@ import type {
   PlanResourceChange,
   PlanRun,
   PlanRunResponse,
-  PublicPlanRun,
   PlanRunSummary,
   PolicyDecision,
   PolicyConfig,
-  RunApproval,
   RunnerProfile,
   RunnerStateLockEvidence,
   RunDiagnostic,
@@ -68,7 +66,6 @@ import type {
 import type {
   Capsule,
   CapsuleAdoptedSourceRevision,
-  PublicCapsule,
 } from "takosumi-contract/capsules";
 import type {
   CredentialRecipe,
@@ -94,6 +91,7 @@ import type {
   SourcesService,
 } from "../sources/mod.ts";
 import { evaluateSourceUrl } from "../sources/url-policy.ts";
+import { publicCapsule, publicPlanRun, redactRunApproval } from "./projection.ts";
 import type {
   CapsuleCompatibilityReport,
   CapsuleCompatibilityReportResponse,
@@ -238,9 +236,6 @@ import type {
   ShowbackRater,
 } from "takosumi-contract/billing";
 import {
-  redactString,
-} from "takosumi-contract/redaction";
-import {
   canonicalProviderSource,
   isOpenTofuBuiltinProviderSource,
 } from "takosumi-contract/provider-env-rules";
@@ -330,6 +325,7 @@ export {
   resolveEnabledRunnerProfiles,
 } from "./runner_profiles.ts";
 export { providerMatches } from "./policy.ts";
+export { publicCapsule, publicPlanRun, redactRunApproval } from "./projection.ts";
 export {
   applyExpectedGuardFromPlanRun,
   assertStateGenerationMatches,
@@ -339,39 +335,6 @@ export type { PlanRunInternalContext, RestoreRunLifecycleEvent } from "./run-eng
 export { mergeJsonVariableDefaults, snapshotModuleSource } from "./validation.ts";
 export { moduleDispatchFromInputs } from "./run-engine/run_engine.ts";
 export { runEnvironmentFailedRun, withRunEnvironmentEvidence } from "./run_env_resolver.ts";
-
-export function publicCapsule(capsule: Capsule): PublicCapsule {
-  const {
-    scopeRef: _scopeRef,
-    delegateCapsuleId: _delegateCapsuleId,
-    ownerAccountId: _ownerAccountId,
-    ownershipEpoch: _ownershipEpoch,
-    managementState: _managementState,
-    managementEpoch: _managementEpoch,
-    storageRoot: _storageRoot,
-    currentOutputId: _currentOutputId,
-    autoUpdateAttemptSourceSnapshotId: _autoUpdateAttemptSourceSnapshotId,
-    autoUpdateAttemptPlanRunId: _autoUpdateAttemptPlanRunId,
-    autoUpdateRevision: _autoUpdateRevision,
-    installingPrincipalId: _installingPrincipalId,
-    uninstall,
-    ...publicRecord
-  } = capsule;
-  if (!uninstall) return publicRecord;
-  const { requester: _requester, ...publicUninstall } = uninstall;
-  return { ...publicRecord, uninstall: publicUninstall };
-}
-
-export function publicPlanRun(planRun: PlanRun): PublicPlanRun {
-  const {
-    executionInputsDigest: _executionInputsDigest,
-    rollbackInstallConfig: _rollbackInstallConfig,
-    providerLockArtifact: _providerLockArtifact,
-    pendingAutoApplyRunId: _pendingAutoApplyRunId,
-    ...publicRecord
-  } = planRun;
-  return publicRecord;
-}
 
 /**
  * Minted provider credential env/file material threaded onto the runner dispatch
@@ -2761,16 +2724,6 @@ export function auditEvent(
     at,
     ...(actor ? { actor } : {}),
     ...(data ? { data } : {}),
-  };
-}
-
-export function redactRunApproval(
-  approval: RunApproval | undefined,
-): RunApproval | undefined {
-  if (!approval) return undefined;
-  return {
-    ...approval,
-    ...(approval.reason ? { reason: redactString(approval.reason) } : {}),
   };
 }
 
