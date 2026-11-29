@@ -354,7 +354,7 @@ export default function InstallExecution(props: Props) {
   const [run, { mutate, refetch }] = createResource(runId, async (id) => {
     const scope = readScope();
     const frameAtStart = terminalFrame;
-    const value = await getRun(id, { isCurrent: () => ownsRead(scope) });
+    const value = await getRun(id, { cache: "no-store", isCurrent: () => ownsRead(scope) });
     if (value.id !== id || value.capsuleId !== props.capsuleId) throw new Error(t("installStore.recoveryUnverified"));
     if (ownsRead(scope)) {
       authorizedRunScope = scope;

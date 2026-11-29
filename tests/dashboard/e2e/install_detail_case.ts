@@ -447,8 +447,9 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       }
     });
 
-    for (const denied of [403, 404] as const) {
-      test(`install review retires its evidence when the Run returns ${denied}`, async ({ page }) => {
+    for (const [denied, heldBody] of [[403, false], [404, false], [404, true]] as const) {
+      test(`install review retires its evidence when the Run returns ${denied}${heldBody ? " with a stalled body" : ""}`, async ({ page }) => {
+        if (heldBody) await page.clock.install();
         const f = await detailFixture(page, base);
         const runPath = `/api/v1/runs/${planId}`;
         const streamPath = `${runPath}/stream`;
@@ -465,7 +466,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
           requiresApproval: true, summary: { add: 2, change: 1, destroy: 0 }, policyStatus: "pass",
           createdAt: now, createdBy: "portable-e2e",
         };
-        await page.addInitScript(({ runPath, streamPath }) => {
+        await page.addInitScript(({ runPath, streamPath, denied, heldBody }) => {
           const close = EventSource.prototype.close;
           EventSource.prototype.close = function () {
             if (new URL(this.url).pathname === streamPath) {
@@ -476,6 +477,10 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
           };
           const json = Response.prototype.json;
           Response.prototype.json = async function () {
+            if (heldBody && this.status === denied && this.url && new URL(this.url).pathname === runPath) {
+              document.documentElement.dataset.installRunRefusalHeaders = String(this.status);
+              return await new Promise(() => {});
+            }
             const body = await json.call(this);
             if (this.url && new URL(this.url).pathname === runPath && this.status === 503) {
               requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -484,7 +489,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
             }
             return body;
           };
-        }, { runPath, streamPath });
+        }, { runPath, streamPath, denied, heldBody });
         await page.route((url) => url.pathname === runPath, async (route) => {
           reads++;
           if (phase === "denied") return route.fulfill({ status: denied, json: { error: { code: "fixture_run_denied" } } });
@@ -543,6 +548,10 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
 
           phase = "denied";
           if (denied === 404) await returnToTab();
+          if (heldBody) {
+            await expect(page.locator("html")).toHaveAttribute("data-install-run-refusal-headers", String(denied));
+            await page.clock.fastForward(30_000);
+          }
           await expect(review.getByRole("alert")).toBeVisible();
           await expect(action).toHaveCount(0);
           await expect(planDetails).toHaveCount(0);
