@@ -38,11 +38,14 @@ import { OpenTofuControllerError } from "../deploy-control/errors.ts";
 import { WorkspaceManagementAdmissionConflictError, type WorkspaceManagementAuthority } from "../deploy-control/store.ts";
 import type {
   InterfaceListFilter,
-  InterfaceRuntimeConsumer,
   InterfaceStores,
   InterfaceWriteGuard,
 } from "./stores.ts";
-import { bindingServesRuntimeConsumer, isAppOwnRecord } from "./stores.ts";
+import {
+  bindingServesRuntimeConsumer,
+  isAppOwnRecord,
+  type InterfaceRuntimeConsumer,
+} from "./runtime_consumer_policy.ts";
 import type { Page, PageParams } from "takosumi-contract/pagination";
 import {
   canonicalInterfaceOAuth2ResourceUri,
