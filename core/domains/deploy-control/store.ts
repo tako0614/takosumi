@@ -74,6 +74,8 @@ import {
   applyRunRuntimeSecretRetirementPending,
   applyRunRunnerUsagePending,
 } from "./run_finalization.ts";
+import { runTimestampValue, storedRunRecordTimestamp } from "./run_timestamp.ts";
+export { storedRunRecordTimestamp } from "./run_timestamp.ts";
 export {
   APPLY_BILLING_CAPTURE_PENDING_EVENT,
   APPLY_BILLING_CAPTURE_COMPLETED_EVENT,
@@ -9927,21 +9929,6 @@ export function runtimeSecretRetirementDispatchAttempt(
       },
     ],
   };
-}
-
-export function storedRunRecordTimestamp(row: StoredRunRecord): number {
-  return runTimestampValue(row.createdAt) ?? 0;
-}
-
-function runTimestampValue(
-  value: number | string | undefined,
-): number | undefined {
-  if (typeof value === "number") return value;
-  if (value === undefined) return undefined;
-  const numeric = Number(value);
-  if (Number.isFinite(numeric)) return numeric;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
 }
 
 function isDispatchableOpenTofuRunRecord(row: StoredRunRecord): boolean {
