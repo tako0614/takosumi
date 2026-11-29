@@ -38,9 +38,10 @@ takosumi apps install --git https://git.example.com/team/app.git \
 ```
 
 Omitting `--idempotency-key` generates a key. Retain the printed key together with the selected target, account, Git URL, ref, path, names, and environment.
-The CLI reports acceptance after it receives a valid install attempt ID and phase. If the server redirects, the connection drops, or the response fails to confirm an attempt, rerun the command with the same account, target, request, and printed `--idempotency-key`.
+The CLI reports acceptance after it receives a valid install attempt ID and phase. If the server redirects, the connection drops, the response fails to confirm an attempt, or the CLI receives HTTP 408, 429, or 5xx, rerun the command with the same account, target, request, and printed `--idempotency-key`.
+The CLI waits up to 120 seconds for the response, including its body and any legacy fallback. Use `--timeout-ms <1..120000>` to shorten that wait. The deadline ends the CLI's wait and leaves any accepted server-side attempt in place.
 With `--idempotency-key=initial=app=01`, the entire value is the attempt key.
-Existing legacy compatibility remains: with `--workspace`, a recognized route-missing 404 triggers a POST with the same key and request to the old Workspace route.
+With `--workspace`, a complete, recognized route-missing 404 triggers a POST with the same key and request to the old Workspace route.
 Before sending to a legacy Workspace, the CLI writes `kind: "install_attempt_legacy_workspace"` and `workspaceId` to stderr. To recover that attempt, replace `--workspace` with `--resume-legacy-workspace <workspaceId>` and use the same printed `--idempotency-key`. This sends the request directly to that Workspace after a server upgrade as well. If an earlier CLI invocation left the route unclear, inspect the apps and install attempts before rerunning the command.
 Omit `--workspace` when retrying an attempt sent to the app route. The same route, key, and request return the saved attempt. Changing the request with the same route and key returns 409.
 An expired attempt is not replaced by a new one under the same key. Inspect the original attempt and current state before starting with a new key.

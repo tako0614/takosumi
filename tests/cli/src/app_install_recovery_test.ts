@@ -127,6 +127,134 @@ test("legacy resume requires a saved key and a single explicit Workspace", async
   } finally { globalThis.fetch = original; }
 });
 
+test.each([408, 429, 503])("install HTTP %i keeps recovery on the original route", async (status) => {
+  const original = globalThis.fetch;
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const paths: string[] = [];
+  globalThis.fetch = (async (input) => {
+    paths.push(new URL(String(input)).pathname);
+    return Response.json({ error: "temporarily_unavailable" }, { status });
+  }) as typeof fetch;
+  try {
+    expect(await runAppInstall([...baseArgs, "--workspace", "ws_old"], {
+      stdout: line => stdout.push(line), stderr: line => stderr.push(line),
+    })).toBe(1);
+    expect(paths).toEqual(["/api/v1/install-plans"]);
+    expect(stdout).toEqual([]);
+    expect(retainedKey(stderr)).toBeDefined();
+    expect(stderr.join("\n")).toContain("--idempotency-key");
+    expect(stderr.join("\n")).toContain("--workspace");
+    expect(stderr.join("\n")).not.toContain("--resume-legacy-workspace");
+  } finally { globalThis.fetch = original; }
+});
+
+test.each([401, 403, 409])("install HTTP %i remains a refusal if its body is lost", async (status) => {
+  const original = globalThis.fetch;
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  let requests = 0;
+  globalThis.fetch = (async () => {
+    requests++;
+    return new Response(new ReadableStream({
+      start(controller) { controller.error(new Error("fixture private body failure")); },
+    }), { status });
+  }) as typeof fetch;
+  try {
+    expect(await runAppInstall([...baseArgs, "--workspace", "ws_old"], {
+      stdout: line => stdout.push(line), stderr: line => stderr.push(line),
+    })).toBe(1);
+    expect(requests).toBe(1);
+    expect(stdout).toEqual([]);
+    expect(retainedKey(stderr)).toBeDefined();
+    expect(stderr.slice(1)).toEqual([`HTTP ${status}`]);
+  } finally { globalThis.fetch = original; }
+});
+
+test.each(["headers", "success body", "404 body", "legacy body"])(
+  "install observation expires during %s without replay",
+  async (mode) => {
+    const original = globalThis.fetch;
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const requests: { path: string; signal?: AbortSignal | null; body?: BodyInit | null; key: string | null }[] = [];
+    const headers = Promise.withResolvers<Response>();
+    let bodyController!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        bodyController = controller;
+        controller.enqueue(new TextEncoder().encode(mode === "404 body" ? "route missing" : "{"));
+      },
+    });
+    const savedRoute = mode === "legacy body";
+    globalThis.fetch = (async (input, init) => {
+      requests.push({
+        path: new URL(String(input)).pathname,
+        signal: init?.signal,
+        body: init?.body,
+        key: new Headers(init?.headers).get("idempotency-key"),
+      });
+      if (savedRoute && requests.length === 1) return new Response("route missing", { status: 404 });
+      if (requests.length > (savedRoute ? 2 : 1)) return Response.json({ error: "unexpected_post" }, { status: 500 });
+      return mode === "headers" ? headers.promise : new Response(body, {
+        status: mode === "404 body" ? 404 : 201,
+        headers: { "content-type": mode === "404 body" ? "text/plain" : "application/json" },
+      });
+    }) as typeof fetch;
+    const command = runAppInstall([...baseArgs, "--workspace", "ws_old", "--timeout-ms", "100"], {
+      stdout: line => stdout.push(line), stderr: line => stderr.push(line),
+    });
+    let guard: ReturnType<typeof setTimeout> | undefined;
+    let result: number | "fixture guard";
+    try {
+      result = await Promise.race([command, new Promise<"fixture guard">(resolve => {
+        guard = setTimeout(() => resolve("fixture guard"), 500);
+      })]);
+    } finally {
+      clearTimeout(guard);
+      headers.resolve(Response.json({ error: "route_not_found" }, { status: 404 }));
+      bodyController.close();
+      await command;
+      // Let the artificially late complete 404 reach the command's fallback branch.
+      await Bun.sleep(0);
+      globalThis.fetch = original;
+    }
+    expect(result).toBe(1);
+    expect(requests.map(request => request.path)).toEqual(savedRoute
+      ? ["/api/v1/install-plans", "/api/v1/workspaces/ws_old/install-plans"]
+      : ["/api/v1/install-plans"]);
+    expect(requests[0]?.signal?.aborted).toBe(true);
+    expect(requests.every(request => request.signal === requests[0]?.signal &&
+      request.key === retainedKey(stderr) && request.body === requests[0]?.body)).toBe(true);
+    expect(stdout).toEqual([]);
+    expect(stderr.join("\n")).toContain("--idempotency-key");
+    expect(stderr.join("\n").includes("--resume-legacy-workspace")).toBe(savedRoute);
+    if (savedRoute) {
+      expect(JSON.parse(stderr[1]!)).toEqual({ kind: "install_attempt_legacy_workspace", workspaceId: "ws_old" });
+    }
+  },
+);
+
+test("invalid install observation budgets fail before a key is produced or sent", async () => {
+  const original = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = (async () => {
+    requests++;
+    return Response.json({ installPlan: { id: "ip_unexpected", phase: "syncing_source" } }, { status: 201 });
+  }) as typeof fetch;
+  try {
+    for (const flag of ["--timeout-ms", "--timeout-ms=", "--timeout-ms=0", "--timeout-ms=1.5", "--timeout-ms=120001"]) {
+      const stderr: string[] = [];
+      expect(await runAppInstall([...baseArgs, flag], {
+        stdout: () => {}, stderr: line => stderr.push(line),
+      })).toBe(2);
+      expect(stderr.join("\n")).toContain("--timeout-ms");
+      expect(retainedKey(stderr)).toBeUndefined();
+    }
+    expect(requests).toBe(0);
+  } finally { globalThis.fetch = original; }
+});
+
 for (const key of ["retained=attempt=01", "--flag=value=="]) {
   test(`install preserves an exact inline key: ${key}`, async () => {
     const original = globalThis.fetch;

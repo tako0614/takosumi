@@ -8,7 +8,15 @@ import {
   requestDeployControlApi,
 } from "./cli-deploy-control-api.ts";
 import { isRecord, stringValue } from "./cli-util.ts";
-import { runAppUpdate, runAppRollback, runAppHistory, runAppApply, runAppRecoverUninstall } from "./cli-app-update-commands.ts";
+import {
+  MAX_APP_OBSERVATION_MS,
+  runAppApply,
+  runAppHistory,
+  runAppRecoverUninstall,
+  runAppRollback,
+  runAppUpdate,
+  withinAppObservation,
+} from "./cli-app-update-commands.ts";
 
 const APPS_PATH = "/api/v1/apps";
 const INSTALL_PLANS_PATH = "/api/v1/install-plans";
@@ -131,6 +139,14 @@ export async function runAppInstall(args: string[], io: CliIo): Promise<number> 
     io.stderr("--idempotency-key must be 1-256 bytes without control characters");
     return 2;
   }
+  const timeoutOption = options.timeoutMs;
+  const timeoutMs = timeoutOption === undefined ? MAX_APP_OBSERVATION_MS : Number(timeoutOption);
+  if (timeoutOption === true || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_APP_OBSERVATION_MS) {
+    io.stderr(isJapaneseCli()
+      ? "--timeout-ms には 1〜120000 の整数を指定してください。"
+      : "--timeout-ms must be an integer between 1 and 120000");
+    return 2;
+  }
   const idempotencyKey = typeof requestedIdempotencyKey === "string"
     ? requestedIdempotencyKey
     : randomUUID();
@@ -155,7 +171,10 @@ export async function runAppInstall(args: string[], io: CliIo): Promise<number> 
     ...(Object.keys(capsule).length > 0 ? { capsule } : {}),
   };
   let legacyAttemptWorkspaceId = resumeLegacyWorkspaceId;
-  const post = () => {
+  let responseStatus: number | undefined;
+  const post = (signal: AbortSignal) => {
+    signal.throwIfAborted();
+    responseStatus = undefined;
     if (legacyAttemptWorkspaceId) {
       io.stderr(JSON.stringify({ kind: "install_attempt_legacy_workspace", workspaceId: legacyAttemptWorkspaceId }));
     }
@@ -169,32 +188,41 @@ export async function runAppInstall(args: string[], io: CliIo): Promise<number> 
       auth: "accounts",
       extraHeaders: attemptHeaders,
       redirect: "error",
+      signal,
+      onResponseStatus: status => {
+        if (!signal.aborted) responseStatus = status;
+      },
     });
   };
   try {
     // Retain this before dispatch: a lost create response must not strand the
     // generated key. It is an intent reference, not proof of acceptance.
     io.stderr(JSON.stringify({ kind: "install_attempt_key", idempotencyKey }));
-    let response: unknown;
-    try {
-      response = await post();
-    } catch (error) {
-      if (legacyAttemptWorkspaceId || !isMissingAppRoute(error)) throw error;
-      if (!workspaceId) {
-        io.stderr(isJapaneseCli()
-          ? "このサーバーはワークスペースなしのアプリインストールに対応していません。サーバーを更新するか、旧サーバーとの互換利用で --workspace を指定してください。"
-          : "Workspace-less app install is not available on this server; update the server or pass --workspace for legacy compatibility.");
-        return 1;
+    const response = await withinAppObservation(timeoutMs, async signal => {
+      try {
+        return await post(signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!workspaceId || legacyAttemptWorkspaceId || !isMissingAppRoute(error)) throw error;
+        legacyAttemptWorkspaceId = workspaceId;
+        return await post(signal);
       }
-      legacyAttemptWorkspaceId = workspaceId;
-      response = await post();
-    }
+    });
     io.stdout(formatAppInstall(response, booleanOption(options, "json"), legacyAttemptWorkspaceId));
     return 0;
   } catch (error) {
-    io.stderr(error instanceof Error ? error.message : String(error));
-    if (!(error instanceof DeployControlApiError) || error.status >= 500 ||
-        (error.status === 404 && error.code === undefined)) {
+    if (!legacyAttemptWorkspaceId && isMissingAppRoute(error)) {
+      io.stderr(isJapaneseCli()
+        ? "このサーバーはワークスペースなしのアプリインストールに対応していません。サーバーを更新するか、旧サーバーとの互換利用で --workspace を指定してください。"
+        : "Workspace-less app install is not available on this server; update the server or pass --workspace for legacy compatibility.");
+      return 1;
+    }
+    const apiError = error instanceof DeployControlApiError ? error : undefined;
+    const status = apiError?.status ?? responseStatus;
+    if (!apiError && status !== undefined && status >= 300) io.stderr(`HTTP ${status}`);
+    else io.stderr(error instanceof Error ? error.message : String(error));
+    if (status === undefined || status < 300 || status === 408 || status === 429 ||
+        status >= 500 || (status === 404 && apiError?.code === undefined)) {
       io.stderr(isJapaneseCli()
         ? "導入の受付を確認できませんでした。同じ接続先・Accounts ID・要求で、出力された試行キーを --idempotency-key に指定して再実行してください。"
         : "Install acceptance is unconfirmed. Retry with the same server, Accounts identity, and request, using the printed attempt key as --idempotency-key.");
@@ -430,6 +458,7 @@ export function appsInstallHelpText(): string {
     "--idempotency-key <key> reuses this attempt key for a manual retry.",
     "--resume-legacy-workspace <id> reuses the saved legacy route with --idempotency-key.",
     "The key is printed as JSON to stderr before sending; retain it with the same request.",
+    "--timeout-ms <1..120000> limits observation time (default: 120000).",
     "--url <Takosumi origin> --token <Accounts PAT> --json",
     "Environment: TAKOSUMI_ACCOUNT_TOKEN",
   ];
@@ -441,6 +470,7 @@ export function appsInstallHelpText(): string {
     "--idempotency-key <key> は手動再試行で同じ試行キーを使います。",
     "--resume-legacy-workspace <id> は --idempotency-key とともに保存済みの旧経路を使います。",
     "送信前にキーを標準エラーへJSONで出力します。同じ要求と一緒に保持してください。",
+    "--timeout-ms <1..120000> で応答を待つ上限を指定します（既定値: 120000）。",
     "--url <Takosumi origin> --token <Accounts PAT> --json",
     "環境変数: TAKOSUMI_ACCOUNT_TOKEN",
   ].join("\n");
