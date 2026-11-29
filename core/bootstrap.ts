@@ -1299,9 +1299,9 @@ export async function createTakosumiService(
     (async (dispatch) => {
       await opentofuController.dispatchQueuedRun(dispatch);
     });
-  // Source domain service (Core Specification §6). The source REST API, webhook,
-  // and scheduler all reach it through the controller. The source_sync producer
-  // schedules the host dispatcher with `action: "source_sync"`; node/local
+  // Source domain service (Core Specification §6). Source reads reach it
+  // directly; the controller retains its public Source facade. The source_sync
+  // producer schedules the host dispatcher with `action: "source_sync"`; node/local
   // compositions fall back to the controller's inline dispatcher once the
   // controller is constructed.
   const sourcesService = new SourcesService({
@@ -1744,6 +1744,7 @@ export async function createTakosumiService(
     deployControlInternalRouteOptions: {
       workspaceMutationsFrozen: options.workspaceMutationsFrozen ?? true,
       controller: opentofuController,
+      sourceReads: sourcesService,
       ...(options.buildConnectionSetupRequest
         ? { buildConnectionSetupRequest: options.buildConnectionSetupRequest }
         : {}),
@@ -1830,7 +1831,7 @@ export async function createTakosumiService(
       listRunsPage: (workspaceId, options, viewer) =>
         opentofuController.listRunsPage(workspaceId, options, viewer),
       listSources: (workspaceId, params, viewer) =>
-        opentofuController.listSources(workspaceId, params, viewer),
+        sourcesService.listSources(workspaceId, params, viewer),
       listBackups: (workspaceId, params, viewer) =>
         backupsService.listBackups(workspaceId, params, viewer),
       listWorkspaceUsage: (workspaceId, params, viewer) =>
@@ -2158,8 +2159,8 @@ export async function createTakosumiService(
     ensureOwnedSource: (request, authority) => opentofuController.ensureOwnedSource(request, authority),
     retireOwnedSource: (sourceId, reason) => sourcesService.retireOwnedSource(sourceId, reason),
     listSources: (workspaceId, params) =>
-      opentofuController.listSources(workspaceId, params),
-    getSource: (id) => opentofuController.getSource(id),
+      sourcesService.listSources(workspaceId, params),
+    getSource: (id) => sourcesService.getSource(id),
     patchSource: (id, patch) => opentofuController.patchSource(id, patch),
     rotateSourceHookSecret: (id, actorId) => opentofuController.rotateSourceHookSecret(id, actorId),
     deleteSource: (id, actorId, authority) => opentofuController.deleteSource(id, actorId, authority),
