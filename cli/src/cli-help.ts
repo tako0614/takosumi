@@ -106,7 +106,7 @@ export function connectionsHelpText(): string {
       "takosumi connections <command>",
       "",
       "コマンド:",
-      "  list",
+      "  list [--workspace <id>]",
       "  show <connection-id>",
       "  create",
       "  test <connection-id>",
@@ -121,7 +121,7 @@ export function connectionsHelpText(): string {
     "takosumi connections <command>",
     "",
     "Commands:",
-    "  list",
+    "  list [--workspace <id>]",
     "  show <connection-id>",
     "  create",
     "  test <connection-id>",
@@ -137,11 +137,13 @@ export function connectionsHelpText(): string {
 export function connectionsListHelpText(): string {
   if (isJapaneseCli()) {
     return [
-      "takosumi connections list",
+      "takosumi connections list [--workspace <id>]",
       "",
       "オプション:",
+      "  --workspace <id>  指定した Workspace の接続をすべて表示します。省略時は運用者の接続を表示します。",
       "  --url <deploy-control-url>",
       "  --token <deploy-control-bearer>",
+      "  --timeout-ms <1..120000>  一覧全体の待機上限（既定値: 120000）",
       "  --json",
       "",
       "環境変数:",
@@ -150,11 +152,13 @@ export function connectionsListHelpText(): string {
     ].join("\n");
   }
   return [
-    "takosumi connections list",
+    "takosumi connections list [--workspace <id>]",
     "",
     "Options:",
+    "  --workspace <id>  List all connections in this Workspace. Omit for operator connections.",
     "  --url <deploy-control-url>",
     "  --token <deploy-control-bearer>",
+    "  --timeout-ms <1..120000>  Time limit for the full list (default: 120000)",
     "  --json",
     "",
     "Environment:",

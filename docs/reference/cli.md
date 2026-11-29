@@ -413,14 +413,19 @@ takosumi connections create \
   --secret-partition provider-credentials \
   --values-file <path-to-credential-env-json>
 
-takosumi connections list
+takosumi connections list --workspace ws_example
 takosumi connections test conn_...
 takosumi connections revoke conn_...
 ```
 
 CLI から作る ProviderConnection では、対象の provider を `--provider` で明示します。
-`--workspace` を省くと operator 範囲の Connection になり、既定の構成では Capsule の provider
+作成時に `--workspace` を省くと運用者の接続になり、既定の構成では Capsule の provider
 割り当てに使えません。
+
+`connections list --workspace <id>` は、選択した接続先と deploy-control bearer で
+指定した Workspace の接続を全ページ取得します。`--workspace` を省くと運用者の接続を
+表示します。`--timeout-ms <1..120000>` は一覧全体の待機上限です（既定値は 120000）。
+一覧は読み取りが完了した場合にだけ表示します。
 
 ## デプロイ先の secret
 
