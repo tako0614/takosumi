@@ -86,6 +86,8 @@ async function within<T>(ms: number, work: (signal: AbortSignal) => Promise<T>):
   finally { clearTimeout(timer); controller.abort(); }
 }
 
+export { MAX_WAIT_MS as MAX_APP_OBSERVATION_MS, within as withinAppObservation };
+
 async function pause(ms: number, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
