@@ -3758,8 +3758,11 @@ function normalizedWorkspaceId(value: string): string {
 
 export async function listConnections(
   workspaceId?: string,
+  options: ControlReadScope = {},
 ): Promise<readonly ProviderConnection[]> {
-  return await listConnectionsWithSignal(workspaceId);
+  if (!options.isCurrent) return await listConnectionsWithSignal(workspaceId, options.signal, options);
+  return await withControlDeadline("Connection list", options, (scope) =>
+    listConnectionsWithSignal(workspaceId, scope.signal, scope));
 }
 
 export async function listConnectionsWithSignal(
@@ -3767,7 +3770,13 @@ export async function listConnectionsWithSignal(
   signal?: AbortSignal,
   options: Pick<RequestOpts, "cache" | "isCurrent"> = {},
 ): Promise<readonly ProviderConnection[]> {
-  return await readConnectionsForOwnership(workspaceId, { signal, ...options }, await appOwnershipAvailable(signal));
+  const scope = { signal, ...options };
+  // A retired or retried candidate must not rejoin an older pending capability read.
+  const accountOwned = options.isCurrent
+    ? (await listAccessibleAppsPage(undefined, signal, "", options)) !== undefined
+    : await appOwnershipAvailable(signal);
+  throwIfReadRetired(scope);
+  return await readConnectionsForOwnership(workspaceId, scope, accountOwned);
 }
 
 async function readConnectionsForOwnership(

@@ -79,6 +79,52 @@ describe("connection list clients", () => {
     ]);
   });
 
+  test("a scoped Git connection read does not wait for a shared ownership request", async () => {
+    const shared = Promise.withResolvers<Response>();
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (calls.length === 1) return shared.promise;
+      expect(init?.cache).toBe("no-store");
+      return Response.json(url === "/api/v1/apps" ? { apps: [] } : { connections: [{ id: "conn_git" }] });
+    }) as typeof fetch;
+    const oldCapability = appOwnershipAvailable();
+    try {
+      await expect(listConnections("selected", { cache: "no-store", isCurrent: () => true }))
+        .resolves.toEqual([{ id: "conn_git" }]);
+      expect(calls).toEqual(["/api/v1/apps", "/api/v1/apps", "/api/v1/connections"]);
+    } finally {
+      shared.resolve(Response.json({ apps: [] }));
+      await oldCapability;
+    }
+  });
+
+  test("scoped Git reads keep legacy route detection and retire before a fallback", async () => {
+    const calls: string[] = [];
+    let current = true;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === "/api/v1/apps") return Response.json({ error: { code: "route_not_found" } }, { status: 404 });
+      return Response.json({ connections: [{ id: "conn_legacy" }] });
+    }) as typeof fetch;
+    await expect(listConnections(" ws_fixture ", { isCurrent: () => current }))
+      .resolves.toEqual([{ id: "conn_legacy" }]);
+    expect(calls).toEqual(["/api/v1/apps", "/api/v1/connections?workspaceId=ws_fixture"]);
+
+    const beforeNavigation = Promise.withResolvers<Response>();
+    globalThis.fetch = ((input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return beforeNavigation.promise;
+    }) as typeof fetch;
+    const retired = listConnections("ws_fixture", { isCurrent: () => current });
+    current = false;
+    beforeNavigation.resolve(Response.json({ error: { code: "route_not_found" } }, { status: 404 }));
+    await expect(retired).rejects.toMatchObject({ name: "AbortError" });
+    expect(calls).toEqual(["/api/v1/apps", "/api/v1/connections?workspaceId=ws_fixture", "/api/v1/apps"]);
+  });
+
   test("propagate cancellation to both connection discovery requests", async () => {
     const signals: AbortSignal[] = [];
     globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
