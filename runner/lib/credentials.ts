@@ -47,7 +47,7 @@ import {
 import {
   assertSafeCredentialFileName,
   assertSafeCredentialFileMode,
-} from "./policy.ts";
+} from "./input_path_validation.ts";
 import {
   runtimeInputRedactionValues,
   runtimeInputsFromRequest,
