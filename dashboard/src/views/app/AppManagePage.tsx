@@ -1050,7 +1050,8 @@ export default function AppManagePage(props: {
       // replace a more recent app view with an older confirmation snapshot.
       const observed = await refetchApp({ isCurrent, cache: "no-store", workspaceId: target.workspaceId });
       if (!isCurrent()) return;
-      if (typeof observed?.version.autoUpdate !== "boolean") {
+      // Solid still resolves a superseded refetch. Only the adopted view can confirm the setting.
+      if (!observed || observed !== app() || typeof observed.version.autoUpdate !== "boolean") {
         setAutoUpdateError(t("app.version.autoReadUnconfirmed"));
         return;
       }
