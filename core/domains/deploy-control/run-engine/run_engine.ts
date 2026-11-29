@@ -26,7 +26,9 @@ import type {
   CreateApplyRunRequest,
   CreatePlanRunRequest,
   DispatchGeneratedRoot,
+  DispatchPriorState,
   DispatchRuntimeInputs,
+  DispatchStateAdoption,
   InstallConfig,
   Capsule,
   OpenTofuExecutionSource,
@@ -258,8 +260,10 @@ import {
   assertStateGenerationMatches,
   checkApplyExpected,
   mergeInstallContextVariables,
+  mergeJsonVariableDefaults,
   normalizeProviders,
   normalizeVariables,
+  snapshotModuleSource,
   validateOperation,
   validatePlannedCapsuleCurrent,
   validateSource,
@@ -297,12 +301,12 @@ import {
   type RuntimeInputMaterializer,
 } from "../runtime_input_materializer.ts";
 import { runtimeInputWiringFromResolved } from "../runtime_input_wiring.ts";
-// The engine uses these controller helpers inside methods, after both modules initialize.
+// These controller collaborators remain runtime imports while their owning
+// modules are split into focused deploy-control modules.
 import {
   auditEvent,
   defaultProviderMirrorRequiredForProfile,
   jsonRecordFromPublicOutputs,
-  mergeJsonVariableDefaults,
   newId,
   providerInstallationAuditEvents,
   publicCapsule,
@@ -311,8 +315,6 @@ import {
   releaseActivationCommands,
   releaseActivationOutputs,
   runEnvironmentFailedRun,
-  snapshotModuleSource,
-  moduleDispatchFromInputs,
   withRunEnvironmentEvidence,
 } from "../mod.ts";
 import {
@@ -322,6 +324,57 @@ import {
   RUN_RENEWAL_INTERVAL_MS,
 } from "../run_lifecycle.ts";
 import { executionEvidenceAuthoritiesEqual } from "../runner_profiles.ts";
+
+/**
+ * Reads module dispatch fields off the persisted plan-run-inputs sidecar.
+ * Defensive copies are not needed because the store hands back its own records
+ * and the runner job only reads.
+ */
+export function moduleDispatchFromInputs(
+  inputs:
+    | {
+        readonly generatedRoot?: DispatchGeneratedRoot;
+        readonly operatorModule?: RunModuleDispatch["operatorModule"];
+        readonly workspaceOutputAllowlist?: InstallConfig["outputAllowlist"];
+        readonly outputAllowlist?: InstallConfig["outputAllowlist"];
+        readonly sourceBuild?: InstallConfig["sourceBuild"];
+        readonly lifecycleActions?: InstallConfig["lifecycleActions"];
+        readonly stateAdoption?: DispatchStateAdoption;
+        readonly priorState?: DispatchPriorState;
+        readonly runtimeInputs?: readonly DispatchRuntimeInputs[];
+        readonly privateRunFileSlots?: InstallConfig["privateRunFiles"];
+      }
+    | undefined,
+): RunModuleDispatch {
+  if (!inputs) return {};
+  return {
+    ...(inputs.generatedRoot ? { generatedRoot: inputs.generatedRoot } : {}),
+    ...(inputs.operatorModule
+      ? {
+          operatorModule: inputs.operatorModule,
+          legacySourcelessDestroyRecovery: true as const,
+        }
+      : {}),
+    ...(inputs.workspaceOutputAllowlist
+      ? { workspaceOutputAllowlist: inputs.workspaceOutputAllowlist }
+      : {}),
+    ...(inputs.outputAllowlist
+      ? { outputAllowlist: inputs.outputAllowlist }
+      : {}),
+    ...(inputs.sourceBuild ? { sourceBuild: inputs.sourceBuild } : {}),
+    ...(inputs.lifecycleActions
+      ? { lifecycleActions: inputs.lifecycleActions }
+      : {}),
+    ...(inputs.stateAdoption ? { stateAdoption: inputs.stateAdoption } : {}),
+    ...(inputs.priorState ? { priorState: inputs.priorState } : {}),
+    ...(inputs.runtimeInputs && inputs.runtimeInputs.length > 0
+      ? { runtimeInputs: inputs.runtimeInputs }
+      : {}),
+    ...(inputs.privateRunFileSlots && inputs.privateRunFileSlots.length > 0
+      ? { privateRunFileSlots: inputs.privateRunFileSlots }
+      : {}),
+  };
+}
 
 interface RuntimeSecretRetirementIntent {
   readonly workspaceId: string;
