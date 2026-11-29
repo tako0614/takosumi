@@ -62,6 +62,12 @@ export interface RunCapsuleProjection {
   runGroupId?: string;
 }
 
+type LocatedRunRecord =
+  | { kind: "plan"; row: PlanRun }
+  | { kind: "apply"; row: ApplyRun }
+  | { kind: "source_sync"; row: SourceSyncRun }
+  | { kind: "compatibility_check" | "backup_or_restore" | "state_recovery"; row: Run };
+
 /** Read-only unified Run projections over the run ledger. */
 export class RunQueryService {
   readonly #store: OpenTofuControlStore;
@@ -72,37 +78,40 @@ export class RunQueryService {
 
   /**
    * Resolves a run id to the unified §6.8 {@link Run} projection, looking across
-   * the PlanRun / ApplyRun / SourceSyncRun ledgers by id prefix. `waiting_approval`
+   * the Run ledgers in their lookup order. `waiting_approval`
    * is now a PERSISTED status (an approval gate parks the plan there at
    * completion); the projection reads it back directly.
    */
   async getRun(id: string): Promise<Run> {
+    const run = await this.#requireRunRecord(id);
+    switch (run.kind) {
+      case "plan":
+        return this.#projectPlan(run.row);
+      case "apply":
+        return this.#projectApply(run.row);
+      case "source_sync":
+        return projectSourceSyncRun(run.row);
+      case "compatibility_check":
+      case "backup_or_restore":
+      case "state_recovery":
+        return run.row;
+    }
+  }
+
+  async #requireRunRecord(id: string): Promise<LocatedRunRecord> {
     requireNonEmptyString(id, "runId");
     const planRun = await this.#store.getPlanRun(id);
-    if (planRun) {
-      return projectPlanRun(planRun, {
-        awaitingApproval: await this.planAwaitsApproval(planRun),
-        ...this.capsuleProjection(planRun),
-      });
-    }
+    if (planRun) return { kind: "plan", row: planRun };
     const applyRun = await this.#store.getApplyRun(id);
-    if (applyRun) {
-      // The ApplyRun does not carry env context; recover it from its PlanRun so
-      // the unified Run still projects capsuleId / environment / sourceSnapshotId.
-      const plan = await this.#store.getPlanRun(applyRun.planRunId);
-      return projectApplyRun(
-        applyRun,
-        plan ? this.capsuleProjection(plan) : {},
-      );
-    }
+    if (applyRun) return { kind: "apply", row: applyRun };
     const sync = await this.#store.getSourceSyncRun(id);
-    if (sync) return projectSourceSyncRun(sync);
+    if (sync) return { kind: "source_sync", row: sync };
     const compatibilityCheck = await this.#store.getCompatibilityCheckRun(id);
-    if (compatibilityCheck) return compatibilityCheck;
+    if (compatibilityCheck) return { kind: "compatibility_check", row: compatibilityCheck };
     const backupRun = await this.#store.getBackupRun(id);
-    if (backupRun) return backupRun;
+    if (backupRun) return { kind: "backup_or_restore", row: backupRun };
     const recoveryRun = await this.#store.getStateRecoveryRun(id);
-    if (recoveryRun) return recoveryRun;
+    if (recoveryRun) return { kind: "state_recovery", row: recoveryRun };
     throw new OpenTofuControllerError("not_found", `run ${id} not found`);
   }
 
@@ -236,25 +245,32 @@ export class RunQueryService {
 
   async #projectStoredRun(
     row: StoredRunRecord,
-    plansById?: ReadonlyMap<string, PlanRun>,
+    plansById: ReadonlyMap<string, PlanRun>,
   ): Promise<Run> {
-    if (isStoredPlanRun(row)) {
-      return projectPlanRun(row, {
-        awaitingApproval: await this.planAwaitsApproval(row),
-        ...this.capsuleProjection(row),
-      });
-    }
-    if (isStoredApplyRun(row)) {
-      const plan = plansById
-        ? plansById.get(row.planRunId)
-        : await this.#store.getPlanRun(row.planRunId);
-      return projectApplyRun(row, plan ? this.capsuleProjection(plan) : {});
-    }
+    if (isStoredPlanRun(row)) return this.#projectPlan(row);
+    if (isStoredApplyRun(row)) return this.#projectApply(row, plansById);
     if (isStoredSourceSyncRun(row)) return projectSourceSyncRun(row);
     if (isPublicRunRecord(row)) return row;
     const _exhaustive: never = row;
     void _exhaustive;
     throw new OpenTofuControllerError("not_found", "unsupported run record");
+  }
+
+  async #projectPlan(plan: PlanRun): Promise<Run> {
+    return projectPlanRun(plan, {
+      awaitingApproval: await this.planAwaitsApproval(plan),
+      ...this.capsuleProjection(plan),
+    });
+  }
+
+  async #projectApply(
+    apply: ApplyRun,
+    plansById?: ReadonlyMap<string, PlanRun>,
+  ): Promise<Run> {
+    const plan = plansById
+      ? plansById.get(apply.planRunId)
+      : await this.#store.getPlanRun(apply.planRunId);
+    return projectApplyRun(apply, plan ? this.capsuleProjection(plan) : {});
   }
 
   /**
@@ -266,7 +282,6 @@ export class RunQueryService {
    * 404.
    */
   async getRunLogs(id: string): Promise<RunLogsResponse> {
-    requireNonEmptyString(id, "runId");
     const record = await this.#requireRunRecordWithLogs(id);
     const mints = await this.#store.listCredentialMintEventsForRun(id);
     const credentialMints: RunCredentialMintEvidence[] = [];
@@ -294,7 +309,6 @@ export class RunQueryService {
    * /internal/v1/runs/:runId/events`). MVP: the run-level audit events only.
    */
   async getRunEvents(id: string): Promise<RunEventsResponse> {
-    requireNonEmptyString(id, "runId");
     const record = await this.#requireRunRecordWithLogs(id);
     return { auditEvents: record.auditEvents };
   }
@@ -337,71 +351,30 @@ export class RunQueryService {
     readonly diagnostics: readonly RunDiagnostic[];
     readonly auditEvents: readonly DeployControlAuditEvent[];
   }> {
-    const planRun = await this.#store.getPlanRun(id);
-    if (planRun) {
-      return {
-        workspaceId: planRun.workspaceId,
-        diagnostics: planRun.diagnostics ?? [],
-        auditEvents: planRun.auditEvents,
-      };
+    const run = await this.#requireRunRecord(id);
+    const workspaceId = run.row.workspaceId;
+    switch (run.kind) {
+      case "plan":
+      case "apply":
+        return {
+          workspaceId,
+          diagnostics: run.row.diagnostics ?? [],
+          auditEvents: run.row.auditEvents,
+        };
+      case "source_sync":
+        return { workspaceId, diagnostics: sourceSyncDiagnostics(run.row), auditEvents: [] };
+      case "compatibility_check":
+      case "backup_or_restore": {
+        const errorCode = run.row.errorCode;
+        return {
+          workspaceId,
+          diagnostics: errorCode ? [{ severity: "error", code: errorCode, message: errorCode }] : [],
+          auditEvents: [],
+        };
+      }
+      case "state_recovery":
+        return { workspaceId, diagnostics: [], auditEvents: [] };
     }
-    const applyRun = await this.#store.getApplyRun(id);
-    if (applyRun) {
-      return {
-        workspaceId: applyRun.workspaceId,
-        diagnostics: applyRun.diagnostics ?? [],
-        auditEvents: applyRun.auditEvents,
-      };
-    }
-    const sync = await this.#store.getSourceSyncRun(id);
-    if (sync) {
-      return {
-        workspaceId: sync.workspaceId,
-        diagnostics: sourceSyncDiagnostics(sync),
-        auditEvents: [],
-      };
-    }
-    const compatibilityCheck = await this.#store.getCompatibilityCheckRun(id);
-    if (compatibilityCheck) {
-      return {
-        workspaceId: compatibilityCheck.workspaceId,
-        diagnostics: compatibilityCheck.errorCode
-          ? [
-              {
-                severity: "error",
-                code: compatibilityCheck.errorCode,
-                message: compatibilityCheck.errorCode,
-              },
-            ]
-          : [],
-        auditEvents: [],
-      };
-    }
-    const backupRun = await this.#store.getBackupRun(id);
-    if (backupRun) {
-      return {
-        workspaceId: backupRun.workspaceId,
-        diagnostics: backupRun.errorCode
-          ? [
-              {
-                severity: "error",
-                code: backupRun.errorCode,
-                message: backupRun.errorCode,
-              },
-            ]
-          : [],
-        auditEvents: [],
-      };
-    }
-    const recoveryRun = await this.#store.getStateRecoveryRun(id);
-    if (recoveryRun) {
-      return {
-        workspaceId: recoveryRun.workspaceId,
-        diagnostics: [],
-        auditEvents: [],
-      };
-    }
-    throw new OpenTofuControllerError("not_found", `run ${id} not found`);
   }
 
   /**
