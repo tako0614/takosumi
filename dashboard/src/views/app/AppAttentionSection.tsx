@@ -24,7 +24,7 @@ import {
 } from "../../lib/app-page.ts";
 import { installAttemptHref, uninstallConnectionsHref } from "../../lib/app-links.ts";
 import { isAppRemovalRun } from "../../lib/app-access.ts";
-import { appUninstallBanner, appUninstallConnectionNotice, appUninstallExportNote, appUninstallFailure, appUninstallRecoveryMode } from "../../lib/capsule-uninstall.ts";
+import { appUninstallAuthorizationBlocked, appUninstallBanner, appUninstallConnectionNotice, appUninstallExportNote, appUninstallFailure, appUninstallRecoveryMode } from "../../lib/capsule-uninstall.ts";
 import { runApplyRequiresRecovery, runFailureHint, runMutationOutcomeUnknown } from "../../lib/run-errors.ts";
 import { locale, t, type MessageKey } from "../../i18n/index.ts";
 import { AppSection } from "./app-ui.tsx";
@@ -205,6 +205,7 @@ export default function AppAttentionSection(props: {
       Boolean(props.error) || Boolean(props.notice));
 
   const banner = () => appUninstallBanner(app(), props.displayName);
+  const authorizationBlocked = () => appUninstallAuthorizationBlocked(app());
   const exportNote = () => appUninstallExportNote(app());
   // Teardown that is running (and not stopped) cannot be interrupted here.
   const teardownRunning = () =>
@@ -317,7 +318,13 @@ export default function AppAttentionSection(props: {
               <Show when={uninstallFailed()}>
                 {(problem) => <p>{runFailureHint(problem().errorCode)}</p>}
               </Show>
-              <Show when={uninstallBlocked()?.reason}>{(reason) => serverSaid(reason())}</Show>
+              <Show when={authorizationBlocked()} fallback={
+                <Show when={uninstallBlocked()?.reason}>{(reason) => serverSaid(reason())}</Show>
+              }>
+                <Show when={props.canUninstall !== false && scheduled()?.cancellable === true}>
+                  <p>{t("app.uninstall.rescheduleAfterAuthorization")}</p>
+                </Show>
+              </Show>
               <Show when={exportNote()}>{(note) => <p>{note()}</p>}</Show>
               <div class="ap-row-actions">
                 <Show when={offerCancel()}>

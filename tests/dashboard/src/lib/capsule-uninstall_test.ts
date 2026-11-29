@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { CapsuleAppView } from "../../../../dashboard/src/lib/control-api.ts";
+import { UNINSTALL_AUTHORIZATION_REASONS } from "../../../../core/domains/capsules/uninstall_authorization.ts";
 import {
   observeUninstallReadback,
   appUninstallBanner,
@@ -75,6 +76,20 @@ test("a broken bound connection takes precedence over the countdown only when te
     ...needsConnection,
     uninstall: { mode: "discard", impact: { usedBy: [] } },
   })).toBeUndefined();
+});
+
+test("reservation authorization failures take precedence without hiding broken cloud connections", () => {
+  const connectionIssue = {
+    code: "connection_unavailable", severity: "error", connectionStatus: "revoked",
+  } as const;
+  for (const reason of Object.values(UNINSTALL_AUTHORIZATION_REASONS)) {
+    const app: Terms = {
+      ...scheduled,
+      problems: [{ code: "uninstall_blocked", severity: "error", reason }, connectionIssue],
+    };
+    expect(appUninstallBanner(app, "App")).toBe(t("app.uninstall.bannerAuthorizationBlocked", { name: "App" }));
+    expect(appUninstallConnectionNotice(app)).toBe("app.uninstall.connectionRemoved");
+  }
 });
 
 test("actionable uninstall recovery rows cover unavailable bound connection statuses only", () => {

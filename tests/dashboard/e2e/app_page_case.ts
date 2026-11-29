@@ -114,6 +114,47 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
   test.describe("Installed app page", () => {
     test.skip(mode !== "portable", "deterministic app page fixture; not production evidence");
 
+    test("a stopped uninstall explains the reservation permissions and only offers cancellation when allowed", async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
+      const now = new Date().toISOString();
+      const mutations: string[] = [];
+      const origin = resolvePortableOrigin();
+      page.on("request", (request) => {
+        if (shouldRecordControlPlaneMutation(mode, origin, request.url(), request.method())) {
+          mutations.push(request.method());
+        }
+      });
+      let cancellable = true;
+      await page.route(`**/api/v1/capsules/${CAPSULE_ID}/app`, (route) =>
+        route.fulfill({ json: { app: appView(CAPSULE_ID, PORTABLE_EXPECTATIONS.appName, {
+          status: "uninstalled",
+          state: "needs_attention",
+          primaryAction: cancellable ? "cancel_uninstall" : "none",
+          problems: [{ code: "uninstall_blocked", severity: "error", reason: "uninstall_requester_denied" }],
+          uninstall: {
+            mode: "scheduled", graceDays: 7, impact: { usedBy: [] },
+            scheduled: { phase: "scheduled", requestedAt: now, deleteAfter: now, cancellable, blocked: true },
+          },
+        }) } }));
+
+      await page.goto(`/apps/${CAPSULE_ID}`, { waitUntil: "domcontentloaded" });
+      const card = page.getByTestId("app-problems").locator('[data-problem="uninstall"]');
+      const explanation = "the permissions used to schedule it could no longer be verified";
+      const guidance = card.getByText("cancel this reservation and request it again with your current permissions", { exact: false });
+      const cancel = page.getByRole("button", { name: "Cancel uninstall", exact: true });
+      await expect(card).toContainText(explanation);
+      await expect(card).not.toContainText("uninstall_requester_denied");
+      await expect(guidance).toBeVisible();
+      await expect(cancel).toBeVisible();
+
+      cancellable = false;
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(card).toContainText(explanation);
+      await expect(guidance).toHaveCount(0);
+      await expect(cancel).toHaveCount(0);
+      expect(mutations).toEqual([]);
+    });
+
     for (const revoked of [false, true]) {
       test(`an interrupted session check preserves navigation before ${revoked ? "sign-in" : "settings recovery"}`, async ({ page }) => {
         await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
