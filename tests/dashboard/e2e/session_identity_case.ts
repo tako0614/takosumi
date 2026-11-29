@@ -5,6 +5,81 @@ export function registerSessionIdentityCases(mode: DashboardE2EMode) {
   test.describe("Session identity boundary", () => {
     test.skip(mode !== "portable", "isolated account-switch fixture only");
 
+    for (const samePerson of [false, true]) {
+      test(`Home verifies the current session on tab return (same person: ${samePerson})`, async ({ page }) => {
+        await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
+        const sharedRead = { "x-takosumi-shared-auth-read": "1" };
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const app = { capsuleId: "cap_home_identity", name: "First app", role: "owner", applied: true, screens: [] };
+        let returning = false;
+        let person = "first";
+        let returnReads = 0;
+        const writes: string[] = [];
+        page.on("request", request => {
+          const path = new URL(request.url()).pathname;
+          if (path.startsWith("/api/v1/") && request.method() !== "GET") writes.push(path);
+        });
+        await page.route("**/auth/oidc/session", route => route.fulfill({ json: { authenticated: true } }));
+        await page.route("**/api/v1/dashboard/bootstrap?**", async route => {
+          if (returning && new URL(route.request().url()).search === "?includeWorkspaces=false") {
+            returnReads++;
+            entered.resolve();
+            await release.promise;
+            person = samePerson ? "first" : "second";
+          }
+          return route.fulfill({ headers: sharedRead, json: { session: { subject: person }, notifications: [] } });
+        });
+        await page.route(url => url.pathname === "/api/v1/apps", route => route.fulfill({
+          headers: sharedRead, json: { apps: person === "first" ? [app] : [] },
+        }));
+        await page.route(url => url.pathname === "/api/v1/ownership-transfers", route => route.fulfill({
+          headers: sharedRead,
+          json: { ownershipTransfers: !samePerson && person === "first" ? [{
+            transferId: "transfer_first", capsuleId: app.capsuleId,
+            fromAccountId: "sender", toAccountId: "first", state: "pending",
+          }] : [] },
+        }));
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        const firstApp = page.getByTestId("home-apps").getByText("First app", { exact: true });
+        const transferDialog = page.getByRole("dialog", { name: "Accept ownership" });
+        await expect(firstApp).toBeVisible();
+        if (!samePerson) {
+          await page.getByRole("button", { name: "Accept ownership", exact: true }).click();
+          await expect(transferDialog).toContainText("First app");
+        }
+        const previousApp = await firstApp.elementHandle();
+        await page.evaluate(() => { document.documentElement.dataset.homeProof = "original"; });
+        returning = true;
+        try {
+          await page.evaluate(() => {
+            for (const state of ["hidden", "visible"]) {
+              Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+              document.dispatchEvent(new Event("visibilitychange"));
+            }
+          });
+          await entered.promise;
+          await expect(page.locator("header.topbar")).toBeHidden();
+          await expect(firstApp).toBeHidden();
+          await expect(transferDialog).toBeHidden();
+          await expect(page.getByRole("status", { name: "Loading" })).toBeVisible();
+        } finally {
+          release.resolve();
+        }
+        if (samePerson) {
+          await expect(firstApp).toBeVisible();
+          expect(await previousApp!.evaluate(node => node.isConnected)).toBe(false);
+        } else {
+          await expect(page.getByText("No apps yet", { exact: true })).toBeVisible();
+          await expect(firstApp).toHaveCount(0);
+          await expect(page.locator('[aria-label="Accept ownership"]')).toHaveCount(0);
+        }
+        await expect(page.locator("html")).toHaveAttribute("data-home-proof", "original");
+        expect(returnReads).toBe(1);
+        expect(writes).toEqual([]);
+      });
+    }
+
     test("shows the verified shared profile only when personal Account settings are opened", async ({ page }) => {
       await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
       const reads: string[] = [];

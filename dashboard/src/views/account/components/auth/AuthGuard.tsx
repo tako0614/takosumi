@@ -14,7 +14,9 @@ import {
   initialSessionOptions,
   onSessionStateChange,
   readSessionState,
+  refreshSessionAfterHomeReturn,
   refreshSessionState,
+  suspendSessionRefreshWhileHomeIsHidden,
   type SessionError,
   type SessionRecord,
   type SessionState,
@@ -30,6 +32,7 @@ interface Props {
   transportRecoveryLayout?: (body: JSX.Element) => JSX.Element;
   /** True when already mounted inside AppShell's `<main>` landmark. */
   insideMain?: boolean;
+  revalidateHomeOnReturn?: () => boolean;
 }
 
 type AuthState = Exclude<SessionState["kind"], "loading"> | "loading";
@@ -71,6 +74,7 @@ export default function AuthGuard(props: Props) {
       ? cached.error
       : null,
   );
+  const [checkingHomeSession, setCheckingHomeSession] = createSignal(false);
   const nav = useNavigate();
   const loc = useLocation();
   const canSignInAgain = () => isHostedSessionUnavailable(failure()?.cause);
@@ -126,6 +130,50 @@ export default function AuthGuard(props: Props) {
   };
 
   onMount(() => {
+    if (props.revalidateHomeOnReturn) {
+      let wasVisible = document.visibilityState !== "hidden";
+      let homeVerification: AbortController | undefined;
+      let releaseWhileHidden: (() => void) | undefined;
+      const releaseHiddenVerification = () => {
+        releaseWhileHidden?.();
+        releaseWhileHidden = undefined;
+      };
+      const visibilityChanged = () => {
+        const visible = document.visibilityState !== "hidden";
+        if (visible === wasVisible) return;
+        wasVisible = visible;
+        homeVerification?.abort();
+        homeVerification = undefined;
+        if (!props.revalidateHomeOnReturn?.() || (state() !== "authenticated" && state() !== "loading")) {
+          releaseHiddenVerification();
+          setCheckingHomeSession(false);
+          return;
+        }
+        setCheckingHomeSession(true);
+        if (!visible) {
+          releaseWhileHidden = suspendSessionRefreshWhileHomeIsHidden();
+          return;
+        }
+        const releasePreviousHidden = releaseWhileHidden;
+        releaseWhileHidden = undefined;
+        const verification = new AbortController();
+        homeVerification = verification;
+        void refreshSessionAfterHomeReturn(verification.signal).catch(() => undefined).finally(() => {
+          releasePreviousHidden?.();
+          if (homeVerification === verification) {
+            homeVerification = undefined;
+            setCheckingHomeSession(false);
+          }
+        });
+      };
+      document.addEventListener("visibilitychange", visibilityChanged);
+      onCleanup(() => {
+        homeVerification?.abort();
+        homeVerification = undefined;
+        releaseHiddenVerification();
+        document.removeEventListener("visibilitychange", visibilityChanged);
+      });
+    }
     // With a cached session we already render the page; readSession() above has
     // already scheduled a quiet background refresh if it was stale, and
     // onSessionChange reacts if it changed. Only block on the probe when there
@@ -148,18 +196,15 @@ export default function AuthGuard(props: Props) {
   });
   onCleanup(() => off());
 
+  const loading = () => props.loadingFallback ?? (
+    <div class="auth-loading" role="status" aria-label={t("common.loading")}>
+      <span class="tg-spinner" aria-hidden="true" />
+    </div>
+  );
   return (
     <Switch>
       <Match when={state() === "loading"}>
-        {withRecoveryLayout(props.loadingFallback ?? (
-          <div
-            class="auth-loading"
-            role="status"
-            aria-label={t("common.loading")}
-          >
-            <span class="tg-spinner" aria-hidden="true" />
-          </div>
-        ))}
+        {withRecoveryLayout(loading())}
       </Match>
       <Match when={state() === "maintenance" || state() === "error"}>
         {(() => {
@@ -209,7 +254,12 @@ export default function AuthGuard(props: Props) {
                 (previous: SessionRecord) => sessionOwner() === owner ? s() : previous,
                 s(),
               );
-              return props.children(current);
+              if (!props.revalidateHomeOnReturn) return props.children(current);
+              return (
+                <Show when={!checkingHomeSession()} fallback={loading()}>
+                  {props.children(current)}
+                </Show>
+              );
             }}
           </Show>
         )}

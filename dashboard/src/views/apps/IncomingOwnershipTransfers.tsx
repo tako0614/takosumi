@@ -1,13 +1,19 @@
-import { createResource, createSignal, For, Show } from "solid-js";
+import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { Button, Toast } from "../../components/ui/index.ts";
-import { acceptAppOwnershipTransfer, listIncomingOwnershipTransfers, resetAppOwnershipCache } from "../../lib/control-api.ts";
+import { acceptAppOwnershipTransfer, listIncomingOwnershipTransfers } from "../../lib/control-api.ts";
 import { useConfirmDialog } from "../../lib/confirm-dialog.ts";
 import { friendlyError } from "../../lib/error-copy.ts";
 import { t } from "../../i18n/index.ts";
+import { currentSessionCheck } from "../account/lib/session.ts";
 
 /** Recipients can discover and accept a transfer without already being a member. */
 export default function IncomingOwnershipTransfers(props: { readonly onChanged: () => Promise<unknown>; readonly appNames?: ReadonlyMap<string, string> }) {
-  const [transfers, { refetch }] = createResource(() => listIncomingOwnershipTransfers());
+  const controller = new AbortController();
+  const sessionIsCurrent = currentSessionCheck();
+  const isCurrent = () => !controller.signal.aborted && sessionIsCurrent();
+  const owner = { signal: controller.signal, isCurrent };
+  onCleanup(() => controller.abort());
+  const [transfers, { refetch }] = createResource(() => listIncomingOwnershipTransfers(owner));
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
   const { confirm } = useConfirmDialog();
@@ -24,14 +30,19 @@ export default function IncomingOwnershipTransfers(props: { readonly onChanged: 
           <p>{t("app.sharing.incoming")}</p>
           <p>{props.appNames?.get(transfer.capsuleId) ?? transfer.capsuleId}</p>
           <Button variant="secondary" disabled={busy()} onClick={async () => {
-            if (busy() || !await confirm({ title: t("app.sharing.acceptTransfer"), message: `${props.appNames?.get(transfer.capsuleId) ?? transfer.capsuleId}: ${t("app.sharing.acceptConfirm")}`,
-              confirmText: t("app.sharing.acceptTransfer"), cancelText: t("common.cancel"), danger: true })) return;
+            if (busy() || !isCurrent() || !await confirm({ title: t("app.sharing.acceptTransfer"), message: `${props.appNames?.get(transfer.capsuleId) ?? transfer.capsuleId}: ${t("app.sharing.acceptConfirm")}`,
+              confirmText: t("app.sharing.acceptTransfer"), cancelText: t("common.cancel"), danger: true, signal: owner.signal }) || !isCurrent()) return;
             setBusy(true); setError(undefined);
             try {
-              await acceptAppOwnershipTransfer(transfer.transferId); resetAppOwnershipCache();
-              await refetch(); await props.onChanged();
-            } catch (cause) { setError(friendlyError(cause, t).message); }
-            finally { setBusy(false); }
+              await acceptAppOwnershipTransfer(transfer.transferId, owner);
+              if (!isCurrent()) return;
+              await refetch();
+              if (isCurrent()) await props.onChanged();
+            } catch (cause) {
+              if (isCurrent()) setError(friendlyError(cause, t).message);
+            } finally {
+              if (isCurrent()) setBusy(false);
+            }
           }}>{t("app.sharing.acceptTransfer")}</Button>
         </div>}</For>
       </section>
