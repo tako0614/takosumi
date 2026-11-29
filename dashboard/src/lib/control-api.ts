@@ -2754,8 +2754,11 @@ export async function listCapsuleRuns(
     readonly types?: readonly RunType[];
     readonly planRunId?: string;
     readonly signal?: AbortSignal;
+    readonly cache?: "no-store";
     readonly isCurrent?: () => boolean;
     readonly withDeadline?: boolean;
+    /** A current 403/404 was received on a bounded read. */
+    readonly onReadRefusal?: () => void;
   } = {},
 ): Promise<CapsuleRunPage> {
   const params = new URLSearchParams();
@@ -2767,9 +2770,22 @@ export async function listCapsuleRuns(
   if (options.planRunId !== undefined) params.set("planRunId", options.planRunId);
   const search = params.toString();
   const path = `${BASE}/capsules/${encodeURIComponent(capsuleId)}/runs${search ? `?${search}` : ""}`;
-  const request = (scope: ControlReadScope) => controlFetch<{ runs?: unknown; nextCursor?: unknown }>(path, scope);
-  const scope = { signal: options.signal, isCurrent: options.isCurrent };
-  const body = options.withDeadline ? await withControlDeadline("App history read", scope, request) : await request(scope);
+  const request = (scope: ControlReadScope, onResponseStatus?: (status: number) => void) =>
+    controlFetch<{ runs?: unknown; nextCursor?: unknown }>(path, { ...scope, onResponseStatus });
+  const scope = { signal: options.signal, cache: options.cache, isCurrent: options.isCurrent };
+  let refusalStatus: number | undefined;
+  const body = options.withDeadline
+    ? await withControlDeadline("App history read", scope, (bounded) =>
+        request(bounded, (status) => {
+          if (status === 403 || status === 404) {
+            refusalStatus = status;
+            options.onReadRefusal?.();
+          }
+        })).catch((failure: unknown) => {
+        throwIfReadRetired(scope);
+        throw clientRejectionOnDeadline(refusalStatus, failure) ?? failure;
+      })
+    : await request(scope);
   // A page without its list is unreadable, never an empty history.
   if (
     !isRecord(body) ||
