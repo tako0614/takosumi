@@ -68,7 +68,8 @@ describe("/new Provider Connections return context", () => {
   });
 
   test("source credentials reach the attempt by reference only", () => {
-    expect(view).toContain("authConnectionId: sourceAuth()");
+    expect(view).toContain("const selected = selectedSourceAuth()");
+    expect(view).toContain("authConnectionId: selected.id");
     expect(view).not.toContain("createSource(");
     expect(view).not.toContain("putCapsuleProviderBindingSet(");
   });
