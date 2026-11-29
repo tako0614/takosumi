@@ -40,6 +40,8 @@ export default function AppHistorySection(props: {
   readonly loading: boolean;
   /** The first page could not be read. */
   readonly failed: boolean;
+  /** A first-page refresh failed, but previously authorized rows remain visible. */
+  readonly refreshFailed: boolean;
   readonly onReload: () => void;
   /** The server has older events to read. */
   readonly hasMore: boolean;
@@ -50,17 +52,15 @@ export default function AppHistorySection(props: {
   return (
     <AppSection id="history" title={t("app.history.title")} testId="app-history">
       <Show when={!props.loading} fallback={<Skeleton variant="row" count={3} />}>
-        <Show
-          when={!props.failed}
-          fallback={
-            <div class="ap-row-actions">
-              <p class="wa-error" role="alert">{t("app.history.loadFailed")}</p>
-              <Button variant="secondary" size="sm" type="button" onClick={() => props.onReload()}>
-                {t("common.retry")}
-              </Button>
-            </div>
-          }
-        >
+        <Show when={props.failed || props.refreshFailed}>
+          <div class="ap-row-actions">
+            <p class="wa-error" role="alert">{t("app.history.loadFailed")}</p>
+            <Button variant="secondary" size="sm" type="button" onClick={() => props.onReload()}>
+              {t("common.retry")}
+            </Button>
+          </div>
+        </Show>
+        <Show when={!props.failed}>
           <Show
             when={props.events.length > 0}
             fallback={
