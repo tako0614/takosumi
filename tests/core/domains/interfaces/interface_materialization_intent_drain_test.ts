@@ -1783,16 +1783,21 @@ test("the InterfaceService target distinguishes retryable OAuth readiness from d
   });
 });
 
-test("bootstrap terminal observers no longer reread InstallConfig or write Capsule blueprints", async () => {
+test("Interface terminal observers do not reread InstallConfig or write Capsule blueprints", async () => {
   const source = await Bun.file(
-    new URL("../../../../core/bootstrap.ts", import.meta.url),
+    new URL("../../../../core/domains/interfaces/capsule_run_observers.ts", import.meta.url),
   ).text();
   const terminalObserver = source.slice(
-    source.indexOf("setTerminalRunObserver"),
-    source.indexOf("setApplyRunQueuedObserver"),
+    source.indexOf("  controller.setTerminalRunObserver("),
+    source.indexOf("  controller.setApplyRunQueuedObserver("),
   );
+  expect(terminalObserver).toContain("completeCapsulePlanObservation");
   expect(terminalObserver).not.toContain("getInstallConfig");
   expect(terminalObserver).not.toContain("ensureCapsuleBlueprints");
-  expect(source).toContain("CapsuleInterfaceMaterializationIntentDrainer");
-  expect(source).toContain("drainInterfaceMaterializationIntents");
+  const bootstrap = await Bun.file(
+    new URL("../../../../core/bootstrap.ts", import.meta.url),
+  ).text();
+  expect(bootstrap).toContain("CapsuleInterfaceMaterializationIntentDrainer");
+  expect(bootstrap).toContain("drainInterfaceMaterializationIntents");
+  expect(bootstrap).toContain("registerCapsuleInterfaceRunObservers(");
 });
