@@ -770,15 +770,19 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
 
     for (const scenario of [
       "saved", "unsaved", "refused", "retired", "overlapping read", "stalled opt-out saved", "stalled opt-out unsaved",
+      "stalled confirmation", "superseded confirmation",
     ] as const) {
       test(`automatic update setting confirms its saved value (${scenario})`, async ({ page }) => {
         const capsulePath = `/api/v1/capsules/${CAPSULE_ID}`;
         const replacement = PORTABLE_CAPSULES.ws_beta[0];
         const overlapping = scenario === "overlapping read";
         const stalled = scenario === "stalled opt-out saved" || scenario === "stalled opt-out unsaved";
-        const willSave = scenario === "saved" || overlapping || scenario === "stalled opt-out saved";
+        const stalledConfirmation = scenario === "stalled confirmation";
+        const supersededConfirmation = scenario === "superseded confirmation";
+        const recoverConfirmation = stalledConfirmation || supersededConfirmation;
+        const willSave = scenario === "saved" || overlapping || scenario === "stalled opt-out saved" || recoverConfirmation;
         const requestedValue = !stalled;
-        if (overlapping || stalled) await page.clock.install();
+        if (overlapping || stalled || stalledConfirmation) await page.clock.install();
         await page.addInitScript((path) => {
           localStorage.setItem("tg_lang", "en");
           const fetch = window.fetch.bind(window);
@@ -795,16 +799,42 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
         let release!: () => void;
         const held = new Promise<void>((resolve) => { release = resolve; });
         let stalledRequest: Route | undefined;
+        let newerRequest: Route | undefined;
+        let screenRetry: Route | undefined;
+        const screenFailure = {
+          id: "screen_intent_fixture", failureDigest: `sha256:${"d".repeat(64)}`, stateVersionId: "sv_screen_retry",
+          stateGeneration: 3, errorCode: "interface_materialization_failed",
+        };
+        const screenRetryPath = `${capsulePath}/interface-materialization-failures/${screenFailure.id}/retries`;
         let readsBeforeWrite = 0;
         let savedAutoUpdate = !requestedValue;
         let appReadsAfterWrite = 0;
+        let wroteSetting = false;
         const writes: { method: string; path: string; body: unknown }[] = [];
+        const appResponse = (written: boolean, autoUpdate: boolean) => ({
+          app: appView(CAPSULE_ID, PORTABLE_EXPECTATIONS.appName, {
+            progress: { revisionPreparing: overlapping && !written },
+            version: {
+              updateAvailable: false, stale: false, autoUpdate,
+              current: { ref: "main", commit: written ? "2222222" : "1111111" },
+            },
+            ...(supersededConfirmation && !written ? {
+              state: "needs_attention", primaryAction: "retry_screen",
+              problems: [{ code: "screen_unavailable", severity: "error", screenFailure }],
+            } : {}),
+          }),
+        });
         await page.route("**/api/v1/**", async (route) => {
           const request = route.request();
           const path = new URL(request.url()).pathname;
           const method = request.method();
           if (method !== "GET") writes.push({ method, path, body: request.postDataJSON() });
+          if (supersededConfirmation && path === screenRetryPath && method === "POST") {
+            screenRetry = route;
+            return;
+          }
           if (path === capsulePath && method === "PATCH") {
+            wroteSetting = true;
             if (scenario === "refused") return route.fulfill({ status: 409, json: { error: "write_refused" } });
             if (scenario === "retired") {
               await held;
@@ -815,22 +845,23 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
               stalledRequest = route;
               return;
             }
+            if (recoverConfirmation) return route.fulfill({ json: {} });
             return route.abort("failed");
           }
           if (path === `${capsulePath}/app`) {
-            const written = writes.length > 0;
+            const written = wroteSetting;
             const observedAutoUpdate = savedAutoUpdate;
             if (written) appReadsAfterWrite += 1;
             else if (++readsBeforeWrite === 2 && overlapping) await held;
-            return route.fulfill({ json: {
-              app: appView(CAPSULE_ID, PORTABLE_EXPECTATIONS.appName, {
-                progress: { revisionPreparing: overlapping && !written },
-                version: {
-                  updateAvailable: false, stale: false, autoUpdate: observedAutoUpdate,
-                  current: { ref: "main", commit: written ? "2222222" : "1111111" },
-                },
-              }),
-            } });
+            if (recoverConfirmation && appReadsAfterWrite === 1) {
+              stalledRequest = route;
+              return;
+            }
+            if (supersededConfirmation && appReadsAfterWrite === 2) {
+              newerRequest = route;
+              return;
+            }
+            return route.fulfill({ json: appResponse(written, observedAutoUpdate) });
           }
           if (path === `${capsulePath}/state-versions` ||
             path === `/api/v1/capsules/${replacement.id}/state-versions`) {
@@ -841,6 +872,10 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
 
         try {
           await page.goto(`/apps/${CAPSULE_ID}#version`, { waitUntil: "domcontentloaded" });
+          if (supersededConfirmation) {
+            await page.getByTestId("app-primary").getByRole("button", { name: "Try again", exact: true }).click();
+            await expect.poll(() => Boolean(screenRetry)).toBe(true);
+          }
           const checkbox = page.getByRole("checkbox", { name: "Update automatically when a newer version is found" });
           const feedback = page.getByTestId("app-version").getByRole("alert");
           await expect(checkbox).toBeChecked({ checked: !requestedValue });
@@ -855,7 +890,27 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
             await page.clock.fastForward(30_001);
           }
 
-          if (scenario === "retired") {
+          if (recoverConfirmation) {
+            await expect.poll(() => Boolean(stalledRequest)).toBe(true);
+            if (supersededConfirmation) {
+              await screenRetry!.fulfill({ json: { retry: {
+                id: screenFailure.id, capsuleId: CAPSULE_ID, stateVersionId: screenFailure.stateVersionId,
+                stateGeneration: screenFailure.stateGeneration, status: "pending",
+              } } });
+              await expect(page.getByTestId("screen-retry-result")).toContainText("The screen retry was accepted.");
+              await expect.poll(() => Boolean(newerRequest)).toBe(true);
+              await stalledRequest!.fulfill({ json: appResponse(true, savedAutoUpdate) });
+            } else {
+              await page.clock.fastForward(30_001);
+            }
+            await expect(feedback).toBeVisible();
+            await expect(checkbox).not.toBeChecked();
+            await expect(checkbox).toBeDisabled();
+            await page.getByRole("button", { name: "Check saved setting", exact: true }).click();
+            await expect(checkbox).toBeChecked();
+            await expect(checkbox).toBeEnabled();
+            await expect(feedback).toHaveCount(0);
+          } else if (scenario === "retired") {
             await expect.poll(() => writes.length).toBe(1);
             await page.evaluate((id) => {
               history.pushState(null, "", `/apps/${id}#version`);
@@ -891,11 +946,20 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
             await expect(checkbox).toBeChecked({ checked: !requestedValue });
             await expect(checkbox).toBeEnabled();
           }
-          expect(appReadsAfterWrite).toBe(scenario === "refused" || scenario === "retired" ? 0 : 1);
-          expect(writes).toEqual([{ method: "PATCH", path: capsulePath, body: { autoUpdate: requestedValue } }]);
+          const expectedReads = supersededConfirmation ? 3 : stalledConfirmation ? 2 :
+            scenario === "refused" || scenario === "retired" ? 0 : 1;
+          expect(appReadsAfterWrite).toBe(expectedReads);
+          expect(writes.filter(({ method }) => method === "PATCH")).toEqual([
+            { method: "PATCH", path: capsulePath, body: { autoUpdate: requestedValue } },
+          ]);
+          expect(writes.filter(({ method, path }) => method !== "PATCH" && path === screenRetryPath))
+            .toHaveLength(supersededConfirmation ? 1 : 0);
+          expect(writes).toHaveLength(supersededConfirmation ? 2 : 1);
         } finally {
           release();
           await stalledRequest?.abort("failed").catch(() => undefined);
+          await newerRequest?.abort("failed").catch(() => undefined);
+          await screenRetry?.abort("failed").catch(() => undefined);
         }
       });
     }

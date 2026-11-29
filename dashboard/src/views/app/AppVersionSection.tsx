@@ -37,7 +37,9 @@ export default function AppVersionSection(props: {
   readonly onRollback: (stateVersionId: string) => void;
   readonly autoUpdateBusy: boolean;
   readonly autoUpdateError?: string;
+  readonly autoUpdateReadUnconfirmed: boolean;
   readonly onAutoUpdate: (enabled: boolean) => void;
+  readonly onCheckAutoUpdate: () => void;
   readonly review: JSX.Element;
   readonly targetInputs?: JSX.Element;
 }): JSX.Element {
@@ -151,7 +153,7 @@ export default function AppVersionSection(props: {
         <Checkbox
           name="autoUpdate"
           checked={props.version.autoUpdate === true}
-          disabled={props.autoUpdateBusy}
+          disabled={props.autoUpdateBusy || props.autoUpdateReadUnconfirmed}
           onChange={(event) => {
             const enabled = event.currentTarget.checked;
             event.currentTarget.checked = props.version.autoUpdate === true;
@@ -162,6 +164,11 @@ export default function AppVersionSection(props: {
         <p class="ap-muted">{t("app.version.autoHint")}</p>
         <Show when={props.autoUpdateError}>
           {(message) => <p class="wa-error" role="alert">{message()}</p>}
+        </Show>
+        <Show when={props.autoUpdateReadUnconfirmed && props.autoUpdateError}>
+          <Button variant="secondary" type="button" disabled={props.autoUpdateBusy} onClick={props.onCheckAutoUpdate}>
+            {t("app.version.autoCheckSaved")}
+          </Button>
         </Show>
       </div>
 

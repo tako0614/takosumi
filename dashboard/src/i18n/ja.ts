@@ -632,6 +632,8 @@ export const ja = {
   "app.version.autoTitle": "自動更新",
   "app.version.autoLabel": "新しいバージョンが見つかったら自動で更新する",
   "app.version.autoHint": "作り直しや削除を含む変更は自動では行わず、確認を待ちます。",
+  "app.version.autoReadUnconfirmed": "保存済みの自動更新設定を確認できませんでした。",
+  "app.version.autoCheckSaved": "保存済みの設定を確認",
   "app.version.previousTitle": "前のバージョンに戻す",
   "app.version.previousEmpty": "まだ前のバージョンはありません。",
   "app.version.previousLoadFailed": "前のバージョンを読み込めませんでした。",

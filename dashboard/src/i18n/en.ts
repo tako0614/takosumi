@@ -620,6 +620,8 @@ export const en: Record<keyof typeof ja, string> = {
   "app.version.autoTitle": "Automatic updates",
   "app.version.autoLabel": "Update automatically when a newer version is found",
   "app.version.autoHint": "Changes that replace or delete resources are never applied automatically; they wait for your review.",
+  "app.version.autoReadUnconfirmed": "The saved automatic update setting couldn't be confirmed.",
+  "app.version.autoCheckSaved": "Check saved setting",
   "app.version.previousTitle": "Go back to a previous version",
   "app.version.previousEmpty": "No previous versions yet.",
   "app.version.previousLoadFailed": "Couldn't load previous versions.",
