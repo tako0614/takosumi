@@ -115,6 +115,38 @@ test("getRun's whole-read deadline covers a body that never settles", async () =
   });
 });
 
+test.each([
+  [403, "current", { status: 403, code: undefined, isHttpStatusFallback: true }],
+  [404, "current", { status: 404, code: undefined, isHttpStatusFallback: true }],
+  [429, "current", { status: 0, code: "request_timeout" }],
+  [503, "current", { status: 0, code: "request_timeout" }],
+  [403, "retired", { name: "AbortError" }],
+] as const)("getRun handles a stalled HTTP %i body in the %s scope", async (status, scope, expected) => {
+  const heldBody = deferred<unknown>();
+  const decode = jest.fn(() => heldBody.promise);
+  const request = jest.fn(async () => ({
+    status,
+    ok: false,
+    headers: new Headers({ "content-type": "application/json" }),
+    json: decode,
+  } as Response));
+  globalThis.fetch = request as unknown as typeof fetch;
+  let current = true;
+  const outcome = observe(getRun("run_refusal", { isCurrent: () => current }));
+  await flushContinuations();
+  expect(decode).toHaveBeenCalledTimes(1);
+  expect(outcome()).toBeUndefined();
+  current = scope === "current";
+  jest.advanceTimersByTime(30_000);
+  await flushContinuations();
+  expect(outcome()).toMatchObject({ error: expected });
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(jest.getTimerCount()).toBe(0);
+  heldBody.resolve({ error: { code: "late_receipt", message: "Late body" } });
+  await flushContinuations();
+  expect(outcome()).toMatchObject({ error: expected });
+});
+
 test("getRun preserves 200 and HTTP errors and clears the timer early", async () => {
   const requests: RequestInit[] = [];
   let response = new Response(JSON.stringify({ run: { id: "run_ok", status: "succeeded" } }), {

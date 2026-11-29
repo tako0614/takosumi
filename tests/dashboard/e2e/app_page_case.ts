@@ -2468,15 +2468,18 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       expect(seenMutations.some((entry) => entry.endsWith("/approve"))).toBe(false);
       expect(seenMutations.some((entry) => entry.endsWith("/apply"))).toBe(false);
 
-      // A global confirmation cannot outlive this embedded removal review.
+      // Leaving the embedded removal review dismisses its confirmation.
       await problems.getByTestId("app-review").getByRole("button", { name: "Approve this change", exact: true }).click();
       await expect(dialog).toContainText("Run this deletion?");
+      await expect(dialog.getByRole("button", { name: "Approve this change", exact: true })).toBeEnabled();
+      const beforeSwitch = seenMutations.length;
       await page.evaluate(() => {
         history.pushState(null, "", "/apps/cap_retry_d");
         window.dispatchEvent(new PopStateEvent("popstate"));
       });
       await expect(page.getByTestId("app-header")).toContainText("Retry Delta");
-      await dialog.getByRole("button", { name: "Approve this change", exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(seenMutations.slice(beforeSwitch)).toEqual([]);
       // The newly mounted app's normal review is the completion witness.
       await page.getByTestId("app-header").getByRole("button", { name: "Review again", exact: true }).click();
       await expect(page.getByTestId("app-problems").getByTestId("app-review")).toBeVisible();

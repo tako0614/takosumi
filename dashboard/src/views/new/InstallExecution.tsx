@@ -4,6 +4,7 @@ import {
   createMemo,
   createResource,
   createSignal,
+  on,
   onCleanup,
   Show,
   type JSX,
@@ -325,27 +326,35 @@ function isApplyRun(type: Run["type"] | undefined): boolean {
   return type === "apply" || type === "destroy_apply";
 }
 
+function isRunReadUnavailable(error: unknown): boolean {
+  return error instanceof ControlApiError &&
+    (error.status === 401 || error.status === 403 || error.status === 404);
+}
+
 export default function InstallExecution(props: Props) {
   let disposed = false;
   let executionEpoch = 0;
   let recoveryController: AbortController | undefined;
+  let approvalConfirmation: AbortController | undefined;
   onCleanup(() => {
     disposed = true;
     recoveryController?.abort();
+    approvalConfirmation?.abort();
   });
   const copy = () => REVIEW_COPY[props.purpose ?? "install"];
   const [runId, setRunId] = createSignal(props.initialRunId ?? props.planRunId);
   const executionScope = createMemo(() => JSON.stringify([
     props.capsuleId, props.planRunId, props.initialRunId ?? props.planRunId, props.uninstallConnectionScope,
   ]));
-  const readScope = createMemo(() => ({ id: runId(), review: executionScope() }));
+  const [readEpoch, setReadEpoch] = createSignal(0);
+  const readScope = createMemo(() => ({ id: runId(), review: executionScope(), epoch: readEpoch() }));
   const ownsRead = (scope: ReturnType<typeof readScope>) => !disposed && readScope() === scope;
   let authorizedRunScope: ReturnType<typeof readScope> | undefined;
   let terminalFrame: { scope: ReturnType<typeof readScope>; run: Run } | undefined;
   const [run, { mutate, refetch }] = createResource(runId, async (id) => {
     const scope = readScope();
     const frameAtStart = terminalFrame;
-    const value = await getRun(id, { isCurrent: () => ownsRead(scope) });
+    const value = await getRun(id, { cache: "no-store", isCurrent: () => ownsRead(scope) });
     if (value.id !== id || value.capsuleId !== props.capsuleId) throw new Error(t("installStore.recoveryUnverified"));
     if (ownsRead(scope)) {
       authorizedRunScope = scope;
@@ -357,9 +366,13 @@ export default function InstallExecution(props: Props) {
     return value;
   });
   // Never `run()` / `run.latest`: both THROW once a load has failed, and the
-  // 3s fallback read below means one 5xx mid-install replaced the whole app
-  // with the root reload card. A failed refetch keeps the last good run.
-  const runLatest = createLastGoodValue(run, (r) => r.id === runId() && r.capsuleId === props.capsuleId);
+  // 3s fallback read below must retain the last good Run through transient
+  // failures. Refusal retires it until a fresh read establishes access again.
+  const runLatest = createLastGoodValue(
+    run,
+    (r) => authorizedRunScope === readScope() && r.id === runId() && r.capsuleId === props.capsuleId,
+    (error) => !isRunReadUnavailable(error),
+  );
   const applyRequiresRecovery = () => runApplyRequiresRecovery(runLatest());
   const [applying, setApplying] = createSignal(false);
   const [stalePlanId, setStalePlanId] = createSignal<string>();
@@ -414,6 +427,17 @@ export default function InstallExecution(props: Props) {
   const [restarting, setRestarting] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [hasSeenApply, setHasSeenApply] = createSignal(false);
+  createEffect(on(() => run.error, (error) => {
+    if (!isRunReadUnavailable(error)) return;
+    // Also retire callbacks for the old evidence and any unsubmitted consent.
+    authorizedRunScope = undefined;
+    terminalFrame = undefined;
+    setReadEpoch((epoch) => epoch + 1);
+    setLogsOpen(false);
+    setConfirmed(false);
+    approvalConfirmation?.abort();
+    recoveryController?.abort();
+  }));
   createEffect(() => { if (isApplyRun(runLatest()?.type)) setHasSeenApply(true); });
   createEffect(() => {
     if (hasSeenApply() || applying() || applyUnconfirmed()) props.onApplyStarted?.();
@@ -463,6 +487,19 @@ export default function InstallExecution(props: Props) {
       globalThis.clearInterval(timer);
     });
   });
+
+  if (typeof document !== "undefined") {
+    let wasHidden = document.visibilityState === "hidden";
+    const onVisibility = () => {
+      const hidden = document.visibilityState === "hidden";
+      const returned = wasHidden && !hidden;
+      wasHidden = hidden;
+      // Active Runs already poll. Recheck a completed Run on return only.
+      if (returned && !run.loading && !installRunNeedsFallbackRead(runLatest())) void refetch();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    onCleanup(() => document.removeEventListener("visibilitychange", onVisibility));
+  }
 
   const readinessKey = () => {
     const latest = runLatest();
@@ -582,26 +619,33 @@ export default function InstallExecution(props: Props) {
     const plan = runLatest();
     if (!plan || plan.status !== "waiting_approval") return;
     const attempt = applyAttempt(plan);
-    if (!ownsApply(attempt)) return;
+    const scope = readScope();
+    const isCurrent = () => ownsRead(scope) && ownsApply(attempt);
+    if (!isCurrent()) return;
     // Approving a removal starts removing live resources: never one click.
     if (isRemoval()) {
+      approvalConfirmation?.abort();
+      const controller = new AbortController();
+      approvalConfirmation = controller;
       const ok = await confirm({
         title: t("run.approveConfirm.destroyTitle"),
         message: t("run.approveConfirm.destroyMessageGeneric"),
         confirmText: t("run.approve"),
         cancelText: t("common.cancel"),
         danger: true,
+        signal: controller.signal,
       });
+      if (approvalConfirmation === controller) approvalConfirmation = undefined;
       if (!ok) return;
     }
-    if (props.blockedReason || !ownsApply(attempt) || runLatest()?.status !== "waiting_approval" || approving()) return;
+    if (props.blockedReason || !isCurrent() || runLatest()?.status !== "waiting_approval" || approving()) return;
     setApproving(true);
     setError(null);
     try {
-      const approved = await approveRun(plan, { reason: "dashboard install review", isCurrent: () => ownsApply(attempt) });
-      if (ownsApply(attempt)) mutate(approved);
+      const approved = await approveRun(plan, { reason: "dashboard install review", isCurrent });
+      if (isCurrent()) mutate(approved);
     } catch (cause) {
-      if (ownsApply(attempt)) setError(friendlyError(cause, t).message);
+      if (isCurrent()) setError(friendlyError(cause, t).message);
     } finally {
       if (sameOwner(attempt)) setApproving(false);
     }
@@ -657,13 +701,15 @@ export default function InstallExecution(props: Props) {
       });
       identifyApply(envelope.run.id, attempt);
     } catch (cause) {
-      if (!ownsApply(attempt)) return;
+      if (!sameOwner(attempt)) return;
       if (cause instanceof ControlApiIndeterminateError && cause.operation === "apply") {
+        // Read denial can retire the projection after the Apply was sent.
+        // Its unknown outcome still prevents a second Apply.
         setRecoverableApply(attempt);
         setApplyUnconfirmed(true);
         setError(t("run.applyUnconfirmed"));
         await recoverApply(attempt);
-      } else {
+      } else if (ownsApply(attempt)) {
         const refusal = cause instanceof ControlApiError ? cause : undefined;
         // These typed refusals also occur before Apply admission while
         // checking materialized inputs against the selected connection.
@@ -702,6 +748,7 @@ export default function InstallExecution(props: Props) {
     observedInitialRun = scope;
     executionEpoch += 1;
     recoveryController?.abort();
+    approvalConfirmation?.abort();
     setRecoverableApply(undefined); setCheckingApply(false); setApplying(false); setApproving(false);
     setRestarting(false);
     setConfirmed(false); setApplyUnconfirmed(false); setError(null); setRefusedConnectionPlanId(undefined);
@@ -1174,21 +1221,27 @@ export default function InstallExecution(props: Props) {
         )}
       </Show>
 
-      <details class="iv-advanced" classList={{ "iv-resource-disclosure": isInstall() }} onToggle={(event) => setLogsOpen(event.currentTarget.open)}>
-        <summary>{t("installStore.logs")}<Show when={isInstall()}><ChevronDown size={16} aria-hidden="true" /></Show></summary>
-        <Show when={(props.purpose ?? "install") === "install" && planReady() ? runLatest() : undefined}>
-          {(current) => <Button href={`/runs/${encodeURIComponent(current().id)}`} variant="ghost" icon={<ExternalLink size={16} />}>{t("installStore.runDetails")}</Button>}
-        </Show>
-        <Show when={logs.loading && !logLatest()}><Spinner size={16} /></Show>
-        <Show when={logs.error}><p role="alert">{fetchFailedMessage(logs.error, t)}</p></Show>
-        <Show when={!logs.error && logLatest()}>{(value) => <pre class="iv-log-lines" data-testid="install-run-logs">{
-          value().logs.diagnostics.map((d) => `[${d.severity}] ${d.message}${d.detail ? `\n${d.detail}` : ""}`).join("\n") || t("installStore.noLogs")
-        }</pre>}</Show>
-      </details>
+      <Show when={runLatest()}>
+        <details class="iv-advanced" classList={{ "iv-resource-disclosure": isInstall() }} onToggle={(event) => {
+          if (event.currentTarget.isConnected) setLogsOpen(event.currentTarget.open);
+        }}>
+          <summary>{t("installStore.logs")}<Show when={isInstall()}><ChevronDown size={16} aria-hidden="true" /></Show></summary>
+          <Show when={isInstall() && planReady() ? runLatest() : undefined}>
+            {(current) => <Button href={`/runs/${encodeURIComponent(current().id)}`} variant="ghost" icon={<ExternalLink size={16} />}>{t("installStore.runDetails")}</Button>}
+          </Show>
+          <Show when={logsOpen()}>
+            <Show when={logs.loading && !logLatest()}><Spinner size={16} /></Show>
+            <Show when={logs.error}><p role="alert">{fetchFailedMessage(logs.error, t)}</p></Show>
+            <Show when={!logs.error && logLatest()}>{(value) => <pre class="iv-log-lines" data-testid="install-run-logs">{
+              value().logs.diagnostics.map((d) => `[${d.severity}] ${d.message}${d.detail ? `\n${d.detail}` : ""}`).join("\n") || t("installStore.noLogs")
+            }</pre>}</Show>
+          </Show>
+        </details>
+      </Show>
 
       {/* The keyed value must be the message itself; `error() && …` passed
           `true` and rendered an empty alert. */}
-      <Show when={!readinessFailure() && error()}>
+      <Show when={runLatest() && !readinessFailure() && error()}>
         {(message) => (
           <div class="iv-error" role="alert">
             <AlertCircle size={18} aria-hidden="true" />

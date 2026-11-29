@@ -3309,7 +3309,7 @@ export async function destroyPlanCapsule(capsuleId: string): Promise<unknown> {
 
 async function readRun(
   id: string,
-  options: ControlReadScope,
+  options: ControlReadScope & Pick<RequestOpts, "onResponseStatus">,
   reuseRecentSharedAuthProbe = false,
 ): Promise<Run> {
   const body = await controlFetch<{ run: Run }>(
@@ -3318,6 +3318,7 @@ async function readRun(
       signal: options.signal,
       cache: options.cache,
       isCurrent: options.isCurrent,
+      onResponseStatus: options.onResponseStatus,
       reuseRecentSharedAuthProbe,
     },
   );
@@ -3332,8 +3333,21 @@ export async function getRunWithOptions(
 }
 
 export async function getRun(id: string, options: Pick<RequestOpts, "cache" | "isCurrent" | "reuseRecentSharedAuthProbe"> = {}): Promise<Run> {
-  return await withControlDeadline("Run read", options, (scope) =>
-    readRun(id, scope, options.reuseRecentSharedAuthProbe));
+  let refusalStatus: number | undefined;
+  try {
+    return await withControlDeadline("Run read", options, (scope) =>
+      readRun(id, {
+        ...scope,
+        onResponseStatus: (status) => {
+          if (status === 403 || status === 404) refusalStatus = status;
+        },
+      }, options.reuseRecentSharedAuthProbe));
+  } catch (failure) {
+    const refusal = clientRejectionOnDeadline(refusalStatus, failure);
+    if (!refusal) throw failure;
+    throwIfReadRetired(options);
+    throw refusal;
+  }
 }
 
 /**

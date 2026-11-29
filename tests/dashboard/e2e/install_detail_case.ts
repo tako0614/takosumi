@@ -447,6 +447,146 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       }
     });
 
+    for (const [denied, heldBody] of [[403, false], [404, false], [404, true]] as const) {
+      test(`install review retires its evidence when the Run returns ${denied}${heldBody ? " with a stalled body" : ""}`, async ({ page }) => {
+        if (heldBody) await page.clock.install();
+        const f = await detailFixture(page, base);
+        const runPath = `/api/v1/runs/${planId}`;
+        const streamPath = `${runPath}/stream`;
+        const streamSeen = Promise.withResolvers<void>();
+        const recoveryStarted = Promise.withResolvers<void>();
+        const allowRecovery = Promise.withResolvers<void>();
+        let phase: "initial" | "transient" | "denied" | "recovery" = "initial";
+        let reads = 0;
+        let streams = 0;
+        let logReads = 0;
+        const run = {
+          id: planId, workspaceId: "ws_alpha", capsuleId: capId, type: "plan",
+          status: denied === 403 ? "waiting_approval" : "succeeded",
+          requiresApproval: true, summary: { add: 2, change: 1, destroy: 0 }, policyStatus: "pass",
+          createdAt: now, createdBy: "portable-e2e",
+        };
+        await page.addInitScript(({ runPath, streamPath, denied, heldBody }) => {
+          const close = EventSource.prototype.close;
+          EventSource.prototype.close = function () {
+            if (new URL(this.url).pathname === streamPath) {
+              const root = document.documentElement;
+              root.dataset.installStreamCloses = String(Number(root.dataset.installStreamCloses ?? 0) + 1);
+            }
+            close.call(this);
+          };
+          const json = Response.prototype.json;
+          Response.prototype.json = async function () {
+            if (heldBody && this.status === denied && this.url && new URL(this.url).pathname === runPath) {
+              document.documentElement.dataset.installRunRefusalHeaders = String(this.status);
+              return await new Promise(() => {});
+            }
+            const body = await json.call(this);
+            if (this.url && new URL(this.url).pathname === runPath && this.status === 503) {
+              requestAnimationFrame(() => requestAnimationFrame(() => {
+                document.documentElement.dataset.installTransientRunRead = "true";
+              }));
+            }
+            return body;
+          };
+        }, { runPath, streamPath, denied, heldBody });
+        await page.route((url) => url.pathname === runPath, async (route) => {
+          reads++;
+          if (phase === "denied") return route.fulfill({ status: denied, json: { error: { code: "fixture_run_denied" } } });
+          if (phase === "transient") return route.fulfill({ status: 503, json: { error: { code: "fixture_run_unavailable" } } });
+          if (phase === "recovery") {
+            recoveryStarted.resolve();
+            await allowRecovery.promise;
+          }
+          return route.fulfill({ json: { run } });
+        });
+        await page.route((url) => url.pathname === streamPath, (route) => {
+          streams++;
+          streamSeen.resolve();
+          return route.fulfill({ contentType: "text/event-stream", body: "retry: 60000\n\n" });
+        });
+        await page.route((url) => url.pathname === `${runPath}/logs`, (route) => route.fulfill({
+          json: { diagnostics: [{ severity: "info", message: `Fixture Run log ${++logReads}` }], auditEvents: [] },
+        }));
+        const returnToTab = () => page.evaluate(() => {
+          for (const state of ["hidden", "visible"]) {
+            Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+            document.dispatchEvent(new Event("visibilitychange"));
+          }
+        });
+
+        try {
+          await page.goto(sourceUrl);
+          await openInstallSheet(page);
+          const review = planReview(page);
+          const approve = review.getByRole("button", { name: "Approve this change", exact: true });
+          const install = review.getByRole("button", { name: "Install", exact: true });
+          const confirmed = review.getByRole("checkbox", { name: "I reviewed these changes" });
+          const planDetails = review.getByTestId("install-resource-details");
+          const logs = review.getByTestId("install-run-logs");
+          const progress = review.getByText("Progress and logs", { exact: true });
+          const action = denied === 403 ? approve : install;
+          await expect(action).toBeVisible();
+          if (denied === 403) await streamSeen.promise;
+          else {
+            await confirmed.check();
+            await expect(install).toBeEnabled();
+          }
+          await progress.click();
+          await expect(logs).toContainText("Fixture Run log");
+          await expect(planDetails).toHaveCount(1);
+
+          if (denied === 403) {
+            phase = "transient";
+            await expect(page.locator("html")).toHaveAttribute("data-install-transient-run-read", "true");
+            await expect(action).toBeVisible();
+            await expect(logs).toContainText("Fixture Run log");
+          } else {
+            expect(reads).toBe(1);
+            expect(streams).toBe(0);
+          }
+
+          phase = "denied";
+          if (denied === 404) await returnToTab();
+          if (heldBody) {
+            await expect(page.locator("html")).toHaveAttribute("data-install-run-refusal-headers", String(denied));
+            await page.clock.fastForward(30_000);
+          }
+          await expect(review.getByRole("alert")).toBeVisible();
+          await expect(action).toHaveCount(0);
+          await expect(planDetails).toHaveCount(0);
+          await expect(logs).toHaveCount(0);
+          if (denied === 403) {
+            await expect(page.locator("html")).toHaveAttribute("data-install-stream-closes", "1");
+            expect(streams).toBe(1);
+          } else {
+            await expect(confirmed).toHaveCount(0);
+            expect(reads).toBe(2);
+          }
+
+          phase = "recovery";
+          await recoveryStarted.promise;
+          await expect(planDetails).toHaveCount(0);
+          await expect(action).toHaveCount(0);
+          await expect(logs).toHaveCount(0);
+          allowRecovery.resolve();
+          await expect(action).toBeVisible();
+          await expect(planDetails).toHaveCount(1);
+          await expect(logs).toHaveCount(0);
+          if (denied === 403) {
+            await expect.poll(() => streams).toBe(2);
+          } else {
+            await expect(confirmed).not.toBeChecked();
+            await expect(install).toBeDisabled();
+            expect(streams).toBe(0);
+          }
+          expect(f.mutations.some((entry) => /\/(apply|approve)$/u.test(entry))).toBe(false);
+        } finally {
+          allowRecovery.resolve();
+        }
+      });
+    }
+
     for (const entry of ["Git", "Store", "Git with a refused replay"] as const) {
       test(`reopening the same ${entry} install after a lost creation response resumes the original attempt`, async ({ page }) => {
         const originalStoreModule = "deploy/original";
