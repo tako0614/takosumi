@@ -928,13 +928,14 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
   /** Install: the only place an attempt begins. */
   const start = async (
     candidate: InstallCandidate,
-    startOptions: { readonly fromStore: boolean },
+    startOptions: { readonly fromStore: boolean; readonly isCurrent?: () => boolean },
   ): Promise<void> => {
     // An attempt the URL already names (even one still loading) is the one
     // this page follows; Install never starts a second beside it.
-    if (mutating() || response() || untrack(options.attemptId)) return;
+    if (mutating() || response() || untrack(options.attemptId) || startOptions.isCurrent?.() === false) return;
     let expected = epoch;
-    const stillOpening = () => !disposed && expected === epoch && !untrack(options.attemptId);
+    const stillOpening = () => !disposed && expected === epoch && !untrack(options.attemptId) &&
+      (startOptions.isCurrent?.() ?? true);
     setMutating("start");
     setError(undefined);
     try {
@@ -979,7 +980,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
           replay: previousKey !== undefined,
           beforeDispatch: () => retainInstallStartReceipt(storageKey, { key, ...(latest ? { latest } : {}) }),
         });
-        if (adoptNewAttempt(created, expected, { latest })) {
+        if (stillStartingHere() && adoptNewAttempt(created, expected, { latest })) {
           releaseInstallStartReceipt(storageKey, key);
         }
       } catch (cause) {

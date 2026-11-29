@@ -18,6 +18,7 @@ import { Navigate, useLocation, useNavigate } from "@solidjs/router";
 import { ArrowLeft, ChevronDown, ExternalLink } from "lucide-solid";
 import { matchingInstalledApps, normalizeInstallConfigSourceUrl, type GitInstallPlan } from "takosumi-contract";
 import Page from "../account/components/auth/Page.tsx";
+import { currentSessionCheck } from "../account/lib/session.ts";
 import AppFace from "../../components/AppFace.tsx";
 import { Button, FormField, Input, Select, Spinner } from "../../components/ui/index.ts";
 import { StoreBrowser, type StoreCatalogCache } from "../store/StoreBrowser.tsx";
@@ -293,10 +294,8 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
     ({ expectedGit, ...source }) => readListing(source, expectedGit),
   );
   const [ref, setRef] = createSignal(prefill()?.ref ?? "");
-  const [sourceAuth, setSourceAuth] = createSignal("");
   createEffect(on(() => `${prefill()?.git ?? ""}|${store()?.listingId ?? ""}`, () => {
     setRef(prefill()?.ref ?? "");
-    setSourceAuth("");
   }, { defer: true }));
   const [completed, setCompleted] = createSignal<InstallCompletionTarget & {
     readonly screen: "reading" | "empty" | "unavailable" | "ready";
@@ -391,21 +390,63 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
     ? t("installStore.installed")
     : t("installStore.installedCount", { count: existingApps().length });
 
-  // Private repositories: a personal or operator-provided Git connection may
-  // read the source. Legacy Workspace connections remain usable as well.
-  // Offered only before Install, so only read then.
-  const [connections] = createResource(
-    () => attempt.view().stage === "candidate" && !fromStore()
-      ? { workspaceId: currentWorkspaceId() || undefined }
-      : false,
-    (scope) => listConnections(scope.workspaceId),
+  // Private repositories may use a verified Git connection from the current
+  // account list, or the existing legacy Workspace list on older servers.
+  const browserCandidateRoute = () =>
+    `${window.location.pathname}${withInstallAttempt(window.location.search, undefined)}`;
+  const connectionOwner = createMemo(() => !fromStore() && selectedGitUrl() ? {
+    route: `${location.pathname}${withInstallAttempt(location.search, undefined)}`,
+    workspaceId: currentWorkspaceId() || undefined,
+    principalId: props.principalId,
+    accountId: props.accountId,
+    sessionIsCurrent: currentSessionCheck(),
+  } : undefined);
+  type ConnectionOwner = NonNullable<ReturnType<typeof connectionOwner>>;
+  const ownsConnections = (owner: ConnectionOwner) =>
+    !disposed && connectionOwner() === owner && owner.sessionIsCurrent();
+  const [connections, { refetch: refetchConnections }] = createResource<
+    { readonly rows: Awaited<ReturnType<typeof listConnections>>; readonly isCurrent: () => boolean },
+    ConnectionOwner
+  >(
+    () => attempt.view().stage === "candidate" ? connectionOwner() : undefined,
+    async (owner, { refetching }) => {
+      // Solid can mount the incoming view before browser history is committed.
+      let entryRoute = refetching === false ? browserCandidateRoute() : undefined;
+      const isCurrent = () => {
+        if (!ownsConnections(owner) || attempt.view().stage !== "candidate") return false;
+        const route = browserCandidateRoute();
+        if (route !== owner.route) return route === entryRoute;
+        entryRoute = undefined;
+        return true;
+      };
+      const rows = await listConnections(owner.workspaceId, { cache: "no-store", isCurrent });
+      return { rows, isCurrent };
+    },
   );
-  const sourceConnections = () =>
-    (readyOrUndefined(connections) ?? []).filter(
+  const sourceConnections = () => {
+    const result = readyOrUndefined(connections);
+    return (result?.isCurrent() ? result.rows : []).filter(
       (connection) =>
         connection.status === "verified" &&
         (connection.kind === "source_git_https_token" || connection.kind === "source_git_ssh_key"),
     );
+  };
+  const [sourceChoice, setSourceChoice] = createSignal<{ readonly id: string; readonly owner: ConnectionOwner }>();
+  const selectedSourceAuth = () => {
+    const choice = sourceChoice();
+    return choice && ownsConnections(choice.owner) && sourceConnections().some((row) => row.id === choice.id)
+      ? choice : undefined;
+  };
+  const setSourceAuth = (id: string) => {
+    const owner = connectionOwner();
+    setSourceChoice(id && owner ? { id, owner } : undefined);
+  };
+  const retryConnections = () => {
+    const owner = connectionOwner();
+    if (!owner || !ownsConnections(owner) || owner.route !== browserCandidateRoute() ||
+      attempt.view().stage !== "candidate" || connections.loading) return;
+    void Promise.resolve(refetchConnections()).catch(() => undefined);
+  };
 
   const title = () => {
     const selected = listed();
@@ -461,15 +502,20 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
   const install = () => {
     if (sourceMismatch()) return;
     if (installedApps.state !== "ready") return;
+    const selected = selectedSourceAuth();
     void attempt.start(
       {
         url: gitUrl(),
         ref: ref(),
         sourcePath: prefill()?.sourcePath ?? ".",
         modulePath: listed()?.source.path ?? prefill()?.path ?? "",
-        ...(sourceAuth() ? { authConnectionId: sourceAuth() } : {}),
+        ...(selected ? { authConnectionId: selected.id } : {}),
       },
-      { fromStore: fromStore() },
+      {
+        fromStore: fromStore(),
+        ...(selected ? { isCurrent: () => ownsConnections(selected.owner) &&
+          selected.owner.route === browserCandidateRoute() && !installAttemptId(window.location.search) } : {}),
+      },
     );
   };
 
@@ -642,9 +688,13 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
                     <p class="iv-error" role="alert">{t("installStore.installedReadFailed")}</p>
                     <Button type="button" variant="secondary" onClick={() => void refetchInstalledApps()}>{t("common.retry")}</Button>
                   </Show>
+                  <Show when={connectionOwner() && connections.error && !connections.loading}>
+                    <p class="iv-error" role="alert">{t("installStore.sourceConnectionsLoadFailed")}</p>
+                    <Button type="button" variant="secondary" onClick={retryConnections}>{t("common.retry")}</Button>
+                  </Show>
                   <Show when={sourceConnections().length > 0}>
                     <FormField label={t("installStore.sourceAuth")}>
-                      <Select value={sourceAuth()} onChange={(event) => setSourceAuth(event.currentTarget.value)}>
+                      <Select value={selectedSourceAuth()?.id ?? ""} onChange={(event) => setSourceAuth(event.currentTarget.value)}>
                         <option value="">{t("installStore.publicSource")}</option>
                         <For each={sourceConnections()}>
                           {(connection) => (

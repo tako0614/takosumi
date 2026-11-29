@@ -332,6 +332,108 @@ async function expectNothingStored(page: Page, ...values: string[]): Promise<voi
 export function registerInstallDetailCases(mode: string, base: (page: Page, provider: boolean) => Promise<BaseFixture>) {
   test.describe("Inline app detail installation", () => {
     test.skip(mode !== "portable", "controlled API fixture; not production evidence");
+    test("a stalled Git connection read can be retried before choosing a private repository connection", async ({ page }) => {
+      await page.clock.install();
+      const f = await detailFixture(page, base);
+      const path = "/api/v1/connections";
+      const chosen = {
+        id: "conn_selected_git_fixture", scope: "personal", ownerAccountId: "sub_portable_e2e",
+        kind: "source_git_https_token", status: "verified", displayName: "Private Git fixture",
+        provider: "git", providerSource: "git", materialization: "env", envNames: [],
+        createdAt: now, updatedAt: now,
+      };
+      const available = [
+        chosen,
+        { ...chosen, id: "conn_another_git", kind: "source_git_ssh_key", displayName: "Another Git fixture" },
+        { ...chosen, id: "conn_pending_git", status: "pending", displayName: "Pending private Git" },
+        { ...chosen, id: "conn_cloud_fixture", kind: undefined, displayName: "Provider-only fixture" },
+      ];
+      const reads: string[] = [];
+      await page.addInitScript((path) => {
+        const fetchResponse = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          const url = new URL(input instanceof Request ? input.url : input, location.href);
+          if (url.pathname === path && init?.cache === "no-store") {
+            document.documentElement.dataset.installGitFreshRead = "true";
+          }
+          const response = await fetchResponse(input, init);
+          if (response.headers.has("x-fixture-held-git-connections")) {
+            Object.defineProperty(response, "json", { value: () => {
+              document.documentElement.dataset.installGitConnectionBodyHeld = "true";
+              return new Promise(() => {});
+            } });
+          }
+          return response;
+        };
+      }, path);
+      await page.route((url) => url.pathname === path, (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        reads.push(route.request().method());
+        return route.fulfill({
+          json: { connections: available },
+          ...(reads.length === 1 ? { headers: { "x-fixture-held-git-connections": "1" } } : {}),
+        });
+      });
+      await page.goto(sourceUrl, { waitUntil: "domcontentloaded" });
+      await expect(page.locator("html")).toHaveAttribute("data-install-git-connection-body-held", "true");
+      await page.clock.fastForward(30_100);
+      await expect(page.getByRole("alert").getByText("Couldn't load Git connections.")).toBeVisible();
+      const install = page.getByRole("button", { name: "Install", exact: true });
+      await expect(install).toBeEnabled();
+      expect(f.mutations).toEqual([]);
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
+      const select = page.getByLabel("Git connection");
+      await expect(select.locator("option")).toHaveText(["Public repository", "Private Git fixture", "Another Git fixture"]);
+      await select.selectOption(chosen.id);
+      await expect(page.locator("html")).toHaveAttribute("data-install-git-fresh-read", "true");
+      expect(reads).toEqual(["GET", "GET"]);
+      expect(f.mutations).toEqual([]);
+      const request = page.waitForRequest((request) =>
+        request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/install-plans");
+      await install.click();
+      expect((await request).postDataJSON().source).toMatchObject({
+        authConnectionId: chosen.id, ref: sourceCommit, url: "https://github.com/example/cloudflare-service.git",
+      });
+      await expect.poll(() => f.attempts.log.creates.length).toBe(1);
+      expect(f.mutations.filter((entry) => entry === attemptPost)).toEqual([attemptPost]);
+    });
+
+    test("a late legacy Git connection list cannot replace the current Workspace's choices", async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("takosumi.currentWorkspaceId", "ws_alpha"));
+      const f = await detailFixture(page, base);
+      await page.route("**/api/v1/apps**", (route) =>
+        route.fulfill({ status: 404, json: { error: { code: "route_not_found" } } }));
+      const oldBody = Promise.withResolvers<void>();
+      const reads: (string | null)[] = [];
+      await page.route((url) => url.pathname === "/api/v1/connections", async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const workspaceId = new URL(route.request().url()).searchParams.get("workspaceId");
+        reads.push(workspaceId);
+        if (workspaceId === "ws_alpha") await oldBody.promise;
+        const name = workspaceId === "ws_alpha" ? "Alpha Git fixture" : "Beta Git fixture";
+        return route.fulfill({ json: { connections: [{
+          id: `conn_${workspaceId}_git_fixture`, workspaceId, scope: "workspace",
+          kind: "source_git_https_token", status: "verified", displayName: name,
+        }] } });
+      });
+      await page.goto(sourceUrl, { waitUntil: "domcontentloaded" });
+      const workspace = page.locator(".topbar select.workspace-switcher");
+      const choices = page.getByLabel("Git connection");
+      await expect(workspace).toHaveValue("ws_alpha");
+      await expect.poll(() => reads).toEqual(["ws_alpha"]);
+      await workspace.selectOption("ws_beta");
+      await expect(choices.locator("option")).toHaveText(["Public repository", "Beta Git fixture"]);
+      const previousResponse = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === "/api/v1/connections" && url.searchParams.get("workspaceId") === "ws_alpha";
+      });
+      oldBody.resolve();
+      expect(await (await previousResponse).finished()).toBeNull();
+      await expect(choices.locator("option")).toHaveText(["Public repository", "Beta Git fixture"]);
+      expect(reads).toEqual(["ws_alpha", "ws_beta"]);
+      expect(f.mutations).toEqual([]);
+    });
+
     for (const completion of ["initial GET", "terminal frame", "fallback GET"] as const) {
       test(`install review retires its Run stream on ${completion}`, async ({ page }) => {
         if (completion === "fallback GET") await page.clock.install();
