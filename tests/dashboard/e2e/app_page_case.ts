@@ -260,6 +260,165 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       }
     });
 
+    test("an app read refusal closes its open confirmation until both app reads succeed", async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
+      await page.clock.install();
+      const contextPath = `/api/v1/capsules/${CAPSULE_ID}`;
+      const appPath = `${contextPath}/app`;
+      await page.addInitScript(path => {
+        const fetchResponse = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          const response = await fetchResponse(input, init);
+          if (new URL(response.url).pathname === path && response.status === 404) {
+            Object.defineProperty(response, "json", { value: () => {
+              document.documentElement.dataset.appRefusalBodyHeld = "true";
+              return new Promise(() => {});
+            } });
+          }
+          return response;
+        };
+      }, appPath);
+
+      let phase: "initial" | "transient" | "denied" | "partial" | "current" = "initial";
+      const writes: string[] = [];
+      let currentRoleReads = 0;
+      const screenUrl = "https://apps.example.test/current-office";
+      await page.route("**/api/v1/**", route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (request.method() !== "GET") writes.push(path);
+        if (path === "/api/v1/apps" && phase === "current") {
+          currentRoleReads += 1;
+          return route.fulfill({ json: { apps: PORTABLE_APPS.map(app =>
+            app.capsuleId === CAPSULE_ID ? { ...app, role: "member" } : app) } });
+        }
+        if (path === contextPath && phase === "partial") {
+          return route.fulfill({ status: 503, json: { error: "configuration_unavailable" } });
+        }
+        if (path !== appPath) return route.fallback();
+        if (phase === "transient") return route.fulfill({ status: 503, json: { error: "app_unavailable" } });
+        if (phase === "denied") return route.fulfill({ status: 404, json: { error: "route_missing" } });
+        return route.fulfill({ json: { app: appView(CAPSULE_ID, PORTABLE_EXPECTATIONS.appName, {
+          progress: { revisionPreparing: phase === "initial" },
+          screens: [{ interfaceId: "if_current", name: "app.launcher", title: "Office", url: screenUrl }],
+        }) } });
+      });
+
+      await page.goto(`/apps/${CAPSULE_ID}#danger`, { waitUntil: "domcontentloaded" });
+      const appPage = page.getByTestId("app-page");
+      const dialog = page.getByRole("dialog");
+      const loadFailed = page.getByRole("heading", { name: "Couldn't load this app", exact: true });
+      const retry = page.getByRole("button", { name: "Retry", exact: true });
+      await expect(appPage).toHaveAttribute("data-app-section", "danger");
+      await page.getByTestId("app-uninstall").getByRole("button", { name: "Uninstall", exact: true }).click();
+      await expect(dialog).toBeVisible();
+
+      phase = "transient";
+      const transient = page.waitForResponse(response =>
+        new URL(response.url()).pathname === appPath && response.status() === 503);
+      await page.clock.fastForward(15_001);
+      await transient;
+      await expect(appPage.getByText("Couldn't fetch the latest state", { exact: false })).toBeVisible();
+      await expect(dialog).toBeVisible();
+
+      phase = "denied";
+      await page.clock.fastForward(15_001);
+      await expect(page.locator("html")).toHaveAttribute("data-app-refusal-body-held", "true");
+      await page.clock.fastForward(30_001);
+      await expect(loadFailed).toBeVisible();
+      await expect(page.getByRole("heading", { name: "App not found", exact: true })).toHaveCount(0);
+      await expect(appPage).toHaveCount(0);
+      await expect(dialog).toHaveCount(0);
+      await expect(page).not.toHaveTitle(new RegExp(PORTABLE_EXPECTATIONS.appName, "u"));
+
+      phase = "partial";
+      const partialContext = page.waitForResponse(response =>
+        new URL(response.url()).pathname === contextPath && response.status() === 503);
+      const partialApp = page.waitForResponse(response =>
+        new URL(response.url()).pathname === appPath && response.ok());
+      await retry.click();
+      await Promise.all([partialContext, partialApp]);
+      await expect(retry).toBeEnabled();
+      await expect(loadFailed).toBeVisible();
+      await expect(appPage).toHaveCount(0);
+
+      phase = "current";
+      await retry.click();
+      await expect(appPage).toHaveAttribute("data-app-section", "danger");
+      await expect(dialog).toHaveCount(0);
+      await expect.poll(() => currentRoleReads).toBe(1);
+      await expect(page.getByTestId("app-uninstall")).toHaveCount(0);
+      await showAppOverview(page);
+      await expect(appPage.getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", screenUrl);
+      expect(writes).toEqual([]);
+    });
+
+    test("a sharing confirmation closes when app access is refused", async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
+      await page.clock.install();
+      const appPath = `/api/v1/capsules/${CAPSULE_ID}/app`;
+      const writes: string[] = [];
+      let refused = false;
+      await page.route("**/api/v1/**", route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (request.method() !== "GET") writes.push(`${request.method()} ${path}`);
+        if (path !== appPath) return route.fallback();
+        return refused
+          ? route.fulfill({ status: 403, json: { error: "forbidden" } })
+          : route.fulfill({ json: { app: appView(CAPSULE_ID, PORTABLE_EXPECTATIONS.appName, {
+            progress: { revisionPreparing: true },
+          }) } });
+      });
+      await page.goto(`/apps/${CAPSULE_ID}#sharing`, { waitUntil: "domcontentloaded" });
+      const remove = page.getByTestId("app-sharing").getByRole("button", { name: /^Remove Hanako Sato .* as a member$/u });
+      await expect(remove).toBeEnabled();
+      await remove.evaluate((button: HTMLButtonElement) => button.click());
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByRole("button", { name: "Remove member", exact: true })).toBeVisible();
+
+      refused = true;
+      const denied = page.waitForResponse(response =>
+        new URL(response.url()).pathname === appPath && response.status() === 403);
+      await page.clock.fastForward(15_001);
+      await denied;
+      await expect(page.getByRole("heading", { name: "Couldn't load this app", exact: true })).toBeVisible();
+      await expect(dialog).toHaveCount(0);
+      expect(writes).toEqual([]);
+    });
+
+    test("a missing Capsule after progress ends retires the old app", async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
+      await page.clock.install();
+      const contextPath = `/api/v1/capsules/${CAPSULE_ID}`;
+      let phase: "preparing" | "applying" | "completed" = "preparing";
+      await page.route("**/api/v1/**", route => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === contextPath && phase === "completed") {
+          return route.fulfill({ status: 404, json: { error: "not_found" } });
+        }
+        if (path !== `${contextPath}/app`) return route.fallback();
+        return route.fulfill({ json: { app: appView(CAPSULE_ID, PORTABLE_EXPECTATIONS.appName, {
+          state: phase === "applying" ? "updating" : "installed",
+          primaryAction: phase === "applying" ? "none" : "open",
+          progress: { revisionPreparing: phase === "preparing" },
+        }) } });
+      });
+
+      await page.goto(`/apps/${CAPSULE_ID}`, { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-state", "installed");
+      phase = "applying";
+      await page.clock.fastForward(15_001);
+      await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-state", "updating");
+      phase = "completed";
+      const contextDenied = page.waitForResponse(response =>
+        new URL(response.url()).pathname === contextPath && response.status() === 404);
+      await page.clock.fastForward(15_001);
+      await contextDenied;
+      await expect(page.getByRole("heading", { name: "App not found", exact: true })).toBeVisible();
+      await expect(page.getByTestId("app-page")).toHaveCount(0);
+    });
+
     for (const response of ["lost response", "save timeout", "stalled readback"] as const) {
       test(`an ordinary uninstall reopens the submitted Plan after a ${response}`, async ({ page }) => {
         await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));

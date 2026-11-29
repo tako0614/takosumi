@@ -34,7 +34,10 @@ import {
   onMount,
   Show,
   Switch,
+  type Accessor,
   type JSX,
+  type Resource,
+  type ResourceActions,
 } from "solid-js";
 import { useLocation, useNavigate } from "@solidjs/router";
 import type { DestroyProviderConnectionReplacement } from "takosumi-contract";
@@ -83,7 +86,7 @@ import {
 import { useConfirmDialog } from "../../lib/confirm-dialog.ts";
 import { friendlyError } from "../../lib/error-copy.ts";
 import { clearCapsuleListCache } from "../../lib/capsule-list.ts";
-import { createLastGoodValue } from "../../lib/resource-read.ts";
+import { createLastGoodValue, readyOrUndefined } from "../../lib/resource-read.ts";
 import {
   releaseObservedRevisionPlanAttempt,
   type RevisionPlanAttemptScope,
@@ -193,7 +196,7 @@ function scrollToSection(section: AppPageSection | "review") {
   document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "instant" });
 }
 
-export default function AppManagePage(props: {
+type AppManageProps = {
   readonly capsuleId: string;
   /** Signed-in principal (kept for embedding pages; screens come from the server). */
   readonly principalId?: string;
@@ -209,13 +212,171 @@ export default function AppManagePage(props: {
   readonly justInstalled?: boolean;
   /** Every fresh read of the app, so an embedding page can follow it. */
   readonly onCapsule?: (capsule: Capsule) => void;
-}): JSX.Element {
+};
+
+type AppConfigurationContext = Awaited<ReturnType<typeof getCapsuleConfigurationContext>>;
+type AppReadOptions = {
+  readonly signal?: AbortSignal;
+  readonly isCurrent?: () => boolean;
+  readonly cache?: "no-store";
+  readonly workspaceId?: string;
+};
+type AppReadTrigger = AbortSignal | AppReadOptions;
+
+type AppManagementReads = {
+  readonly context: Resource<AppConfigurationContext>;
+  readonly contextLatest: Accessor<AppConfigurationContext | undefined>;
+  readonly refetchContext: ResourceActions<AppConfigurationContext | undefined, AppReadTrigger>["refetch"];
+  readonly appView: Resource<CapsuleAppView>;
+  readonly app: Accessor<CapsuleAppView | undefined>;
+  readonly refetchApp: ResourceActions<CapsuleAppView | undefined, AppReadTrigger>["refetch"];
+};
+
+function isAppReadRefusal(error: unknown): error is ControlApiError {
+  return error instanceof ControlApiError &&
+    (error.status === 401 || error.status === 403 || error.status === 404);
+}
+
+export default function AppManagePage(props: AppManageProps): JSX.Element {
+  let disposed = false;
+  let accessEpoch = 0;
+  onCleanup(() => { disposed = true; });
+  const capsuleId = () => props.capsuleId;
+  const readOptions = (id: string, trigger?: AppReadTrigger | boolean) => {
+    const options = trigger instanceof AbortSignal ? { signal: trigger } :
+      typeof trigger === "object" ? trigger : {};
+    const epoch = accessEpoch;
+    const account = props.accountId;
+    const principal = props.principalId;
+    const sessionIsCurrent = currentSessionCheck();
+    return {
+      ...options,
+      isCurrent: () => !disposed && accessEpoch === epoch && capsuleId() === id &&
+        account === props.accountId && principal === props.principalId && sessionIsCurrent() &&
+        (options.isCurrent?.() ?? true),
+    };
+  };
+
+  const [context, { refetch: refetchContext }] = createResource<AppConfigurationContext, string, AppReadTrigger>(
+    capsuleId,
+    (id, { refetching }) => getCapsuleConfigurationContext(id, {
+      ...readOptions(id, refetching), reuseRecentSharedAuthProbe: !refetching,
+    }),
+  );
+  const [appView, { refetch: refetchApp }] = createResource<CapsuleAppView, string, AppReadTrigger>(
+    capsuleId,
+    (id, { refetching }) => {
+      const options = readOptions(id, refetching);
+      return getCapsuleAppWithSignal(id, options.signal, options);
+    },
+  );
+  // Retain a view through transport failures while the app is still readable.
+  const contextLatest = createLastGoodValue(context, (value) => value.capsule.id === capsuleId(),
+    (error) => !isAppReadRefusal(error));
+  const app = createLastGoodValue(appView, (value) => value.capsuleId === capsuleId(),
+    (error) => !isAppReadRefusal(error));
+  const [refusal, setRefusal] = createSignal<ControlApiError>();
+  const [retrying, setRetrying] = createSignal(false);
+  const resourceRefusal = () => isAppReadRefusal(context.error) ? context.error :
+    isAppReadRefusal(appView.error) ? appView.error : undefined;
+  createEffect(on(resourceRefusal, (error) => {
+    if (!error || refusal()) return;
+    accessEpoch += 1;
+    resetAppOwnershipCache();
+    setRefusal(error);
+  }));
+
+  const retryAppReads = async () => {
+    if (retrying()) return;
+    const id = capsuleId();
+    const options = readOptions(id, { cache: "no-store" });
+    setRetrying(true);
+    try {
+      const [freshContext, freshApp] = await Promise.all([refetchContext(options), refetchApp(options)]);
+      if (options.isCurrent() && freshContext?.capsule.id === id && freshApp?.capsuleId === id &&
+        freshContext.capsule.workspaceId === freshApp.workspaceId &&
+        freshContext === readyOrUndefined(context) && freshApp === readyOrUndefined(appView)) {
+        if (refusal()) resetAppOwnershipCache();
+        setRefusal(undefined);
+      }
+    } finally {
+      if (!disposed) setRetrying(false);
+    }
+  };
+
+  const loadError = () => resourceRefusal() ?? refusal() ??
+    (contextLatest() ? undefined : context.error) ?? (app() ? undefined : appView.error);
+  // Only the Capsule record can establish that the app is missing. A missing
+  // App projection can also indicate an unavailable endpoint.
+  const notFound = () => !contextLatest() && isCapsuleNotFound(context.error);
+  createEffect(() => {
+    if (loadError()) setDocumentTitle(notFound() ? t("app.notFound") : t("app.loadFailedTitle"));
+  });
+
+  const reads: AppManagementReads = { context, contextLatest, refetchContext, appView, app, refetchApp };
+  return (
+    <Switch>
+      <Match when={loadError()}>
+        {(error) => (
+          <Show
+            when={notFound()}
+            fallback={
+              <EmptyState
+                headingLevel={1}
+                title={t("app.loadFailedTitle")}
+                message={friendlyError(error(), t).message}
+                action={
+                  <Button
+                    variant="secondary"
+                    type="button"
+                    busy={retrying()}
+                    onClick={() => void retryAppReads()}
+                  >
+                    {t("common.retry")}
+                  </Button>
+                }
+              />
+            }
+          >
+            <EmptyState
+              headingLevel={1}
+              title={t("app.notFound")}
+              message={t("app.notFoundMessage")}
+              action={
+                <Button variant="secondary" href="/">
+                  {t("app.backHome")}
+                </Button>
+              }
+            />
+          </Show>
+        )}
+      </Match>
+      <Match when={!contextLatest() || !app()}>
+        <div class="ap-page">
+          <Skeleton variant="block" />
+        </div>
+      </Match>
+      <Match when={contextLatest() && app()}>
+        {/* A refusal disposes the whole management scope, including its drafts and dialogs. */}
+        <AppManageContent page={props} reads={reads} />
+      </Match>
+    </Switch>
+  );
+}
+
+function AppManageContent({ page: props, reads }: { page: AppManageProps; reads: AppManagementReads }): JSX.Element {
+  const { context, contextLatest, refetchContext, appView, app, refetchApp } = reads;
   const navigate = useNavigate();
   const location = useLocation();
   const { confirm } = useConfirmDialog();
   let disposed = false;
   let uninstallReadController: AbortController | undefined;
-  onCleanup(() => { disposed = true; uninstallReadController?.abort(); });
+  let uninstallConfirmation: AbortController | undefined;
+  onCleanup(() => {
+    disposed = true;
+    uninstallReadController?.abort();
+    uninstallConfirmation?.abort();
+  });
   const capsuleId = () => props.capsuleId;
   const activeSection = () => props.section;
   const [visited, setVisited] = createSignal<{
@@ -257,20 +418,6 @@ export default function AppManagePage(props: {
     navigate(appPaneHref(), { scroll: false });
   };
 
-  // --- the app and the server's view of it -----------------------------------
-  const [context, { refetch: refetchContext }] = createResource<Awaited<ReturnType<typeof getCapsuleConfigurationContext>>, string, AbortSignal | { readonly signal?: AbortSignal; readonly isCurrent: () => boolean }>(
-    capsuleId,
-    (id, { refetching }) => getCapsuleConfigurationContext(id, refetching instanceof AbortSignal
-      ? { signal: refetching }
-      : typeof refetching === "object" && refetching !== null ? refetching
-      : { reuseRecentSharedAuthProbe: !refetching }),
-  );
-  // Never `context()`/`.latest` directly: both throw once a read failed. A
-  // failed refetch keeps the last good app on screen with a quiet notice.
-  const contextLatest = createLastGoodValue(
-    context,
-    (value) => value.capsule.id === capsuleId(),
-  );
   const capsule = () => contextLatest()?.capsule;
   const authorityGuard = () => contextLatest()?.authorityGuard;
   const workspaceId = () => capsule()?.workspaceId;
@@ -288,24 +435,9 @@ export default function AppManagePage(props: {
 
 
 
-  const [appView, { refetch: refetchApp }] = createResource<CapsuleAppView, string, AbortSignal | {
-    readonly signal?: AbortSignal;
-    readonly isCurrent: () => boolean;
-    readonly cache?: "no-store";
-    readonly workspaceId?: string;
-  }>(capsuleId, (id, info) =>
-    getCapsuleAppWithSignal(id, info.refetching instanceof AbortSignal ? info.refetching
-      : info.refetching && typeof info.refetching === "object" ? info.refetching.signal : undefined,
-      typeof info.refetching === "object" && info.refetching !== null && !(info.refetching instanceof AbortSignal) ? info.refetching : {}));
-  const app = createLastGoodValue(appView, (value) => value.capsuleId === capsuleId());
   const destroyed = () => app()?.state === "uninstalled";
   const applied = () => app()?.applied === true;
   const managed = () => applied() && !destroyed();
-  const loadError = () => (contextLatest() ? undefined : context.error) ?? (app() ? undefined : appView.error);
-  // Only the app's own record decides "not found": a view the server could
-  // not serve (for example a skewed deploy) is unreadable, not missing.
-  const notFound = () => !contextLatest() && isCapsuleNotFound(context.error);
-
   const [installConfig, { refetch: refetchInstallConfig }] = createResource(
     () => {
       const view = app();
@@ -450,9 +582,6 @@ export default function AppManagePage(props: {
   createEffect(() => {
     const inst = capsule();
     if (inst) setDocumentTitle(displayName() || inst.name);
-    else if (context.error) {
-      setDocumentTitle(notFound() ? t("app.notFound") : t("app.loadFailedTitle"));
-    }
   });
 
   createEffect(() => {
@@ -1253,6 +1382,7 @@ export default function AppManagePage(props: {
   createEffect(on(uninstallScope, () => {
     uninstallEpoch += 1;
     uninstallReadController?.abort();
+    uninstallConfirmation?.abort();
     setUninstallBusy(false);
     setUninstallError(undefined);
     setUninstallRecovery(undefined);
@@ -1329,7 +1459,11 @@ export default function AppManagePage(props: {
     const selection = uninstallAttempt("schedule", inst);
     const days = graceDays();
     const connectionNotice = uninstallConnectionNotice();
+    uninstallConfirmation?.abort();
+    const confirmation = new AbortController();
+    uninstallConfirmation = confirmation;
     const ok = await confirm({
+      signal: confirmation.signal,
       title: t("app.uninstall.confirmTitle"),
       message: [
         !applied()
@@ -1350,6 +1484,7 @@ export default function AppManagePage(props: {
       cancelText: t("common.cancel"),
       danger: true,
     });
+    if (uninstallConfirmation === confirmation) uninstallConfirmation = undefined;
     if (!ok || !ownsUninstall(selection) || uninstallBusy()) return;
     const operation = { ...selection, epoch: ++uninstallEpoch };
     setUninstallBusy(true);
@@ -1740,47 +1875,7 @@ export default function AppManagePage(props: {
   );
 
   return (
-    <Switch>
-      <Match when={!loadError() && (!contextLatest() || !app())}>
-        <div class="ap-page">
-          <Skeleton variant="block" />
-        </div>
-      </Match>
-      <Match when={loadError()}>
-        {(error) => (
-          <Show
-            when={notFound()}
-            fallback={
-              <EmptyState
-                headingLevel={1}
-                title={t("app.loadFailedTitle")}
-                message={friendlyError(error(), t).message}
-                action={
-                  <Button
-                    variant="secondary"
-                    type="button"
-                    onClick={() => void Promise.allSettled([refetchContext(), refetchApp()])}
-                  >
-                    {t("common.retry")}
-                  </Button>
-                }
-              />
-            }
-          >
-            <EmptyState
-              headingLevel={1}
-              title={t("app.notFound")}
-              message={t("app.notFoundMessage")}
-              action={
-                <Button variant="secondary" href="/">
-                  {t("app.backHome")}
-                </Button>
-              }
-            />
-          </Show>
-        )}
-      </Match>
-      <Match when={capsule() && app() ? { inst: capsule()!, view: app()! } : undefined}>
+    <Show when={capsule() && app() ? { inst: capsule()!, view: app()! } : undefined}>
         {(loaded) => {
           const inst = () => loaded().inst;
           const view = () => loaded().view;
@@ -2246,7 +2341,6 @@ export default function AppManagePage(props: {
             </AppSectionVisibility.Provider>
           );
         }}
-      </Match>
-    </Switch>
+    </Show>
   );
 }

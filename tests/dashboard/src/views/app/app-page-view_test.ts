@@ -77,9 +77,9 @@ describe("installed app page", () => {
   });
 
   test("state, problems, screens and history come from the server's per-app reads", () => {
-    expect(page).toContain("getCapsuleAppWithSignal(id, info.refetching instanceof AbortSignal ? info.refetching");
-    expect(page).toContain("info.refetching.signal : undefined,");
-    expect(page).toContain('!(info.refetching instanceof AbortSignal) ? info.refetching : {}');
+    expect(page).toContain("getCapsuleAppWithSignal(id, options.signal, options)");
+    expect(page).toContain("const options = readOptions(id, refetching)");
+    expect(page).toContain("(options.isCurrent?.() ?? true)");
     expect(page).toMatch(/listCapsuleRuns\(id, \{\s+limit: APP_HISTORY_PAGE_SIZE, types: APP_HISTORY_RUN_TYPES,/u);
     expect(page).toContain("data-app-state={view().state}");
     expect(page).toContain("t(appStateSentence(view()))");

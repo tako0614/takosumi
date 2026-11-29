@@ -204,7 +204,11 @@ export default function AppSettingsSection(props: {
 }): JSX.Element {
   const { confirm } = useConfirmDialog();
   let disposed = false;
-  onCleanup(() => { disposed = true; });
+  let navigationConfirmation: AbortController | undefined;
+  onCleanup(() => {
+    disposed = true;
+    navigationConfirmation?.abort();
+  });
   const [rows, setRows] = createSignal<ProviderBinding[]>([]);
   const [bindingsDirty, setBindingsDirty] = createSignal(false);
   const [variableRows, setVariableRows] = createSignal<ConfigVariableRow[]>([]);
@@ -286,7 +290,7 @@ export default function AppSettingsSection(props: {
   const readPending = () =>
     props.installConfigLoading || props.authorityLoading || props.bindingsLoading;
   useBeforeLeave((event) => {
-    if (event.defaultPrevented || !dirty()) return;
+    if (disposed || event.defaultPrevented || !dirty()) return;
     // Solid supplies a delta for browser Back/Forward. At that point the
     // browser URL is the destination, while event.from is the old route.
     try {
@@ -300,14 +304,22 @@ export default function AppSettingsSection(props: {
       // An unparseable destination never exempts a dirty form.
     }
     event.preventDefault();
+    const capsuleId = props.capsuleId;
+    const sessionIsCurrent = currentSessionCheck();
+    navigationConfirmation?.abort();
+    const confirmation = new AbortController();
+    navigationConfirmation = confirmation;
     void (async () => {
       const proceed = await confirm({
+        signal: confirmation.signal,
         title: t("app.settings.leaveConfirm.title"),
         message: t("app.settings.leaveConfirm.body"),
         confirmText: t("app.settings.leaveConfirm.confirm"),
         cancelText: t("common.cancel"),
       });
-      if (proceed) event.retry(true);
+      if (navigationConfirmation === confirmation) navigationConfirmation = undefined;
+      if (proceed && !confirmation.signal.aborted && !disposed &&
+        props.capsuleId === capsuleId && sessionIsCurrent()) event.retry(true);
     })();
   });
 
