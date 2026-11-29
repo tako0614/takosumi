@@ -780,6 +780,8 @@ export const ja = {
   "app.uninstall.bannerDue": "{name} の猶予期間が終わりました。まもなくアンインストールします。",
   "app.uninstall.bannerDestroying": "{name} をアンインストールしています。",
   "app.uninstall.bannerBlocked": "{name} の自動のアンインストールを止めました。安全に取り除けることを確かめられなかったためです。取り消すか、今すぐアンインストールしてください。",
+  "app.uninstall.bannerAuthorizationBlocked": "予約時の権限を確認できなかったため、{name} の自動アンインストールが停止しました。",
+  "app.uninstall.rescheduleAfterAuthorization": "アンインストールを予約し直すには、この予約を取り消して、現在の権限で再度予約してください。",
   "app.uninstall.bannerConnection": "{name} のアンインストールにはクラウド接続の復旧が必要です。",
   "app.uninstall.bannerConnectionRemoved": "{name} のアンインストールは保留中です。",
   "app.uninstall.connectionRemoved": "このアプリの削除に使っていたクラウド接続が失われています。",

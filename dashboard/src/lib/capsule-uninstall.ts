@@ -86,6 +86,14 @@ export function appUninstallFailure(app: Pick<CapsuleAppView, "problems">) {
   );
 }
 
+export function appUninstallAuthorizationBlocked(app: Pick<CapsuleAppView, "problems">): boolean {
+  return app.problems.some((problem) => problem.code === "uninstall_blocked" && (
+    problem.reason === "uninstall_requester_missing" ||
+    problem.reason === "uninstall_requester_denied" ||
+    problem.reason === "uninstall_authorization_unavailable"
+  ));
+}
+
 export function appUninstallRecoveryMode(
   app: Pick<CapsuleAppView, "applied" | "state" | "progress" | "uninstall" | "problems" | "latestRun">,
 ): "unavailable" | "failed" | undefined {
@@ -113,6 +121,7 @@ export function appUninstallBanner(
   now: number = Date.now(),
 ): string {
   const record = app.uninstall.scheduled;
+  if (appUninstallAuthorizationBlocked(app)) return t("app.uninstall.bannerAuthorizationBlocked", { name });
   const notice = appUninstallConnectionNotice(app);
   if (notice === "app.uninstall.connectionRemoved") return t("app.uninstall.bannerConnectionRemoved", { name });
   if (notice === "app.uninstall.connectionUnavailable") return t("app.uninstall.bannerConnection", { name });

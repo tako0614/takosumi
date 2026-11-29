@@ -768,6 +768,8 @@ export const en: Record<keyof typeof ja, string> = {
   "app.uninstall.bannerDue": "The grace period for {name} has ended. It will be uninstalled shortly.",
   "app.uninstall.bannerDestroying": "Uninstalling {name}.",
   "app.uninstall.bannerBlocked": "Automatic uninstall of {name} was stopped because it couldn't be confirmed safe. Cancel it, or uninstall now.",
+  "app.uninstall.bannerAuthorizationBlocked": "Automatic uninstall of {name} stopped because the permissions used to schedule it could no longer be verified.",
+  "app.uninstall.rescheduleAfterAuthorization": "To schedule uninstall again, cancel this reservation and request it again with your current permissions.",
   "app.uninstall.bannerConnection": "Uninstalling {name} requires a working cloud connection.",
   "app.uninstall.bannerConnectionRemoved": "Uninstalling {name} is on hold.",
   "app.uninstall.connectionRemoved": "The cloud connection for this uninstall was removed.",
