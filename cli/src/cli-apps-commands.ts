@@ -8,14 +8,13 @@ import {
   requestDeployControlApi,
 } from "./cli-deploy-control-api.ts";
 import { isRecord, stringValue } from "./cli-util.ts";
+import { parseObservationTimeout, withinAppObservation } from "./cli-observation.ts";
 import {
-  MAX_APP_OBSERVATION_MS,
   runAppApply,
   runAppHistory,
   runAppRecoverUninstall,
   runAppRollback,
   runAppUpdate,
-  withinAppObservation,
 } from "./cli-app-update-commands.ts";
 
 const APPS_PATH = "/api/v1/apps";
@@ -51,17 +50,6 @@ function isMissingAppRoute(error: unknown, allowUnclassified = false): error is 
         error.body.error === "not_found" ||
         isCodeOnlyRouteNotFound || isDocumentedRouteNotFound
       )));
-}
-
-function appObservationTimeout(value: string | boolean | undefined, io: CliIo): number | undefined {
-  const timeoutMs = value === undefined ? MAX_APP_OBSERVATION_MS : Number(value);
-  if (value === true || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_APP_OBSERVATION_MS) {
-    io.stderr(isJapaneseCli()
-      ? "--timeout-ms には 1〜120000 の整数を指定してください。"
-      : "--timeout-ms must be an integer between 1 and 120000");
-    return undefined;
-  }
-  return timeoutMs;
 }
 
 function reportAppRequestFailure(error: unknown, receivedStatus: number | undefined, io: CliIo): number | undefined {
@@ -104,7 +92,7 @@ export async function runAppsList(args: string[], io: CliIo): Promise<number> {
     return 0;
   }
   const workspaceId = optionalStringOption(options, "workspace");
-  const timeoutMs = appObservationTimeout(options.timeoutMs, io);
+  const timeoutMs = parseObservationTimeout(options.timeoutMs, io);
   if (timeoutMs === undefined) return 2;
   let responseStatus: number | undefined;
   try {
@@ -184,7 +172,7 @@ export async function runAppInstall(args: string[], io: CliIo): Promise<number> 
     io.stderr("--idempotency-key must be 1-256 bytes without control characters");
     return 2;
   }
-  const timeoutMs = appObservationTimeout(options.timeoutMs, io);
+  const timeoutMs = parseObservationTimeout(options.timeoutMs, io);
   if (timeoutMs === undefined) return 2;
   const idempotencyKey = typeof requestedIdempotencyKey === "string"
     ? requestedIdempotencyKey
@@ -300,7 +288,7 @@ export async function runAppUninstall(args: string[], io: CliIo): Promise<number
       : `Pass --yes to confirm uninstalling app ${capsuleId}.`);
     return 2;
   }
-  const timeoutMs = appObservationTimeout(options.timeoutMs, io);
+  const timeoutMs = parseObservationTimeout(options.timeoutMs, io);
   if (timeoutMs === undefined) return 2;
   const json = booleanOption(options, "json");
   let responseStatus: number | undefined;

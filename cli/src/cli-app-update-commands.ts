@@ -9,11 +9,16 @@ import type { CliIo } from "./cli-io.ts";
 import { isJapaneseCli } from "./cli-help.ts";
 import { DeployControlApiError, deployControlApiBase, requestDeployControlApi, type CliOptions } from "./cli-deploy-control-api.ts";
 import { canonicalJson, isRecord } from "./cli-util.ts";
+import {
+  MAX_APP_OBSERVATION_MS as MAX_WAIT_MS,
+  Refusal,
+  withinAppObservation as within,
+} from "./cli-observation.ts";
 
-const MAX_WAIT_MS = 120_000;
+export { MAX_APP_OBSERVATION_MS, withinAppObservation } from "./cli-observation.ts";
+
 const TOKEN = /^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/u;
 const SETTLED = new Set(["succeeded", "failed", "cancelled", "expired"]);
-class Refusal extends Error { constructor(readonly code: string) { super(code); } }
 type ApplyRunType = "apply" | "destroy_apply";
 type Scope = { readonly appId: string; readonly planId: string; readonly workspaceId: string; readonly type: ApplyRunType };
 const ARGUMENT_REFUSALS = new Set([
@@ -75,18 +80,6 @@ function bounded(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length > 0 && value.trim() === value &&
     new TextEncoder().encode(value).length <= max && !/[\u0000-\u001f\u007f]/u.test(value);
 }
-
-async function within<T>(ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => {
-    reject(new Refusal("observation_timeout")); controller.abort();
-  }, ms); });
-  try { return await Promise.race([work(controller.signal), deadline]); }
-  finally { clearTimeout(timer); controller.abort(); }
-}
-
-export { MAX_WAIT_MS as MAX_APP_OBSERVATION_MS, within as withinAppObservation };
 
 async function pause(ms: number, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
