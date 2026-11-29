@@ -75,6 +75,7 @@ import {
   listProviderConnections,
   listSourceSnapshots,
   listStateVersions,
+  type PublicStateVersion,
   planCapsule,
   requireReviewableRevisionPlan,
   resumeCapsuleConfigurationPlan,
@@ -226,6 +227,7 @@ type AppReadOptions = {
 type AppReadTrigger = AbortSignal | AppReadOptions;
 
 type AppManagementReads = {
+  readonly readOptions: (id: string, trigger?: AppReadTrigger | boolean) => AppReadOptions & { readonly isCurrent: () => boolean };
   readonly context: Resource<AppConfigurationContext>;
   readonly contextLatest: Accessor<AppConfigurationContext | undefined>;
   readonly refetchContext: ResourceActions<AppConfigurationContext | undefined, AppReadTrigger>["refetch"];
@@ -321,7 +323,7 @@ export default function AppManagePage(props: AppManageProps): JSX.Element {
     if (loadError()) setDocumentTitle(notFound() ? t("app.notFound") : t("app.loadFailedTitle"));
   });
 
-  const reads: AppManagementReads = { context, contextLatest, refetchContext, appView, app, refetchApp };
+  const reads: AppManagementReads = { readOptions, context, contextLatest, refetchContext, appView, app, refetchApp };
   return (
     <Switch>
       <Match when={loadError()}>
@@ -469,11 +471,17 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     capsuleDisplayName(installConfigValue(), locale()) ??
     capsule()?.name ?? "";
 
-  const [stateVersions, { refetch: refetchStateVersions }] = createResource(
+  const [stateVersions, { refetch: refetchStateVersions }] = createResource<readonly PublicStateVersion[], string>(
     () => (applied() && versionsVisited() ? capsuleId() : null),
-    listStateVersions,
+    (id, { refetching }) => {
+      const scope = reads.readOptions(id, refetching !== false);
+      return listStateVersions(id, {
+        ...scope, cache: "no-store", withDeadline: true,
+        isCurrent: () => !disposed && scope.isCurrent(),
+      });
+    },
   );
-  const stateVersionList = () => settledValue(stateVersions) ?? [];
+  const stateVersionList = () => stateVersions.error ? [] : settledValue(stateVersions) ?? [];
   const currentStateVersion = createMemo(() => {
     const id = capsule()?.currentStateVersionId;
     return id ? stateVersionList().find((version) => version.id === id) : undefined;
@@ -2153,6 +2161,9 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
                   stateVersions={stateVersionList()}
                   stateVersionsLoading={stateVersions.loading}
                   stateVersionsFailed={Boolean(stateVersions.error)}
+                  onRetryStateVersions={() => {
+                    if (ownsPage() && activeSection() === "version" && !stateVersions.loading) void refetchStateVersions();
+                  }}
                   versionLabels={versionLabels()}
                   revisionReady={revisionReady()}
                   reviewBusy={reviewBusy() || versionChangeBusy(view())}

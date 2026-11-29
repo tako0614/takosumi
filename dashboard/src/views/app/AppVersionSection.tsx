@@ -26,6 +26,7 @@ export default function AppVersionSection(props: {
   readonly stateVersions: readonly PublicStateVersion[];
   readonly stateVersionsLoading: boolean;
   readonly stateVersionsFailed: boolean;
+  readonly onRetryStateVersions: () => void;
   /** Version applied by each StateVersion, where it is known. */
   readonly versionLabels: ReadonlyMap<string, string>;
   readonly revisionReady: boolean;
@@ -180,7 +181,14 @@ export default function AppVersionSection(props: {
         >
           <Show
             when={!props.stateVersionsFailed}
-            fallback={<p class="wa-error" role="alert">{t("app.version.previousLoadFailed")}</p>}
+            fallback={
+              <>
+                <p class="wa-error" role="alert">{t("app.version.previousLoadFailed")}</p>
+                <Button variant="secondary" size="sm" type="button" onClick={props.onRetryStateVersions}>
+                  {t("common.retry")}
+                </Button>
+              </>
+            }
           >
             <Show
               when={previous().length > 0}
