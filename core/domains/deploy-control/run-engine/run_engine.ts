@@ -312,13 +312,10 @@ import type {
   ReleaseActivationAction,
   ReleaseActivationCommand,
 } from "./release_activation.ts";
-// These controller collaborators remain runtime imports while their owning
-// modules are split into focused deploy-control modules.
 import {
   auditEvent,
-  defaultProviderMirrorRequiredForProfile,
   providerInstallationAuditEvents,
-} from "../mod.ts";
+} from "../audit_events.ts";
 import {
   publicCapsule,
   publicPlanRun,
@@ -330,7 +327,10 @@ import {
   RUN_HEARTBEAT_STALE_MS,
   RUN_RENEWAL_INTERVAL_MS,
 } from "../run_lifecycle.ts";
-import { executionEvidenceAuthoritiesEqual } from "../runner_profiles.ts";
+import {
+  defaultProviderMirrorRequiredForProfile,
+  executionEvidenceAuthoritiesEqual,
+} from "../runner_profiles.ts";
 
 /**
  * Reads module dispatch fields off the persisted plan-run-inputs sidecar.
