@@ -2715,6 +2715,7 @@ export async function listCapsuleRuns(
     readonly planRunId?: string;
     readonly signal?: AbortSignal;
     readonly isCurrent?: () => boolean;
+    readonly withDeadline?: boolean;
   } = {},
 ): Promise<CapsuleRunPage> {
   const params = new URLSearchParams();
@@ -2725,11 +2726,10 @@ export async function listCapsuleRuns(
   for (const type of options.types ?? []) params.append("type", type);
   if (options.planRunId !== undefined) params.set("planRunId", options.planRunId);
   const search = params.toString();
-  const body = await withControlDeadline("App history read", options, (scope) =>
-    controlFetch<{ runs?: unknown; nextCursor?: unknown }>(
-      `${BASE}/capsules/${encodeURIComponent(capsuleId)}/runs${search ? `?${search}` : ""}`,
-      scope,
-    ));
+  const path = `${BASE}/capsules/${encodeURIComponent(capsuleId)}/runs${search ? `?${search}` : ""}`;
+  const request = (scope: ControlReadScope) => controlFetch<{ runs?: unknown; nextCursor?: unknown }>(path, scope);
+  const scope = { signal: options.signal, isCurrent: options.isCurrent };
+  const body = options.withDeadline ? await withControlDeadline("App history read", scope, request) : await request(scope);
   // A page without its list is unreadable, never an empty history.
   if (
     !isRecord(body) ||

@@ -377,7 +377,7 @@ export default function AppManagePage(props: {
   );
 
   // --- history: the app's own Runs, page by page --------------------------------
-  const [historyFirst, { refetch: refetchHistory }] = createResource<CapsuleRunPage, string, { readonly signal?: AbortSignal; readonly isCurrent: () => boolean }>(
+  const [historyFirst, { refetch: refetchHistory }] = createResource<CapsuleRunPage, string, { readonly signal?: AbortSignal; readonly isCurrent: () => boolean; readonly withDeadline?: boolean }>(
     () => versionsVisited() ? capsuleId() : null,
     (id, { refetching }) => listCapsuleRuns(id, {
       limit: APP_HISTORY_PAGE_SIZE, types: APP_HISTORY_RUN_TYPES,
@@ -1380,7 +1380,7 @@ export default function AppManagePage(props: {
       await recoverUninstall(operation);
       if (scope.isCurrent()) {
         // The current app and reservation determine the outcome. History can refresh separately.
-        void Promise.resolve(refetchHistory({ ...scope, signal: AbortSignal.timeout(UNINSTALL_READ_TIMEOUT_MS) }))
+        void Promise.resolve(refetchHistory({ ...scope, signal: AbortSignal.timeout(UNINSTALL_READ_TIMEOUT_MS), withDeadline: true }))
           .catch(() => undefined);
       }
     } catch (cause) {
