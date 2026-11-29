@@ -307,13 +307,15 @@ function formatAppInstall(value: unknown, json: boolean, legacyWorkspaceId?: str
 }
 
 function formatAppUninstall(capsuleId: string, value: unknown, json: boolean): string {
-  const { status, uninstall } = readAppUninstallStatus(capsuleId, value);
+  const receipt = readAppUninstallStatus(capsuleId, value);
+  const { status, uninstall } = receipt;
   const alreadyDeleted = isRecord(value) && value.alreadyDeleted === true;
   if (alreadyDeleted ? status !== "destroyed"
     : status !== "uninstalled" || !uninstall || uninstall.phase === "cancelled") {
     throw new Error(appUninstallStatusUnconfirmed());
   }
   if (json) return JSON.stringify(value, null, 2);
+  if (uninstall?.blocked) return uninstallStatusText(receipt);
   if (alreadyDeleted) {
     return isJapaneseCli()
       ? `アプリ ${capsuleId} は既にアンインストールされています。`
@@ -338,25 +340,50 @@ function readAppUninstallStatus(capsuleId: string, value: unknown) {
   let uninstall = null;
   if (capsule.uninstall !== undefined) {
     if (!isRecord(capsule.uninstall)) throw new Error(appUninstallStatusUnconfirmed());
-    const { id, phase, requestedAt, scheduledDestroyAt } = capsule.uninstall;
+    const { id, phase, requestedAt, scheduledDestroyAt, blockedReason, authorizationRejectedAt } = capsule.uninstall;
     if (typeof id !== "string" || /^[A-Za-z0-9_-]{1,256}$/u.exec(id)?.[0] !== id ||
       (phase !== "scheduled" && phase !== "destroying" && phase !== "cancelled") ||
       typeof requestedAt !== "string" || !Number.isFinite(Date.parse(requestedAt)) ||
       typeof scheduledDestroyAt !== "string" || !Number.isFinite(Date.parse(scheduledDestroyAt))) {
       throw new Error(appUninstallStatusUnconfirmed());
     }
-    uninstall = { id, phase, requestedAt, scheduledDestroyAt };
+    // Cancelled or completed reservations may still carry a historical refusal.
+    const blocked = capsule.status === "uninstalled" && phase !== "cancelled" &&
+      typeof blockedReason === "string" && blockedReason.trim() !== "";
+    const authorizationRejected = blocked && typeof authorizationRejectedAt === "string" &&
+      Number.isFinite(Date.parse(authorizationRejectedAt));
+    uninstall = {
+      id, phase, requestedAt, scheduledDestroyAt,
+      ...(blocked ? { blocked } : {}),
+      ...(authorizationRejected ? { authorizationRejected } : {}),
+    };
   }
   return { capsuleId, status: capsule.status, uninstall };
 }
 
 function formatAppUninstallStatus(capsuleId: string, value: unknown, json: boolean): string {
   const receipt = readAppUninstallStatus(capsuleId, value);
-  if (json) return JSON.stringify(receipt, null, 2);
-  const { status, uninstall } = receipt;
+  return json ? JSON.stringify(receipt, null, 2) : uninstallStatusText(receipt);
+}
+
+function uninstallStatusText({ capsuleId, status, uninstall }: ReturnType<typeof readAppUninstallStatus>): string {
+  const japanese = isJapaneseCli();
   const summary = `${capsuleId} — ${status}`;
-  if (!uninstall) return `${summary}\n${isJapaneseCli() ? "保存済みの削除予約はありません。" : "No saved uninstall reservation."}`;
-  return `${summary}\n${uninstall.id} — ${uninstall.phase} (${new Date(uninstall.scheduledDestroyAt).toISOString()})`;
+  if (!uninstall) return `${summary}\n${japanese ? "保存済みの削除予約はありません。" : "No saved uninstall reservation."}`;
+  const reservation = `${summary}\n${uninstall.id} — ${uninstall.phase} (${new Date(uninstall.scheduledDestroyAt).toISOString()})`;
+  if (!uninstall.blocked) return reservation;
+  let message = japanese ? "アンインストールが停止しています。" : "Uninstall is blocked.";
+  let recovery = japanese ? "アプリの管理画面で削除予約を確認してください。"
+    : "Review the reservation in the app's management page.";
+  if (uninstall.authorizationRejected) {
+    message = japanese ? "予約時の権限を確認できず、アンインストールが停止しています。"
+      : "Uninstall is blocked because the original authorization could not be verified.";
+    if (uninstall.phase === "scheduled") {
+      recovery = japanese ? "アプリの管理画面で予約を確認し、取り消せる場合は現在の権限で予約し直してください。"
+        : "Check the app's management page. If cancellation is available, cancel this reservation and schedule it again with current access.";
+    }
+  }
+  return `${reservation}\n${message}\n${recovery}`;
 }
 
 export function appsHelpText(): string {
@@ -425,14 +452,14 @@ export function appsUninstallHelpText(): string {
     "takosumi apps uninstall <app-id> --yes",
     "takosumi apps uninstall <app-id> --status",
     "", "--yes で確認し、通常のアンインストール処理を開始します。",
-    "--status は現在のアプリ状態と保存済みの削除予約を読み取ります。",
+    "--status はアプリの状態と、停止中かどうかを含む削除予約を読み取ります。",
     "--url <Takosumi origin> --token <Accounts PAT> --json",
     "環境変数: TAKOSUMI_ACCOUNT_TOKEN",
   ].join("\n") : [
     "takosumi apps uninstall <app-id> --yes",
     "takosumi apps uninstall <app-id> --status",
     "", "--yes confirms starting the app's normal uninstall process.",
-    "--status reads the current app state and saved uninstall reservation.",
+    "--status reads the app state and saved uninstall reservation, including whether it is blocked.",
     "--url <Takosumi origin> --token <Accounts PAT> --json",
     "Environment: TAKOSUMI_ACCOUNT_TOKEN",
   ].join("\n");

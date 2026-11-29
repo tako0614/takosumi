@@ -156,6 +156,8 @@ takosumi apps uninstall cap_example --status --url https://takosumi.example.com 
 
 `--status` issues one GET and reports the app state and the saved reservation's ID, phase, request time and scheduled deletion time. `uninstall: null` means there was no visible reservation at the time of the read. The interrupted request's outcome remains unknown.
 
+A blocked reservation appears as `uninstall.blocked: true`. `uninstall.authorizationRejected: true` means the original authorization could not be verified. Review the reservation in the app's management page. If the phase is `scheduled` and cancellation is available, cancel the reservation and schedule it again with current access.
+
 ## Review a manual uninstall
 
 When an Apply returns `apply_output_projection_failed`, its saved state is available for manual uninstall. Use `--prepare` when the current connections are usable or the app needs no Provider credentials.
