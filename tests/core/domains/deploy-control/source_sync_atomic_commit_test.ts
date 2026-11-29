@@ -1,5 +1,5 @@
 import { BackupsService, InMemoryBackupArtifactStore } from "../../../../core/domains/backups/mod.ts";
-import { convergeOwnedSourceLane } from "../../../../core/domains/sources/owned-lane.ts";
+import { convergeOwnedSourceLane } from "../../../../core/domains/deploy-control/owned_source_lane.ts";
 import { SourcesService } from "../../../../core/domains/sources/mod.ts";
 import { ObjectKeyArtifactReferenceAllocator } from "../../../../core/adapters/storage/artifact-references.ts";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";

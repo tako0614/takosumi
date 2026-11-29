@@ -78,7 +78,7 @@ import {
 import { stableStringify } from "../../adapters/source/digest.ts";
 import { CAPSULE_SOURCE_REVISION_LINEAGE_MISMATCH_REASON, getCapsuleAdoptedSourceSnapshot } from "../deploy-control/capsule_source_revision.ts";
 import { MAX_SOURCE_RECONCILIATION_CAPSULES } from "../deploy-control/source_sync_settlement.ts";
-import { convergeOwnedSourceLane, isLiveSourceLaneCapsule } from "./owned-lane.ts";
+import { convergeOwnedSourceLane, isLiveSourceLaneCapsule } from "../deploy-control/owned_source_lane.ts";
 import type { AppListViewer } from "../app-ownership/list-visibility.ts";
 
 // Git already has a provider-neutral spelling for the remote's configured

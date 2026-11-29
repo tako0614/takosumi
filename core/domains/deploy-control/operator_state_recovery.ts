@@ -1,4 +1,4 @@
-import { convergeOwnedSourceLane } from "../sources/owned-lane.ts";
+import { convergeOwnedSourceLane } from "./owned_source_lane.ts";
 import { log } from "../../shared/log.ts";
 /**
  * Operator-only, state-only recovery of one failed initial Capsule create.
