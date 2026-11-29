@@ -352,6 +352,8 @@ export async function runAppUpdate(args: string[], io: CliIo): Promise<number> {
 export async function runAppHistory(args: string[], io: CliIo): Promise<number> {
   let options: CliOptions = {};
   let appId: string | undefined;
+  let readStarted = false;
+  let readStatus: number | undefined;
   try {
     const parsed = argumentsFor(args, "history");
     if (parsed.help) { io.stdout(historyHelp()); return 0; }
@@ -367,7 +369,8 @@ export async function runAppHistory(args: string[], io: CliIo): Promise<number> 
     const selectedApp = appId;
     const path = `/api/v1/capsules/${encodeURIComponent(selectedApp)}/state-versions${query.size ? `?${query}` : ""}`;
     const target = selectTarget(options);
-    const page = await within(parsed.wait, signal => client(target, signal)(path));
+    readStarted = true;
+    const page = await within(parsed.wait, signal => client(target, signal, status => { readStatus = status; })(path));
     if (!isRecord(page) || !Array.isArray(page.stateVersions) || page.stateVersions.length > Number(limit ?? MAX_PAGE_LIMIT) ||
       (page.nextCursor !== undefined && (!bounded(page.nextCursor, 4096) || page.nextCursor === cursor))) {
       throw new Refusal("invalid_state_version_history");
@@ -387,7 +390,17 @@ export async function runAppHistory(args: string[], io: CliIo): Promise<number> 
     write(io, options, { appId, stateVersions, nextCursor: page.nextCursor });
     return 0;
   } catch (error) {
-    write(io, options, { status: "refused", appId, code: errorCode(error) });
+    const httpStatus = error instanceof DeployControlApiError ? error.status : readStatus;
+    const interrupted = readStarted && interruptedSavedRead(error, httpStatus);
+    const code = !(error instanceof DeployControlApiError) && httpStatus !== undefined && httpStatus >= 400
+      ? `http_${httpStatus}`
+      : errorCode(error);
+    const recovery = interrupted
+      ? isJapaneseCli()
+        ? "同じ接続先、Accountsの本人、アプリ、--cursor、--limitで apps history をもう一度実行してください。"
+        : "Run apps history again with the same server, Accounts identity, app, and --cursor and --limit options."
+      : undefined;
+    write(io, options, { status: interrupted ? "unconfirmed" : "refused", appId, code, recovery });
     return error instanceof Refusal && ARGUMENT_REFUSALS.has(error.code) ? 2 : 1;
   }
 }
