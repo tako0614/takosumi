@@ -53,6 +53,31 @@ function isMissingAppRoute(error: unknown, allowUnclassified = false): error is 
       )));
 }
 
+function appObservationTimeout(value: string | boolean | undefined, io: CliIo): number | undefined {
+  const timeoutMs = value === undefined ? MAX_APP_OBSERVATION_MS : Number(value);
+  if (value === true || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_APP_OBSERVATION_MS) {
+    io.stderr(isJapaneseCli()
+      ? "--timeout-ms には 1〜120000 の整数を指定してください。"
+      : "--timeout-ms must be an integer between 1 and 120000");
+    return undefined;
+  }
+  return timeoutMs;
+}
+
+function reportAppRequestFailure(error: unknown, receivedStatus: number | undefined, io: CliIo): number | undefined {
+  if (error instanceof DeployControlApiError) {
+    io.stderr(error.message);
+    return error.status;
+  }
+  if (receivedStatus !== undefined && receivedStatus >= 300) io.stderr(`HTTP ${receivedStatus}`);
+  else io.stderr(error instanceof Error ? error.message : String(error));
+  return receivedStatus;
+}
+
+function isUnconfirmedAppResponse(status: number | undefined): boolean {
+  return status === undefined || status < 300 || status === 408 || status === 429 || status >= 500;
+}
+
 export async function runApps(args: string[], io: CliIo): Promise<number> {
   const [command, ...rest] = args;
   if (!command || command === "--help" || command === "-h") {
@@ -139,14 +164,8 @@ export async function runAppInstall(args: string[], io: CliIo): Promise<number> 
     io.stderr("--idempotency-key must be 1-256 bytes without control characters");
     return 2;
   }
-  const timeoutOption = options.timeoutMs;
-  const timeoutMs = timeoutOption === undefined ? MAX_APP_OBSERVATION_MS : Number(timeoutOption);
-  if (timeoutOption === true || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_APP_OBSERVATION_MS) {
-    io.stderr(isJapaneseCli()
-      ? "--timeout-ms には 1〜120000 の整数を指定してください。"
-      : "--timeout-ms must be an integer between 1 and 120000");
-    return 2;
-  }
+  const timeoutMs = appObservationTimeout(options.timeoutMs, io);
+  if (timeoutMs === undefined) return 2;
   const idempotencyKey = typeof requestedIdempotencyKey === "string"
     ? requestedIdempotencyKey
     : randomUUID();
@@ -217,12 +236,9 @@ export async function runAppInstall(args: string[], io: CliIo): Promise<number> 
         : "Workspace-less app install is not available on this server; update the server or pass --workspace for legacy compatibility.");
       return 1;
     }
-    const apiError = error instanceof DeployControlApiError ? error : undefined;
-    const status = apiError?.status ?? responseStatus;
-    if (!apiError && status !== undefined && status >= 300) io.stderr(`HTTP ${status}`);
-    else io.stderr(error instanceof Error ? error.message : String(error));
-    if (status === undefined || status < 300 || status === 408 || status === 429 ||
-        status >= 500 || (status === 404 && apiError?.code === undefined)) {
+    const status = reportAppRequestFailure(error, responseStatus, io);
+    if (isUnconfirmedAppResponse(status) ||
+        (status === 404 && (!(error instanceof DeployControlApiError) || error.code === undefined))) {
       io.stderr(isJapaneseCli()
         ? "導入の受付を確認できませんでした。同じ接続先・Accounts ID・要求で、出力された試行キーを --idempotency-key に指定して再実行してください。"
         : "Install acceptance is unconfirmed. Retry with the same server, Accounts identity, and request, using the printed attempt key as --idempotency-key.");
@@ -264,30 +280,40 @@ export async function runAppUninstall(args: string[], io: CliIo): Promise<number
       : `Pass --yes to confirm uninstalling app ${capsuleId}.`);
     return 2;
   }
+  const timeoutMs = appObservationTimeout(options.timeoutMs, io);
+  if (timeoutMs === undefined) return 2;
   const json = booleanOption(options, "json");
+  let responseStatus: number | undefined;
   try {
     const path = `/api/v1/capsules/${encodeURIComponent(capsuleId)}`;
-    if (statusOnly) {
-      const response = await requestDeployControlApi({ path, options, auth: "accounts", redirect: "error" });
-      io.stdout(formatAppUninstallStatus(capsuleId, response, json));
-      return 0;
-    }
-    const response = await requestDeployControlApi({
-      path: `${path}/uninstall`,
-      method: "POST",
-      body: {},
+    const response = await withinAppObservation(timeoutMs, signal => requestDeployControlApi({
+      path: statusOnly ? path : `${path}/uninstall`,
+      method: statusOnly ? "GET" : "POST",
+      body: statusOnly ? undefined : {},
       options,
       auth: "accounts",
       redirect: "error",
-    });
-    io.stdout(formatAppUninstall(capsuleId, response, json));
+      signal,
+      onResponseStatus: status => {
+        if (!signal.aborted) responseStatus = status;
+      },
+    }));
+    io.stdout(statusOnly
+      ? formatAppUninstallStatus(capsuleId, response, json)
+      : formatAppUninstall(capsuleId, response, json));
     return 0;
   } catch (error) {
-    io.stderr(error instanceof Error ? error.message : String(error));
-    if (!statusOnly && (!(error instanceof DeployControlApiError) || error.status >= 500)) {
-      io.stderr(isJapaneseCli()
-        ? "予約の受付を確認できませんでした。同じ接続先・アプリ・Accounts IDで `apps uninstall <app-id> --status` を実行し、現在の予約を確認してください。"
-        : "The reservation is unconfirmed. Use `apps uninstall <app-id> --status` with the same server, app and Accounts identity to read the current reservation.");
+    const status = reportAppRequestFailure(error, responseStatus, io);
+    if (isUnconfirmedAppResponse(status)) {
+      if (statusOnly) {
+        io.stderr(isJapaneseCli()
+          ? "予約状態を読み取れませんでした。同じ接続先・アプリ・Accounts IDで `apps uninstall <app-id> --status` をもう一度実行してください。"
+          : "Unable to read the reservation. Retry `apps uninstall <app-id> --status` with the same server, app and Accounts identity.");
+      } else {
+        io.stderr(isJapaneseCli()
+          ? "予約の受付を確認できませんでした。同じ接続先・アプリ・Accounts IDで `apps uninstall <app-id> --status` を実行し、現在の予約を確認してください。"
+          : "The reservation is unconfirmed. Use `apps uninstall <app-id> --status` with the same server, app and Accounts identity to read the current reservation.");
+      }
     }
     return 1;
   }
@@ -483,6 +509,7 @@ export function appsUninstallHelpText(): string {
     "takosumi apps uninstall <app-id> --status",
     "", "--yes で確認し、通常のアンインストール処理を開始します。",
     "--status はアプリの状態と、停止中かどうかを含む削除予約を読み取ります。",
+    "--timeout-ms <1..120000> で応答を待つ上限を指定します（既定値: 120000）。",
     "--url <Takosumi origin> --token <Accounts PAT> --json",
     "環境変数: TAKOSUMI_ACCOUNT_TOKEN",
   ].join("\n") : [
@@ -490,6 +517,7 @@ export function appsUninstallHelpText(): string {
     "takosumi apps uninstall <app-id> --status",
     "", "--yes confirms starting the app's normal uninstall process.",
     "--status reads the app state and saved uninstall reservation, including whether it is blocked.",
+    "--timeout-ms <1..120000> limits observation time (default: 120000).",
     "--url <Takosumi origin> --token <Accounts PAT> --json",
     "Environment: TAKOSUMI_ACCOUNT_TOKEN",
   ].join("\n");

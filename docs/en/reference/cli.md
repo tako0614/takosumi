@@ -149,13 +149,14 @@ Failed, cancelled or expired Runs also need inspection of the saved Run and app 
 
 ## Read an uninstall reservation
 
-`apps uninstall <app-id> --yes` sends one reservation request to the selected server. If the connection drops, the server sends a redirect, or the response fails to confirm this app's reservation, use `--status` to read the current reservation with the same server, app and Accounts identity. The read requires an Accounts PAT with `read` access to the app.
+`apps uninstall <app-id> --yes` sends one reservation request to the selected server. If the connection drops, the server sends a redirect or returns HTTP 408, 429 or 5xx, or the response fails to confirm this app's reservation, use `--status` to read the current reservation with the same server, app and Accounts identity. The read requires an Accounts PAT with `read` access to the app.
 
 ```bash
 takosumi apps uninstall cap_example --status --url https://takosumi.example.com --json
 ```
 
 `--status` issues one GET and reports the app state and the saved reservation's ID, phase, request time and scheduled deletion time. `uninstall: null` means there was no visible reservation at the time of the read. The interrupted request's outcome remains unknown.
+Both commands wait up to 120 seconds for the response and its body. Use `--timeout-ms <1..120000>` to shorten the wait. The deadline ends the CLI's wait and leaves accepted reservations in place. If the read is interrupted, repeat the same `--status` command.
 
 A blocked reservation appears as `uninstall.blocked: true`. `uninstall.authorizationRejected: true` means the original authorization could not be verified. Review the reservation in the app's management page. If the phase is `scheduled` and cancellation is available, cancel the reservation and schedule it again with current access.
 
