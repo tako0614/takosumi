@@ -341,11 +341,19 @@ export default function InstallExecution(props: Props) {
   const readScope = createMemo(() => ({ id: runId(), review: executionScope() }));
   const ownsRead = (scope: ReturnType<typeof readScope>) => !disposed && readScope() === scope;
   let authorizedRunScope: ReturnType<typeof readScope> | undefined;
+  let terminalFrame: { scope: ReturnType<typeof readScope>; run: Run } | undefined;
   const [run, { mutate, refetch }] = createResource(runId, async (id) => {
     const scope = readScope();
+    const frameAtStart = terminalFrame;
     const value = await getRun(id, { isCurrent: () => ownsRead(scope) });
     if (value.id !== id || value.capsuleId !== props.capsuleId) throw new Error(t("installStore.recoveryUnverified"));
-    if (ownsRead(scope)) authorizedRunScope = scope;
+    if (ownsRead(scope)) {
+      authorizedRunScope = scope;
+      // An overlapping GET can still return the Plan's earlier approval state.
+      if (terminalFrame?.scope === scope && terminalFrame !== frameAtStart && installRunNeedsFallbackRead(value)) {
+        return terminalFrame.run;
+      }
+    }
     return value;
   });
   // Never `run()` / `run.latest`: both THROW once a load has failed, and the
@@ -431,7 +439,10 @@ export default function InstallExecution(props: Props) {
       close = openRunStream(scope.id, {
         onRun: (next) => {
           if (stopped || !ownsRead(scope) || next.id !== scope.id || next.capsuleId !== props.capsuleId) return;
-          if (!installRunNeedsFallbackRead(next)) stopStream();
+          if (!installRunNeedsFallbackRead(next)) {
+            terminalFrame = { scope, run: next };
+            stopStream();
+          }
           mutate(next);
           // A failed read's error outlives `mutate`; re-read so the pushed
           // status shows now rather than at the next fallback read.
