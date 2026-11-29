@@ -5,7 +5,7 @@ import {
   acceptAppOwnershipTransfer, cancelAppOwnershipTransfer,
   getAppMembers, inviteAppMember, removeAppMember, transferAppOwnership,
   listAppOwnershipTransfers, listIncomingOwnershipTransfers, resetAppOwnershipCache,
-  type AppRole,
+  type AppMembers, type AppOwnershipTransfer, type AppRole,
 } from "../../lib/control-api.ts";
 import { friendlyError } from "../../lib/error-copy.ts";
 import { useConfirmDialog } from "../../lib/confirm-dialog.ts";
@@ -13,14 +13,17 @@ import { t } from "../../i18n/index.ts";
 import { currentSessionCheck } from "../account/lib/session.ts";
 import { AppSection } from "./app-ui.tsx";
 
-type SharingActionScope = {
+type SharingRequestScope = {
   readonly signal: AbortSignal;
   readonly isCurrent: () => boolean;
+};
+type SharingActionScope = SharingRequestScope & {
   readonly ownsPage: () => boolean;
 };
 
 export default function AppSharingSection(props: {
   readonly capsuleId: string;
+  readonly routeIsCurrent?: () => boolean;
   readonly role: AppRole | undefined;
   readonly accountId: string | undefined;
   readonly connectionNames: readonly string[] | undefined;
@@ -31,12 +34,22 @@ export default function AppSharingSection(props: {
   const { confirm } = useConfirmDialog();
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
-  const [sharing, { refetch }] = createResource(() => props.capsuleId, getAppMembers);
+  const [sharing, { refetch }] = createResource<AppMembers | undefined, string, SharingRequestScope>(
+    () => props.capsuleId,
+    (id, { refetching }) => getAppMembers(id, typeof refetching === "object" ? refetching : undefined),
+  );
   const owner = () => props.role === "owner";
-  const [transfers, { refetch: refetchTransfers }] = createResource(
+  const [transfers, { refetch: refetchTransfers }] = createResource<
+    readonly AppOwnershipTransfer[] | undefined,
+    { readonly capsuleId: string; readonly owner: boolean },
+    SharingRequestScope
+  >(
     () => props.role ? { capsuleId: props.capsuleId, owner: owner() } : null,
-    async (key) => key.owner ? await listAppOwnershipTransfers(key.capsuleId)
-      : (await listIncomingOwnershipTransfers())?.filter((transfer) => transfer.capsuleId === key.capsuleId),
+    async (key, { refetching }) => {
+      const scope = typeof refetching === "object" ? refetching : undefined;
+      return key.owner ? await listAppOwnershipTransfers(key.capsuleId, scope?.signal, scope)
+        : (await listIncomingOwnershipTransfers(scope))?.filter((transfer) => transfer.capsuleId === key.capsuleId);
+    },
   );
   const [email, setEmail] = createSignal("");
   const [consent, setConsent] = createSignal(false);
@@ -56,8 +69,10 @@ export default function AppSharingSection(props: {
     const { capsuleId, accountId, role } = props;
     const sessionIsCurrent = currentSessionCheck();
     const ownsPage = () => !lifetime.signal.aborted && sessionIsCurrent() &&
-      props.capsuleId === capsuleId && props.accountId === accountId;
+      props.capsuleId === capsuleId && props.accountId === accountId &&
+      (props.routeIsCurrent?.() ?? true);
     const isCurrent = () => ownsPage() && props.role === role;
+    if (!isCurrent()) return;
     setBusy(true); setError(undefined); setNotice(undefined);
     try { if (await run({ signal: lifetime.signal, isCurrent, ownsPage }) !== false && ownsPage()) setNotice(t("app.sharing.saved")); }
     catch (cause) { if (isCurrent()) setError(friendlyError(cause, t).message); }
@@ -87,13 +102,16 @@ export default function AppSharingSection(props: {
                 onClick={() => void action(async (scope) => {
                   if (!owner() || !await confirmChange(scope, t("app.sharing.remove"), t("app.sharing.removeConfirm", { name: member.displayName }))) return false;
                   await removeAppMember(props.capsuleId, member.accountId, scope);
-                  if (scope.isCurrent()) await refetch();
+                  if (scope.isCurrent()) await refetch(scope);
                 })}>{t("app.sharing.remove")}</Button></Show>
             </li>}</For>
           </ul>
           <Show when={owner()}>
-            <form class="ap-sharing-form" onSubmit={(event) => { event.preventDefault(); if (!consent() || !email().trim() || !owner() || props.connectionNames === undefined) return; void action(async () => {
-              await inviteAppMember(props.capsuleId, email().trim(), "connections_and_code"); setEmail(""); setConsent(false); await refetch();
+            <form class="ap-sharing-form" onSubmit={(event) => { event.preventDefault(); if (!consent() || !email().trim() || !owner() || props.connectionNames === undefined) return; void action(async (scope) => {
+              await inviteAppMember(props.capsuleId, email().trim(), "connections_and_code", scope);
+              if (!scope.isCurrent()) return false;
+              setEmail(""); setConsent(false);
+              await refetch(scope);
             }); }}>
               <FormField label={t("app.sharing.email")}><Input type="email" name="sharing-email" required value={email()} onInput={(event) => { setEmail(event.currentTarget.value); setConsent(false); }} /></FormField>
               <Checkbox name="sharing-consent" checked={consent()} onChange={(event) => setConsent(event.currentTarget.checked)} label={t("app.sharing.consent", { names: names() })} />
@@ -114,12 +132,15 @@ export default function AppSharingSection(props: {
                 await acceptAppOwnershipTransfer(transfer.transferId, scope); resetAppOwnershipCache();
                 if (!scope.isCurrent()) return false;
                 await props.onChanged();
-                if (scope.ownsPage()) { await refetch(); await refetchTransfers(); }
+                const readScope = { signal: scope.signal, isCurrent: scope.ownsPage };
+                if (readScope.isCurrent()) await refetch(readScope);
+                if (readScope.isCurrent()) await refetchTransfers(readScope);
               })}>{t("app.sharing.acceptTransfer")}</Button>
             }>
-              <Button type="button" variant="secondary" disabled={busy()} onClick={() => void action(async () => {
+              <Button type="button" variant="secondary" disabled={busy()} onClick={() => void action(async (scope) => {
                 if (!owner()) return false;
-                await cancelAppOwnershipTransfer(transfer.transferId); await refetchTransfers();
+                await cancelAppOwnershipTransfer(transfer.transferId, scope);
+                if (scope.isCurrent()) await refetchTransfers(scope);
               })}>{t("app.sharing.cancelTransfer")}</Button>
             </Show>
           </div>}</For>
@@ -128,7 +149,7 @@ export default function AppSharingSection(props: {
               const recipientId = recipient();
               if (!await confirmChange(scope, t("app.sharing.transfer"), t("app.sharing.transferConfirm"))) return false;
               await transferAppOwnership(props.capsuleId, recipientId, scope);
-              if (scope.isCurrent()) await refetchTransfers();
+              if (scope.isCurrent()) await refetchTransfers(scope);
             }); }}>
               <FormField label={t("app.sharing.transferRecipient")}><Select name="transfer-recipient" value={recipient()} onChange={(event) => setRecipient(event.currentTarget.value)}>
                 <option value="">{t("app.sharing.chooseRecipient")}</option>

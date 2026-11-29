@@ -387,6 +387,88 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       expect(writes).toEqual([]);
     });
 
+    for (const [operation, sameApp, title] of [
+      ["remove", false, "a confirmed member removal cannot dispatch after navigating to a different app"],
+      ["remove", true, "a confirmed member removal can finish after moving to another pane of the same app"],
+      ["invite", false, "a member invitation cannot dispatch after navigating to a different app"],
+      ["cancel", false, "an ownership transfer cancellation cannot dispatch after navigating to a different app"],
+    ] as const) test(title, async ({ page }) => {
+      await page.addInitScript((readMarker) => {
+        localStorage.setItem("tg_lang", "en");
+        const fetchResponse = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          const response = await fetchResponse(input, init);
+          if (new Headers(init?.headers).get(readMarker) !== "1") return response;
+          const headers = new Headers(response.headers);
+          headers.set(readMarker, "1");
+          return new Response(response.body, { status: response.status, headers });
+        };
+      }, "x-takosumi-shared-auth-read");
+      const writes: string[] = [];
+      const origin = resolvePortableOrigin();
+      page.on("request", (request) => {
+        if (shouldRecordControlPlaneMutation(mode, origin, request.url(), request.method())) {
+          writes.push(request.method());
+        }
+      });
+      await page.route(`**/api/v1/capsules/${CAPSULE_ID}/members/*`, route =>
+        route.request().method() === "DELETE" ? route.fulfill({ status: 204 }) : route.fallback());
+      if (operation === "cancel") {
+        await page.route(`**/api/v1/capsules/${CAPSULE_ID}/ownership-transfers?state=pending`, route =>
+          route.fulfill({ json: { ownershipTransfers: [{
+            transferId: "transfer_pending_fixture", capsuleId: CAPSULE_ID,
+            fromAccountId: "sub_portable_e2e", toAccountId: "tsub_hanako0123456789", state: "pending",
+          }] } }));
+      }
+      let holdConfirmationProbe = false;
+      let held: Route | undefined;
+      const authenticated = { json: { authenticated: true } };
+      await page.route("**/auth/oidc/session", (route) => {
+        if (holdConfirmationProbe && !held) { held = route; return; }
+        return route.fulfill(authenticated);
+      });
+      try {
+        await page.goto(`/apps/${CAPSULE_ID}#sharing`, { waitUntil: "domcontentloaded" });
+        const sharing = page.getByTestId("app-sharing");
+        let submit;
+        if (operation === "remove") {
+          const remove = sharing.getByRole("button", { name: /^Remove Hanako Sato .* as a member$/u });
+          await expect(remove).toBeEnabled();
+          await remove.evaluate((button: HTMLButtonElement) => button.click());
+          submit = page.getByRole("dialog").getByRole("button", { name: "Remove member", exact: true });
+        } else if (operation === "invite") {
+          await sharing.getByRole("textbox", { name: "Email address", exact: true }).fill("new-member@example.test");
+          await sharing.getByRole("checkbox", { name: /^This member can use your connections/u }).check();
+          submit = sharing.getByRole("button", { name: "Invite", exact: true });
+        } else {
+          submit = sharing.getByRole("button", { name: "Cancel transfer", exact: true });
+        }
+        await expect(submit).toBeEnabled();
+        holdConfirmationProbe = true;
+        await submit.click();
+        await expect.poll(() => Boolean(held)).toBe(true);
+        const replacement = PORTABLE_CAPSULES.ws_beta[0];
+        const destination = sameApp ? `/apps/${CAPSULE_ID}/#settings` : `/apps/${replacement.id}`;
+        await page.evaluate((target) => {
+          history.pushState(null, "", target);
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        }, destination);
+        await expect(page).toHaveURL(`${origin}${destination}`);
+        holdConfirmationProbe = false;
+        await held!.fulfill(authenticated);
+        held = undefined;
+        if (sameApp) {
+          await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-section", "settings");
+          await expect.poll(() => writes).toEqual(["DELETE"]);
+        } else {
+          await expect(page.getByRole("heading", { level: 1, name: replacement.name })).toBeVisible();
+          expect(writes).toEqual([]);
+        }
+      } finally {
+        await held?.abort("failed").catch(() => undefined);
+      }
+    });
+
     test("a missing Capsule after progress ends retires the old app", async ({ page }) => {
       await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
       await page.clock.install();

@@ -18,6 +18,7 @@ function between(source: string, start: string, end: string) {
 }
 const transpile = (source: string) => new Bun.Transpiler({ loader: "ts", target: "bun" }).transformSync(source);
 const startSource = between(page, "  const startReview = async (", "\n  // After a review ends");
+const pageOwnership = between(page, "  const ownsPage = ", "\n  const capsuleId = ");
 const formSource = between(form, "  const [context, setContext]", "\n  return (");
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -27,7 +28,7 @@ function controllers() {
   let target: string | undefined, review: { planRunId: string } | undefined;
   let starting: unknown;
   const scope = { capsuleId: "capsule_a", revisionPlanId: "revision_failed", principalId: "person_a", busy: false };
-  const startReview = new Function("capsuleId", "capsule", "props", "reviewBusy", "appRole", "isOwner", "setStarting", "setSectionError", "setNotice", "setReview", "setReAdoptionRevisionId", "reAdoptionRevisionFromError", "isRevisionAlreadyCurrent", "friendlyError", "t", "queueMicrotask", "disposed", "ControlApiError", "refetchApp", "reviewScopeEpoch", "starting", "review", "setReservedReviewCheck", `${transpile(startSource)}; return startReview;`)(
+  const startReview = new Function("capsuleId", "capsule", "props", "reviewBusy", "appRole", "isOwner", "setStarting", "setSectionError", "setNotice", "setReview", "setReAdoptionRevisionId", "reAdoptionRevisionFromError", "isRevisionAlreadyCurrent", "friendlyError", "t", "queueMicrotask", "disposed", "ControlApiError", "refetchApp", "reviewScopeEpoch", "starting", "review", "setReservedReviewCheck", `${transpile(pageOwnership + startSource)}; return startReview;`)(
     () => scope.capsuleId, () => ({ sourceId: "source_a" }), scope, () => scope.busy, () => "owner", () => true,
     (value: unknown) => { starting = value; scope.busy = value !== undefined; }, () => {}, () => {},
     (value: { planRunId: string }) => { review = value; }, (value: string) => { target = value; },

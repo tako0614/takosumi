@@ -29,6 +29,7 @@ type LinkWriteScope = LinkRequestScope & { readonly beforeDispatch: () => void }
 export default function AppLinkedSection(props: {
   readonly app: CapsuleAppView;
   readonly active: boolean;
+  readonly isAppCurrent: () => boolean;
   readonly onChanged: (scope: LinkRequestScope) => Promise<unknown> | void;
 }) {
   const { confirm } = useConfirmDialog();
@@ -38,7 +39,7 @@ export default function AppLinkedSection(props: {
   const requestScopes = () => {
     const sessionIsCurrent = currentSessionCheck();
     const signal = pane.signal;
-    const app = { isCurrent: () => !owner.signal.aborted && sessionIsCurrent() };
+    const app = { isCurrent: () => !owner.signal.aborted && sessionIsCurrent() && props.isAppCurrent() };
     return { app, signal, visible: { isCurrent: () => props.active && !signal.aborted && app.isCurrent() } };
   };
   const [editing, setEditing] = createSignal<string>();

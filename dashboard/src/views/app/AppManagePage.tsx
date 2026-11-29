@@ -198,6 +198,8 @@ function scrollToSection(section: AppPageSection | "review") {
 
 type AppManageProps = {
   readonly capsuleId: string;
+  /** The canonical route can retire before the router unmounts this view. */
+  readonly routeIsCurrent?: () => boolean;
   /** Signed-in principal (kept for embedding pages; screens come from the server). */
   readonly principalId?: string;
   readonly accountId?: string;
@@ -249,10 +251,16 @@ export default function AppManagePage(props: AppManageProps): JSX.Element {
     const account = props.accountId;
     const principal = props.principalId;
     const sessionIsCurrent = currentSessionCheck();
+    const routeIsCurrent = props.routeIsCurrent;
+    // The incoming page's first reads can run during a router transition,
+    // before the router commits the new path to browser history.
+    const entryPath = trigger === false && routeIsCurrent && !routeIsCurrent() ? window.location.pathname : undefined;
     return {
       ...options,
       isCurrent: () => !disposed && accessEpoch === epoch && capsuleId() === id &&
         account === props.accountId && principal === props.principalId && sessionIsCurrent() &&
+        (!routeIsCurrent || routeIsCurrent() ||
+          (entryPath !== undefined && entryPath === window.location.pathname)) &&
         (options.isCurrent?.() ?? true),
     };
   };
@@ -377,6 +385,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     uninstallReadController?.abort();
     uninstallConfirmation?.abort();
   });
+  const ownsPage = () => !disposed && (props.routeIsCurrent?.() ?? true);
   const capsuleId = () => props.capsuleId;
   const activeSection = () => props.section;
   const [visited, setVisited] = createSignal<{
@@ -769,7 +778,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     const heldStarting = { section, ...(options.action ? { action: options.action } : {}) };
     setReservedReviewCheck(undefined);
     setStarting(heldStarting);
-    const isCurrent = () => !disposed && reviewScopeEpoch === forEpoch && capsuleId() === forCapsule &&
+    const isCurrent = () => ownsPage() && reviewScopeEpoch === forEpoch && capsuleId() === forCapsule &&
       props.accountId === forAccount && props.principalId === forPrincipal &&
       appRole() !== undefined && (purpose !== "uninstall" || isOwner()) &&
       (!options.isCurrent || options.isCurrent());
@@ -988,7 +997,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     const activeReview = review();
     if (reservedReviewState(receipt) === "checking") return;
     const epoch = uninstallEpoch;
-    const ownsRead = () => !disposed && isOwner() && review() === activeReview && !starting() && !uninstallBusy() &&
+    const ownsRead = () => ownsPage() && isOwner() && review() === activeReview && !starting() && !uninstallBusy() &&
       uninstallEpoch === epoch && uninstallReviewAppScope().every((part, index) => part === scope[index]) &&
       sameReceipt(receipt, readReceipt());
     if (!ownsRead()) return;
@@ -1038,7 +1047,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     const error = sectionError();
     const scope = uninstallScope();
     const epoch = uninstallEpoch;
-    const isCurrent = () => !disposed && isOwner() && review() === held &&
+    const isCurrent = () => ownsPage() && isOwner() && review() === held &&
       (held !== undefined || (error?.uninstallPlanUnconfirmed === true && sectionError() === error)) &&
       uninstallScope() === scope && uninstallEpoch === epoch;
     void readUninstallPreflight(async (scope) => await refetchApp(scope), { isCurrent }).catch(() => {});
@@ -1071,6 +1080,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
             planRunId={active().planRunId}
             {...(active().initialRunId ? { initialRunId: active().initialRunId! } : {})}
             capsuleId={capsuleId()}
+            isAppCurrent={ownsPage}
             onDone={() => finishReview(active())}
             blockedReason={uninstallReviewBlockedReason()}
             // Details can change during submission without remounting the connection recovery.
@@ -1165,7 +1175,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     const forPrincipal = props.principalId;
     const forEpoch = reviewScopeEpoch;
     const sessionIsCurrent = currentSessionCheck();
-    const ownsToggle = () => !disposed && reviewScopeEpoch === forEpoch && capsuleId() === target.capsuleId &&
+    const ownsToggle = () => ownsPage() && reviewScopeEpoch === forEpoch && capsuleId() === target.capsuleId &&
       props.accountId === forAccount && props.principalId === forPrincipal;
     const isCurrent = () => ownsToggle() && sessionIsCurrent();
 
@@ -1307,7 +1317,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     const forPrincipal = props.principalId;
     const forEpoch = reviewScopeEpoch;
     const sessionIsCurrent = currentSessionCheck();
-    const ownsScreen = () => !disposed && reviewScopeEpoch === forEpoch && capsuleId() === forApp &&
+    const ownsScreen = () => ownsPage() && reviewScopeEpoch === forEpoch && capsuleId() === forApp &&
       props.accountId === forAccount && props.principalId === forPrincipal;
     return {
       ownsScreen,
@@ -1387,7 +1397,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     setUninstallError(undefined);
     setUninstallRecovery(undefined);
   }));
-  const sameUninstallScope = (operation: UninstallAttempt) => !disposed && operation.epoch === uninstallEpoch &&
+  const sameUninstallScope = (operation: UninstallAttempt) => ownsPage() && operation.epoch === uninstallEpoch &&
     capsuleId() === operation.before.id && workspaceId() === operation.before.workspaceId &&
     props.accountId === operation.accountId && props.principalId === operation.principalId;
   const ownsUninstall = (operation: UninstallAttempt) => sameUninstallScope(operation) &&
@@ -1620,7 +1630,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     const preflight = { review: heldReview };
     let active = true;
     onCleanup(() => { active = false; });
-    const isCurrent = () => active && !disposed && isOwner() && uninstallScope() === scope &&
+    const isCurrent = () => active && ownsPage() && isOwner() && uninstallScope() === scope &&
       uninstallEpoch === epoch && review() === heldReview && (mode === "failed" || heldReview.planRunId === runId);
     const reviewedApp = (view: CapsuleAppView | null | undefined) => {
       if (!view?.applied || view.capsuleId !== capsuleId() || view.workspaceId !== workspaceId() ||
@@ -1682,7 +1692,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     const receiptScope = uninstallReviewAppScope();
     const heldScope = uninstallScope();
     const heldEpoch = uninstallEpoch;
-    const isCurrent = () => !disposed && isOwner() && uninstallEpoch === heldEpoch && uninstallScope() === heldScope;
+    const isCurrent = () => ownsPage() && isOwner() && uninstallEpoch === heldEpoch && uninstallScope() === heldScope;
     let submitted: ReturnType<typeof trackSubmittedUninstallReview> | undefined;
     void startReview(
       "attention",
@@ -2218,7 +2228,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
               </Show>
               <Show when={managed() && sectionVisited("links") &&
                 JSON.stringify([capsuleId(), props.accountId, props.principalId])} keyed>
-                <AppLinkedSection app={view()} active={activeSection() === "links"}
+                <AppLinkedSection app={view()} active={activeSection() === "links"} isAppCurrent={ownsPage}
                   onChanged={async (scope) => { await refetchApp({ ...scope, cache: "no-store" }); }} />
               </Show>
               <Show when={managed() && resourcesVisited()}>
@@ -2267,6 +2277,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
               <Show when={sectionVisited("sharing") && !destroyed()}>
               <AppSharingSection
                 capsuleId={capsuleId()}
+                routeIsCurrent={props.routeIsCurrent}
                 role={appRole()}
                 accountId={props.accountId ?? props.principalId}
                 connectionNames={isSettled(connections) ? (settledValue(connections) ?? []).filter((connection) => connection.scope !== "operator").map((connection) => connection.displayName || connection.id) : undefined}

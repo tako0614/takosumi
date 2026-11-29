@@ -4289,16 +4289,27 @@ export interface AppMembers {
   readonly owner: { readonly accountId: string; readonly displayName: string; readonly email?: string };
   readonly members: readonly AppMember[];
 }
-export async function getAppMembers(id: string): Promise<AppMembers | undefined> {
+export async function getAppMembers(
+  id: string,
+  owner: Pick<RequestOpts, "signal" | "isCurrent"> = {},
+): Promise<AppMembers | undefined> {
   try {
-    return await controlFetch<AppMembers>(`${BASE}/capsules/${encodeURIComponent(id)}/members`);
+    const members = await controlFetch<AppMembers>(`${BASE}/capsules/${encodeURIComponent(id)}/members`, owner);
+    throwIfReadRetired(owner);
+    return members;
   } catch (error) {
+    throwIfReadRetired(owner);
     if (isMissingControlRoute(error)) return undefined;
     throw error;
   }
 }
-export async function inviteAppMember(id: string, email: string, consent: "connections_and_code"): Promise<void> {
-  await controlFetch(`${BASE}/capsules/${encodeURIComponent(id)}/members`, { method: "POST", body: { email, consent } });
+export async function inviteAppMember(
+  id: string,
+  email: string,
+  consent: "connections_and_code",
+  owner: Pick<RequestOpts, "signal" | "isCurrent"> = {},
+): Promise<void> {
+  await controlFetch(`${BASE}/capsules/${encodeURIComponent(id)}/members`, { ...owner, method: "POST", body: { email, consent } });
   resetAppOwnershipCache();
 }
 export async function removeAppMember(
@@ -4329,8 +4340,11 @@ export async function acceptAppOwnershipTransfer(
   throwIfReadRetired(owner);
   resetAppOwnershipCache();
 }
-export async function cancelAppOwnershipTransfer(id: string): Promise<void> {
-  await controlFetch(`${BASE}/ownership-transfers/${encodeURIComponent(id)}`, { method: "DELETE" });
+export async function cancelAppOwnershipTransfer(
+  id: string,
+  owner: Pick<RequestOpts, "signal" | "isCurrent"> = {},
+): Promise<void> {
+  await controlFetch(`${BASE}/ownership-transfers/${encodeURIComponent(id)}`, { ...owner, method: "DELETE" });
   resetAppOwnershipCache();
 }
 
@@ -4349,21 +4363,28 @@ async function listOwnershipTransfers(
   options: Pick<RequestOpts, "signal" | "isCurrent" | "reuseRecentSharedAuthProbe">,
 ): Promise<readonly AppOwnershipTransfer[] | undefined> {
   try {
-    return await fetchAllPages<AppOwnershipTransfer>(path, (body) => {
+    const transfers = await fetchAllPages<AppOwnershipTransfer>(path, (body) => {
       if (!Array.isArray(body.ownershipTransfers)) {
         throw new ControlApiError(502, "invalid_ownership_transfers_response", "Ownership transfers returned an invalid response.");
       }
       return body.ownershipTransfers.filter((row): row is AppOwnershipTransfer => isRecord(row) && row.state === "pending" &&
         [row.transferId, row.capsuleId, row.fromAccountId, row.toAccountId].every((value) => typeof value === "string" && value.length > 0));
     }, options);
+    throwIfReadRetired(options);
+    return transfers;
   } catch (error) {
+    throwIfReadRetired(options);
     if (isMissingControlRoute(error)) return undefined;
     throw error;
   }
 }
 
-export async function listAppOwnershipTransfers(capsuleId: string, signal?: AbortSignal): Promise<readonly AppOwnershipTransfer[] | undefined> {
-  return await listOwnershipTransfers(`${BASE}/capsules/${encodeURIComponent(capsuleId)}/ownership-transfers?state=pending`, { signal });
+export async function listAppOwnershipTransfers(
+  capsuleId: string,
+  signal?: AbortSignal,
+  owner: Pick<RequestOpts, "isCurrent"> = {},
+): Promise<readonly AppOwnershipTransfer[] | undefined> {
+  return await listOwnershipTransfers(`${BASE}/capsules/${encodeURIComponent(capsuleId)}/ownership-transfers?state=pending`, { signal, ...owner });
 }
 
 export async function listIncomingOwnershipTransfers(

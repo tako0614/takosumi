@@ -421,3 +421,24 @@ test("ownership transfer lists are pending-only and keep app and incoming routes
   stub(() => Response.json({ error: { code: "not_found", message: "App not found" } }, { status: 404 }));
   await expect(listAppOwnershipTransfers("a")).rejects.toMatchObject({ code: "not_found" });
 });
+
+test("sharing readbacks discard a successful body decoded after the app retires", async () => {
+  for (const [path, body, read] of [
+    ["/api/v1/capsules/a/members", { owner: { accountId: "owner", displayName: "Owner" }, members: [] },
+      (isCurrent: () => boolean) => getAppMembers("a", { isCurrent })],
+    ["/api/v1/capsules/a/ownership-transfers?state=pending", { ownershipTransfers: [] },
+      (isCurrent: () => boolean) => listAppOwnershipTransfers("a", undefined, { isCurrent })],
+  ] as const) {
+    let current = true;
+    stub(() => {
+      const response = Response.json(body);
+      Object.defineProperty(response, "json", { value: async () => {
+        current = false;
+        return body;
+      } });
+      return response;
+    });
+    await expect(read(() => current)).rejects.toMatchObject({ name: "AbortError" });
+    expect(calls.map(call => [call.method, call.path])).toEqual([["GET", path]]);
+  }
+});

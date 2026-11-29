@@ -357,7 +357,8 @@ describe("installed app page", () => {
     expect(route).toContain("<Show when={params.id ?? \"\"} keyed>");
     // Defense in depth inside the page.
     expect(page).toContain("const forCapsule = capsuleId();");
-    expect(page).toContain("const isCurrent = () => !disposed && reviewScopeEpoch === forEpoch && capsuleId() === forCapsule &&");
+    expect(page).toContain("const isCurrent = () => ownsPage() && reviewScopeEpoch === forEpoch && capsuleId() === forCapsule &&");
+    expect(page).toContain("const ownsPage = () => !disposed && (props.routeIsCurrent?.() ?? true)");
     expect(page).toContain("if (!isCurrent()) return;");
     const guard = page.indexOf("() => [capsuleId(), props.accountId, props.principalId] as const,");
     expect(guard).toBeGreaterThan(-1);
