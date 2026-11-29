@@ -623,6 +623,16 @@ type RunEnginePlanRunInternalContext = PlanRunInternalContext & {
   readonly expectedWorkspaceManagementAuthority?: WorkspaceManagementAuthority;
 };
 
+/** Destroy-only provider evidence selected before Source and Plan preparation. */
+interface DestroyProviderPlanSelection {
+  readonly destroyConnectionRecovery?: PlanRun["destroyConnectionRecovery"];
+  readonly destroyProviderRequirements?: {
+    readonly requiredProviders: readonly string[];
+    readonly requiredProviderRequirements: readonly CapsuleProviderRequirement[];
+  };
+  readonly destroyReceiptBindingProof?: DestroyReceiptBindingProof;
+}
+
 interface PreparedPlanRun {
   readonly planRun: PlanRun;
   readonly profile: RunnerProfile;
@@ -3290,110 +3300,15 @@ export class RunEngine {
         );
       }
     }
-    let destroyConnectionRecovery: PlanRun["destroyConnectionRecovery"];
-    const canRetryWithOriginalConnections =
-      appliedPlan?.operation === "destroy" && appliedPlan.destroyConnectionRecovery !== undefined &&
-      capsule.status === "error" && capsule.currentOutputId === undefined &&
-      internal.origin === undefined && internal.sourceSnapshotId === undefined &&
-      context.actorOwnershipEpoch !== undefined && context.actor !== "system:scheduled-uninstall";
-    const retryWithOriginalConnections = canRetryWithOriginalConnections &&
-      internal.destroyProviderConnectionReplacements === undefined;
-    if (internal.destroyProviderConnectionReplacements !== undefined || retryWithOriginalConnections) {
-      const refuse = () =>
-        new OpenTofuControllerError(
-          "failed_precondition",
-          "Applied provider account evidence is unavailable.",
-          { reason: "destroy_connection_recovery_unproven" },
-        );
-      if (
-        !appliedPlan?.resolvedProviderBindingsDigest ||
-        appliedPlan.requiredProviderRequirements === undefined
-      ) {
-        throw new OpenTofuControllerError(
-          "failed_precondition",
-          "Applied provider account evidence is unavailable.",
-          {
-            reason: "destroy_connection_recovery_unproven",
-            connectionRecoveryFailure: "applied_evidence_unavailable",
-          },
-        );
-      }
-      try {
-        const prior = appliedPlan.destroyConnectionRecovery
-          ? parseDestroyProviderConnectionReplacements(
-              appliedPlan.destroyConnectionRecovery.replacements,
-              { allowOriginalConnection: true },
-            )
-          : [];
-        // An ordinary manual Destroy uses the original bindings. Record that
-        // choice against the exact partial state, without inheriting a key the
-        // person previously chose for a different Plan.
-        const selected = retryWithOriginalConnections
-          ? prior.map(({ connectionId }) => ({ connectionId, replacementConnectionId: connectionId }))
-          : parseDestroyProviderConnectionReplacements(
-              internal.destroyProviderConnectionReplacements, { allowOriginalConnection: true },
-            );
-        const originalSelections = selected.filter(({ connectionId, replacementConnectionId }) =>
-          connectionId === replacementConnectionId);
-        if (originalSelections.length > 0) {
-          if (!canRetryWithOriginalConnections ||
-            (!retryWithOriginalConnections && originalSelections.some(({ connectionId }) =>
-              !prior.some(row => row.connectionId === connectionId && row.replacementConnectionId !== connectionId))) ||
-            !(await this.#hasPersistedPartialDestroy(capsule, appliedPlan))) throw refuse();
-        }
-        // Persist the effective selection once so subsequent Apply and
-        // recovery resolve exactly the connections reviewed in this Plan.
-        const effective = new Map(prior.map((row) => [row.connectionId, row]));
-        for (const row of selected) effective.set(row.connectionId, row);
-        destroyConnectionRecovery = {
-          appliedPlanRunId: appliedPlan.id,
-          appliedProviderBindingsDigest: appliedPlan.resolvedProviderBindingsDigest,
-          replacements: parseDestroyProviderConnectionReplacements(
-            [...effective.values()],
-            { allowOriginalConnection: true },
-          ),
-        };
-      } catch {
-        throw refuse();
-      }
-    }
-    const destroyProviderRequirements = appliedPlan
-      ? (() => {
-          const inventory = normalizeDestroyProviderInventory(
-            appliedPlan.requiredProviders,
-            appliedPlan.requiredProviderRequirements,
-          );
-          const requiredProviderRequirements =
-            requiredProviderRequirementsForNewPlan(
-              inventory.requiredProviders,
-              inventory.exactRequirements,
-              runnerProfile.requireProviderBindings === true,
-            );
-          return {
-            requiredProviders: inventory.requiredProviders,
-            requiredProviderRequirements,
-          };
-        })()
-      : undefined;
-    let destroyReceiptBindingProof: DestroyReceiptBindingProof | undefined;
-    if (destroyConnectionRecovery && destroyProviderRequirements) {
-      const bindings = await this.#resolveDestroyConnectionRecovery(
-        capsule,
-        providerBindingResolutionRequirements(
-          destroyProviderRequirements.requiredProviderRequirements,
+    const destroyProviderSelection = destroy
+      ? await this.#selectDestroyProviderPlan({
+          capsule,
+          appliedPlan,
           runnerProfile,
-        ),
-        destroyConnectionRecovery,
-        {
-          captureCredentialDelivery: true,
-          recordReceiptBindingProof: proof => { destroyReceiptBindingProof = proof; },
-        },
-      );
-      const credentialDelivery = destroyConnectionCredentialDelivery(bindings);
-      if (credentialDelivery.length) {
-        destroyConnectionRecovery = { ...destroyConnectionRecovery, credentialDelivery };
-      }
-    }
+          context,
+          internal,
+        })
+      : undefined;
     const stored = await planCreationStage(
       "source_load",
       this.#store.getSource(capsule.sourceId),
@@ -3632,11 +3547,13 @@ export class RunEngine {
         snapshot,
         operation,
         ...appliedDestroyProviderScope,
-        ...(destroyConnectionRecovery ? { destroyConnectionRecovery } : {}),
+        ...(destroyProviderSelection?.destroyConnectionRecovery
+          ? { destroyConnectionRecovery: destroyProviderSelection.destroyConnectionRecovery }
+          : {}),
         modulePath,
         ...(runnerProfileId ? { runnerProfileId } : {}),
-        ...(destroyProviderRequirements
-          ? destroyProviderRequirements
+        ...(destroyProviderSelection?.destroyProviderRequirements
+          ? destroyProviderSelection.destroyProviderRequirements
           : {}),
         ...(compatibilityReport ? { compatibilityReport } : {}),
         skipReadySourceFileDiscovery: compatibilityReportFromHint,
@@ -3675,8 +3592,12 @@ export class RunEngine {
           : {}),
         sourceSnapshotId: snapshot.id,
         ...appliedDestroyProviderScope,
-        ...(destroyConnectionRecovery ? { destroyConnectionRecovery } : {}),
-        ...(destroyReceiptBindingProof ? { destroyReceiptBindingProof } : {}),
+        ...(destroyProviderSelection?.destroyConnectionRecovery
+          ? { destroyConnectionRecovery: destroyProviderSelection.destroyConnectionRecovery }
+          : {}),
+        ...(destroyProviderSelection?.destroyReceiptBindingProof
+          ? { destroyReceiptBindingProof: destroyProviderSelection.destroyReceiptBindingProof }
+          : {}),
         ...(internal.planRunId ? { planRunId: internal.planRunId } : {}),
         ...(internal.sourceSyncPlan ? { sourceSyncPlan: internal.sourceSyncPlan } : {}),
         baseStateGeneration,
@@ -3705,6 +3626,129 @@ export class RunEngine {
       trackRecoverySave ? () => reservedPlanRunId : undefined,
     );
     return await this.#dispatchPreparedPlanRun(prepared);
+  }
+
+  /** Select exact applied provider evidence and optional manual Destroy recovery. */
+  async #selectDestroyProviderPlan(input: {
+    readonly capsule: Capsule;
+    readonly appliedPlan: PlanRun | undefined;
+    readonly runnerProfile: RunnerProfile;
+    readonly context: DeployControlActorContext;
+    readonly internal: Pick<
+      CreateCapsulePlanInternal,
+      "origin" | "sourceSnapshotId" | "destroyProviderConnectionReplacements"
+    >;
+  }): Promise<DestroyProviderPlanSelection> {
+    const { capsule, appliedPlan, runnerProfile, context, internal } = input;
+    let destroyConnectionRecovery: PlanRun["destroyConnectionRecovery"];
+    const canRetryWithOriginalConnections =
+      appliedPlan?.operation === "destroy" && appliedPlan.destroyConnectionRecovery !== undefined &&
+      capsule.status === "error" && capsule.currentOutputId === undefined &&
+      internal.origin === undefined && internal.sourceSnapshotId === undefined &&
+      context.actorOwnershipEpoch !== undefined && context.actor !== "system:scheduled-uninstall";
+    const retryWithOriginalConnections = canRetryWithOriginalConnections &&
+      internal.destroyProviderConnectionReplacements === undefined;
+    if (internal.destroyProviderConnectionReplacements !== undefined || retryWithOriginalConnections) {
+      const refuse = () =>
+        new OpenTofuControllerError(
+          "failed_precondition",
+          "Applied provider account evidence is unavailable.",
+          { reason: "destroy_connection_recovery_unproven" },
+        );
+      if (
+        !appliedPlan?.resolvedProviderBindingsDigest ||
+        appliedPlan.requiredProviderRequirements === undefined
+      ) {
+        throw new OpenTofuControllerError(
+          "failed_precondition",
+          "Applied provider account evidence is unavailable.",
+          {
+            reason: "destroy_connection_recovery_unproven",
+            connectionRecoveryFailure: "applied_evidence_unavailable",
+          },
+        );
+      }
+      try {
+        const prior = appliedPlan.destroyConnectionRecovery
+          ? parseDestroyProviderConnectionReplacements(
+              appliedPlan.destroyConnectionRecovery.replacements,
+              { allowOriginalConnection: true },
+            )
+          : [];
+        // An ordinary manual Destroy uses the original bindings. Record that
+        // choice against the exact partial state, without inheriting a key the
+        // person previously chose for a different Plan.
+        const selected = retryWithOriginalConnections
+          ? prior.map(({ connectionId }) => ({ connectionId, replacementConnectionId: connectionId }))
+          : parseDestroyProviderConnectionReplacements(
+              internal.destroyProviderConnectionReplacements, { allowOriginalConnection: true },
+            );
+        const originalSelections = selected.filter(({ connectionId, replacementConnectionId }) =>
+          connectionId === replacementConnectionId);
+        if (originalSelections.length > 0) {
+          if (!canRetryWithOriginalConnections ||
+            (!retryWithOriginalConnections && originalSelections.some(({ connectionId }) =>
+              !prior.some(row => row.connectionId === connectionId && row.replacementConnectionId !== connectionId))) ||
+            !(await this.#hasPersistedPartialDestroy(capsule, appliedPlan))) throw refuse();
+        }
+        // Persist the effective selection once so subsequent Apply and
+        // recovery resolve exactly the connections reviewed in this Plan.
+        const effective = new Map(prior.map((row) => [row.connectionId, row]));
+        for (const row of selected) effective.set(row.connectionId, row);
+        destroyConnectionRecovery = {
+          appliedPlanRunId: appliedPlan.id,
+          appliedProviderBindingsDigest: appliedPlan.resolvedProviderBindingsDigest,
+          replacements: parseDestroyProviderConnectionReplacements(
+            [...effective.values()],
+            { allowOriginalConnection: true },
+          ),
+        };
+      } catch {
+        throw refuse();
+      }
+    }
+    const destroyProviderRequirements = appliedPlan
+      ? (() => {
+          const inventory = normalizeDestroyProviderInventory(
+            appliedPlan.requiredProviders,
+            appliedPlan.requiredProviderRequirements,
+          );
+          const requiredProviderRequirements =
+            requiredProviderRequirementsForNewPlan(
+              inventory.requiredProviders,
+              inventory.exactRequirements,
+              runnerProfile.requireProviderBindings === true,
+            );
+          return {
+            requiredProviders: inventory.requiredProviders,
+            requiredProviderRequirements,
+          };
+        })()
+      : undefined;
+    let destroyReceiptBindingProof: DestroyReceiptBindingProof | undefined;
+    if (destroyConnectionRecovery && destroyProviderRequirements) {
+      const bindings = await this.#resolveDestroyConnectionRecovery(
+        capsule,
+        providerBindingResolutionRequirements(
+          destroyProviderRequirements.requiredProviderRequirements,
+          runnerProfile,
+        ),
+        destroyConnectionRecovery,
+        {
+          captureCredentialDelivery: true,
+          recordReceiptBindingProof: proof => { destroyReceiptBindingProof = proof; },
+        },
+      );
+      const credentialDelivery = destroyConnectionCredentialDelivery(bindings);
+      if (credentialDelivery.length) {
+        destroyConnectionRecovery = { ...destroyConnectionRecovery, credentialDelivery };
+      }
+    }
+    return {
+      destroyConnectionRecovery,
+      destroyProviderRequirements,
+      destroyReceiptBindingProof,
+    };
   }
 
   /**
