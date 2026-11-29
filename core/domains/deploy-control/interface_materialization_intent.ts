@@ -3,7 +3,7 @@ import {
   stableJsonDigest,
   stableStringify,
 } from "../../adapters/source/digest.ts";
-import { validateCapsuleInterfaceBlueprints } from "../interfaces/service.ts";
+import { validateCapsuleInterfaceBlueprints } from "../interfaces/blueprint_validation.ts";
 
 /** Hard ceiling for the complete, canonical blueprint snapshot persisted per Apply. */
 export const CAPSULE_INTERFACE_BLUEPRINTS_MAX_BYTES = 1_048_576;
