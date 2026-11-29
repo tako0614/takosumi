@@ -502,6 +502,94 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       expect(writes).toEqual([]);
     });
 
+    for (const stalled of [false, true]) test(stalled
+      ? "a held inventory body can be retried on What it created"
+      : "an unavailable inventory can be retried on What it created", async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
+      if (stalled) await page.clock.install();
+      const inventoryPath = `/api/v1/capsules/${CAPSULE_ID}/current-resource-inventory`;
+      const usagePath = `/api/v1/capsules/${CAPSULE_ID}/usage-summary`;
+      await page.addInitScript((path) => {
+        const read = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          const url = new URL(input instanceof Request ? input.url : input, location.href);
+          if (url.pathname !== path) return read(input, init);
+          if (init?.cache === "no-store") document.documentElement.dataset.inventoryFreshRead = "true";
+          const response = await read(input, init);
+          if (response.headers.has("x-fixture-held-inventory-body")) {
+            Object.defineProperty(response, "json", { value: () => {
+              document.documentElement.dataset.inventoryBodyHeld = String(response.status);
+              return new Promise(() => {});
+            } });
+          }
+          return response;
+        };
+      }, inventoryPath);
+      const inventory = {
+        kind: "takosumi.capsule-current-resource-inventory@v1", capsuleId: CAPSULE_ID, workspaceId: "ws_alpha",
+        environment: "production", stateVersionId: "sv_created_retry", generation: 2,
+        applyRunId: "run_created_apply", planRunId: "run_created_plan", recordedAt: "2026-11-23T00:00:00Z",
+        availability: "recorded", resources: stalled
+          ? [{ type: "cloudflare_workers_script", address: "cloudflare_workers_script.app", providerSource: CLOUDFLARE }]
+          : [],
+      };
+      const reads: string[] = [];
+      const writes: string[] = [];
+      let usageReads = 0;
+      await page.route("**/api/v1/**", (route) => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (request.method() !== "GET") writes.push(request.method());
+        if (url.pathname === usagePath) usageReads++;
+        if (url.pathname !== inventoryPath) return route.fallback();
+        reads.push(request.method());
+        if (reads.length === 1) return stalled
+          ? route.fulfill({ headers: { "x-fixture-held-inventory-body": "1" }, json: { inventory } })
+          : route.fulfill({ status: 503, json: { error: "inventory_unavailable" } });
+        if (reads.length === 2) return route.fulfill({
+          status: 403, json: { error: "forbidden" },
+          ...(stalled ? { headers: { "x-fixture-held-inventory-body": "1" } } : {}),
+        });
+        return route.fulfill({ json: { inventory } });
+      });
+
+      await page.goto(`/apps/${CAPSULE_ID}#created`, { waitUntil: "domcontentloaded" });
+      const section = page.getByTestId("app-created");
+      const retry = section.getByRole("button", { name: "Retry", exact: true });
+      const failed = section.getByText("Couldn't load what it created.", { exact: true });
+      const empty = section.getByText("No resources were created.", { exact: true });
+      const groups = section.getByTestId("app-created-groups");
+      if (stalled) {
+        await expect(page.locator("html")).toHaveAttribute("data-inventory-body-held", "200");
+        await page.clock.fastForward(30_100);
+      }
+      await expect(failed).toBeVisible();
+      await expect(empty).toHaveCount(0);
+      await expect(groups).toHaveCount(0);
+      await expect.poll(() => usageReads).toBe(1);
+      await expect(retry).toBeVisible();
+      const denied = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === inventoryPath && response.status() === 403);
+      await retry.click();
+      await denied;
+      if (stalled) {
+        await expect(page.locator("html")).toHaveAttribute("data-inventory-body-held", "403");
+        await page.clock.fastForward(30_100);
+      }
+      await expect(failed).toBeVisible();
+      await expect(empty).toHaveCount(0);
+      await expect(groups).toHaveCount(0);
+      await retry.click();
+      if (stalled) await expect(groups).toContainText("Workers Script");
+      else await expect(empty).toBeVisible();
+      await expect(failed).toHaveCount(0);
+      await expect(retry).toHaveCount(0);
+      await expect(page.locator("html")).toHaveAttribute("data-inventory-fresh-read", "true");
+      expect(reads).toEqual(["GET", "GET", "GET"]);
+      expect(usageReads).toBe(1);
+      expect(writes).toEqual([]);
+    });
+
     test("a stalled app read offers Retry and opens the app with reads only", async ({ page }) => {
       await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
       await page.clock.install();
