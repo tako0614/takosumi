@@ -14,6 +14,7 @@ takosumi logs   <run-id>
 
 `status`は指定IDのRunを1回読み、`type id status`を表示します。exit 0は読取成功であり、表示が`failed`ならRunは失敗のままです。
 正規の`{run: ...}`応答と既存flat形式を扱い、欠落・別ID・不正なtype/statusは表示せずexit 1にします。
+`status` と `logs` は応答本文を含めて最大30秒待ちます。時間切れの場合は同じコマンドで同じRunを読み直してください。
 
 `TAKOSUMI_DEPLOY_CONTROL_URL` には、dashboard にサインインしている origin を入れます。公式
 ホスティング（Takosumi hosted service）なら `https://app.takosumi.com` です。

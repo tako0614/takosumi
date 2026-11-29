@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
+import { setImmediate as realSetImmediate } from "node:timers/promises";
 import { main } from "../../../cli/src/main.ts";
 
 async function withRunLogsResponse(
@@ -162,4 +163,47 @@ test("logs renders the current public response without credential mint evidence"
       expect(stderr).toEqual([]);
     },
   );
+});
+
+test.each([
+  { status: 200, diagnostic: "logs request timed out after 30000ms" },
+  { status: 403, diagnostic: "HTTP 403" },
+])("logs stops waiting for a stalled HTTP $status body", async ({ status, diagnostic }) => {
+  const originalFetch = globalThis.fetch;
+  const body = Promise.withResolvers<string>();
+  const requests: Request[] = [];
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  let exitCode: number | undefined;
+  jest.useFakeTimers();
+  globalThis.fetch = (async (input, init) => {
+    requests.push(new Request(input, init));
+    return { ok: status === 200, status, text: () => body.promise } as Response;
+  }) as typeof fetch;
+  const command = main([
+    "logs", "run/with space", "--url", "https://deploy.example.test/", "--token", "synthetic-run-token",
+  ], { stdout: (line) => stdout.push(line), stderr: (line) => stderr.push(line) })
+    .then((code) => { exitCode = code; });
+  try {
+    await realSetImmediate();
+    jest.advanceTimersByTime(29_999);
+    await realSetImmediate();
+    expect(exitCode).toBeUndefined();
+    jest.advanceTimersByTime(1);
+    await realSetImmediate();
+    expect(exitCode).toBe(1);
+    expect(stderr).toEqual([diagnostic]);
+    expect(stdout).toEqual([]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe("GET");
+    expect(requests[0]?.url).toBe("https://deploy.example.test/api/v1/runs/run%2Fwith%20space/logs");
+    expect(requests[0]?.headers.get("authorization")).toBe("Bearer synthetic-run-token");
+    expect(requests[0]?.signal.aborted).toBe(true);
+  } finally {
+    body.reject(new Error("late body failure"));
+    await command;
+    jest.useRealTimers();
+    globalThis.fetch = originalFetch;
+  }
+  expect(stderr).toEqual([diagnostic]);
 });

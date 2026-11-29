@@ -9,6 +9,8 @@ import { RUN_TYPES, RUN_PROGRESS_PHASE, type PublicRun } from "takosumi-contract
 
 type RunRecord = Pick<PublicRun, "id" | "status" | "type">;
 
+const RUN_READ_TIMEOUT_MS = 30_000;
+
 export async function runDeployLogs(
   args: string[],
   io: CliIo,
@@ -18,11 +20,8 @@ export async function runDeployLogs(
     io.stderr("usage: takosumi logs <run-id>");
     return 2;
   }
-  const flags = parseFlags(rest);
-  const rawBody = await requestDeployControl({
-    options: flags,
-    path: `${API_V1_PREFIX}/runs/${encodeURIComponent(runId)}/logs`,
-  });
+  const rawBody = await requestRunRead("logs", parseFlags(rest),
+    `${API_V1_PREFIX}/runs/${encodeURIComponent(runId)}/logs`);
   const body = parseRunLogsResponse(rawBody);
   for (const d of body.diagnostics) {
     io.stdout(`[${d.severity}] ${d.message}`);
@@ -215,8 +214,6 @@ function invalidRunLogsResponse(): Error {
   return new Error("deploy-control returned an invalid run logs response");
 }
 
-const STATUS_READ_TIMEOUT_MS = 30_000;
-
 function parseRunStatusResponse(value: unknown, runId: string): RunRecord {
   // Canonical routes wrap the Run. Retain the old flat projection, but never
   // fall back to it when a present canonical envelope is malformed.
@@ -238,31 +235,43 @@ export async function runDeployStatus(
     io.stderr("usage: takosumi status <run-id>");
     return 2;
   }
-  const flags = parseFlags(rest);
+  const body = await requestRunRead("status", parseFlags(rest),
+    `${API_V1_PREFIX}/runs/${encodeURIComponent(runId)}`);
+  const run = parseRunStatusResponse(body, runId);
+  io.stdout(`${run.type} ${run.id} ${run.status}`);
+  return 0;
+}
+
+async function requestRunRead(
+  command: "logs" | "status",
+  options: Record<string, string | boolean>,
+  path: string,
+): Promise<unknown> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let refusalStatus: number | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      reject(new Error(`status request timed out after ${STATUS_READ_TIMEOUT_MS}ms`));
+      reject(new Error(refusalStatus === undefined
+        ? `${command} request timed out after ${RUN_READ_TIMEOUT_MS}ms`
+        : `HTTP ${refusalStatus}`));
       controller.abort();
-    }, STATUS_READ_TIMEOUT_MS);
+    }, RUN_READ_TIMEOUT_MS);
   });
-  let run: RunRecord;
   try {
     // The race observes a late fetch/response.text() rejection after timeout.
-    run = parseRunStatusResponse(await Promise.race([
+    return await Promise.race([
       requestDeployControl({
-        options: flags,
-        path: `${API_V1_PREFIX}/runs/${encodeURIComponent(runId)}`,
+        options,
+        path,
         signal: controller.signal,
+        onRefusal: (status) => { refusalStatus = status; },
       }),
       deadline,
-    ]), runId);
+    ]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
-  io.stdout(`${run.type} ${run.id} ${run.status}`);
-  return 0;
 }
 
 // --- helpers ---------------------------------------------------------------
@@ -270,31 +279,27 @@ export async function runDeployStatus(
 async function requestDeployControl(input: {
   options: Record<string, string | boolean>;
   path: string;
-  method?: string;
-  body?: unknown;
-  binary?: Uint8Array;
-  signal?: AbortSignal;
+  signal: AbortSignal;
+  onRefusal: (status: number) => void;
 }): Promise<unknown> {
   const headers: Record<string, string> = { accept: "application/json" };
   const token =
     optionalStringOption(input.options, "token") ??
     process.env.TAKOSUMI_DEPLOY_CONTROL_TOKEN;
   if (token) headers.authorization = `Bearer ${token}`;
-  const init: RequestInit = { method: input.method ?? "GET", headers };
-  if (input.signal) init.signal = input.signal;
-  if (input.binary !== undefined) {
-    headers["content-type"] = "application/zstd";
-    init.body = input.binary as unknown as BodyInit;
-  } else if (input.body !== undefined) {
-    headers["content-type"] = "application/json";
-    init.body = JSON.stringify(input.body);
-  }
   const response = await fetch(
     `${deployControlBase(input.options)}${input.path}`,
-    init,
+    { method: "GET", headers, signal: input.signal },
   );
-  const text = await response.text();
-  const body = text.trim().length > 0 ? parseJson(text) : undefined;
+  if (!response.ok) input.onRefusal(response.status);
+  let body: unknown;
+  try {
+    const text = await response.text();
+    body = text.trim().length > 0 ? parseJson(text) : undefined;
+  } catch (error) {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    throw error;
+  }
   if (!response.ok) {
     const message =
       (body as { error?: { message?: string } })?.error?.message ??

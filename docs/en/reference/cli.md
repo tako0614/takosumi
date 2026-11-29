@@ -18,6 +18,8 @@ for the Takosumi hosted service it is `https://app.takosumi.com`. Create the API
 key for `TAKOSUMI_DEPLOY_CONTROL_TOKEN` as described in
 [Creating a token](#creating-a-token) below.
 
+`status` and `logs` wait up to 30 seconds for the response, including its body. If the read times out, run the same command to read the same Run again.
+
 The CLI does not run OpenTofu itself. A runner does the plan and apply, and cloud
 credentials reach it only while a Run executes (see
 [Credentials](../concepts/credentials.md)). The link format that opens the add

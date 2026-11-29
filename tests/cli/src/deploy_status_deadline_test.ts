@@ -105,7 +105,7 @@ test("status deadline includes response.text() and consumes late body rejection"
   expect(outcome()).toEqual({ value: 1 });
 });
 
-test("status preserves success and HTTP errors; logs do not gain this timer", async () => {
+test("status and logs clear the shared deadline after complete responses", async () => {
   const requests: Array<{ url: string; init?: RequestInit }> = [];
   const stdout: string[] = [];
   const stderr: string[] = [];
@@ -129,7 +129,7 @@ test("status preserves success and HTTP errors; logs do not gain this timer", as
 
   response = Response.json({ diagnostics: [], auditEvents: [] });
   expect(await main(["logs", "run_ok", "--url", "https://deploy.example.test/"], io)).toBe(0);
-  expect(requests[2]?.init?.signal).toBeUndefined();
+  expect(requests[2]?.init?.signal?.aborted).toBe(false);
   expect(jest.getTimerCount()).toBe(0);
 });
 
