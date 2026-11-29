@@ -738,7 +738,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
       await page.goto(`/runs/${id}`);
       await page.getByRole("button", { name: "Approve this change", exact: true }).click();
       await expect(page.locator("html")).toHaveAttribute("data-apply-history-body", "held");
-      const deploy = page.getByRole("button", { name: "Allow and apply", exact: true });
+      const deploy = page.getByRole("button", { name: "Run destructive changes anyway", exact: true });
       const summary = page.locator(".av-run-summary");
       await expect(deploy).toHaveCount(0);
       await page.clock.fastForward(30_001);
