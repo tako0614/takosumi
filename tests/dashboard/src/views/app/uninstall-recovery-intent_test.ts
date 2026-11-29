@@ -12,6 +12,7 @@ function between(start: string, end: string): string {
   return source.slice(from, to);
 }
 const start = between("  const startReview = async (", "\n  // After a review ends");
+const pageOwnership = between("  const ownsPage = ", "\n  const capsuleId = ");
 const replacementRows = between("  const matchesUninstallReplacementRows = (", "\n  const uninstallReviewRecovery = (");
 const replacement = between("  const reviewUninstallWithConnection = (", "\n\n  // --- the one primary action");
 const transpile = (body: string) => new Bun.Transpiler({ loader: "ts", target: "bun" }).transformSync(body);
@@ -97,8 +98,9 @@ test.each(["bindings", "ownership", "paged", "legacy"] as const)("retiring the c
 
 function controller(uninstallMode: "scheduled" | "none" = "scheduled") {
   const state = { capsuleId: "app", workspaceId: "workspace", accountId: "account", principalId: "person", owner: true,
-    starting: undefined as unknown, review: undefined as { planRunId: string } | undefined, errors: [] as unknown[], reads: 0 };
-  const script = `let disposed = false; let uninstallEpoch = 0; let reviewScopeEpoch = 0;\n${start}\n${replacementRows}\n${replacement}\nreturn {
+    onRoute: true, routeIsCurrent: () => state.onRoute, starting: undefined as unknown,
+    review: undefined as { planRunId: string } | undefined, errors: [] as unknown[], reads: 0 };
+  const script = `let disposed = false; let uninstallEpoch = 0; let reviewScopeEpoch = 0;\n${pageOwnership}\n${start}\n${replacementRows}\n${replacement}\nreturn {
     send: reviewUninstallWithConnection,
     retire: () => { uninstallEpoch++; },
     dispose: () => { disposed = true; },
@@ -178,8 +180,8 @@ test("an existing blocked uninstall can still be reviewed when new reservations 
   expect(c.state.review?.planRunId).toBe("blocked-uninstall-review");
 });
 
-test("ABA, disposal, workspace and owner retirement keep the replacement result out of the current action", async () => {
-  for (const mode of ["ABA", "dispose", "workspace", "owner"]) {
+test("ABA, disposal, route, workspace and owner retirement keep the replacement result out of the current action", async () => {
+  for (const mode of ["ABA", "dispose", "route", "workspace", "owner"]) {
     const c = controller(); let release!: (value: Response) => void;
     globalThis.fetch = Object.assign(async (_input: string | URL | Request, init?: RequestInit) => {
       if (init?.method !== "POST") return freshRecoveryView();
@@ -189,6 +191,7 @@ test("ABA, disposal, workspace and owner retirement keep the replacement result 
     expect(typeof release).toBe("function");
     if (mode === "ABA") c.retire();
     if (mode === "dispose") c.dispose();
+    if (mode === "route") c.state.onRoute = false;
     if (mode === "workspace") c.state.workspaceId = "other-workspace";
     if (mode === "owner") c.state.owner = false;
     const fresh = { section: "settings" }; c.state.starting = fresh;

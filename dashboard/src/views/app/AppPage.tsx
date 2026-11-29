@@ -12,9 +12,19 @@ import { Show } from "solid-js";
 import { useLocation, useParams } from "@solidjs/router";
 import Page from "../account/components/auth/Page.tsx";
 import { t } from "../../i18n/index.ts";
-import { appPageSectionFromHash } from "../../lib/app-links.ts";
+import { appPageHref, appPageSectionFromHash } from "../../lib/app-links.ts";
 import { parseOpenChooserQuery } from "../../lib/open-routing.ts";
 import AppManagePage from "./AppManagePage.tsx";
+
+function browserAppRouteIsCurrent(capsuleId: string): boolean {
+  if (typeof window === "undefined") return true;
+  const expected = appPageHref(capsuleId);
+  const pathname = window.location.pathname;
+  // Router matches the static /apps segment case-insensitively.
+  const appRootLength = "/apps".length;
+  const current = pathname.slice(0, appRootLength).toLowerCase() + pathname.slice(appRootLength);
+  return current === expected || current === `${expected}/`;
+}
 
 export default function AppPage() {
   const params = useParams();
@@ -31,6 +41,7 @@ export default function AppPage() {
           {(capsuleId) => (
             <AppManagePage
               capsuleId={capsuleId}
+              routeIsCurrent={() => browserAppRouteIsCurrent(capsuleId)}
               principalId={session().subject}
               accountId={session().primaryAccountId ?? session().subject}
               {...(section() ? { section: section()! } : {})}

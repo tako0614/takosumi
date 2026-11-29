@@ -1324,12 +1324,13 @@ export async function getCapsule(id: string, options: Pick<RequestOpts, "isCurre
  */
 export async function getCapsuleConfigurationContext(
   id: string,
-  options: Pick<RequestOpts, "signal" | "isCurrent" | "reuseRecentSharedAuthProbe"> = {},
+  options: Pick<RequestOpts, "signal" | "isCurrent" | "cache" | "reuseRecentSharedAuthProbe"> = {},
 ): Promise<{
   readonly capsule: Capsule;
   readonly authorityGuard: string;
   readonly configurationPlanResumable?: true;
 }> {
+  let responseStatus: number | undefined;
   const body = await withControlDeadline("App settings read", options, (scope) => controlFetch<{
     capsule: Capsule;
     installConfigReAdoption: {
@@ -1338,7 +1339,13 @@ export async function getCapsuleConfigurationContext(
     };
   }>(`${BASE}/capsules/${encodeURIComponent(id)}`, {
     ...scope, reuseRecentSharedAuthProbe: options.reuseRecentSharedAuthProbe,
-  }));
+    onResponseStatus: (status) => {
+      if (status === 403 || status === 404) responseStatus = status;
+    },
+  })).catch((failure: unknown) => {
+    throwIfReadRetired(options);
+    throw clientRejectionOnDeadline(responseStatus, failure) ?? failure;
+  });
   if (
     !isCapsuleResponse(body.capsule) ||
     typeof body.installConfigReAdoption?.authorityGuard !== "string" ||
@@ -2542,9 +2549,18 @@ export async function getCapsuleAppWithSignal(
   signal?: AbortSignal,
   options: Pick<ControlReadScope, "isCurrent" | "cache"> & { readonly workspaceId?: string } = {},
 ): Promise<CapsuleAppView> {
+  let responseStatus: number | undefined;
   const body = await withControlDeadline("App read", { signal, ...options }, (scope) =>
-    controlFetch<{ app?: CapsuleAppView }>(`${BASE}/capsules/${encodeURIComponent(capsuleId)}/app`, scope),
-  );
+    controlFetch<{ app?: CapsuleAppView }>(`${BASE}/capsules/${encodeURIComponent(capsuleId)}/app`, {
+      ...scope,
+      onResponseStatus: (status) => {
+        if (status === 403 || status === 404) responseStatus = status;
+      },
+    }),
+  ).catch((failure: unknown) => {
+    throwIfReadRetired({ signal, ...options });
+    throw clientRejectionOnDeadline(responseStatus, failure) ?? failure;
+  });
   throwIfReadRetired({ signal, ...options });
   const app = body.app;
   if (
@@ -4273,24 +4289,46 @@ export interface AppMembers {
   readonly owner: { readonly accountId: string; readonly displayName: string; readonly email?: string };
   readonly members: readonly AppMember[];
 }
-export async function getAppMembers(id: string): Promise<AppMembers | undefined> {
+export async function getAppMembers(
+  id: string,
+  owner: Pick<RequestOpts, "signal" | "isCurrent"> = {},
+): Promise<AppMembers | undefined> {
   try {
-    return await controlFetch<AppMembers>(`${BASE}/capsules/${encodeURIComponent(id)}/members`);
+    const members = await controlFetch<AppMembers>(`${BASE}/capsules/${encodeURIComponent(id)}/members`, owner);
+    throwIfReadRetired(owner);
+    return members;
   } catch (error) {
+    throwIfReadRetired(owner);
     if (isMissingControlRoute(error)) return undefined;
     throw error;
   }
 }
-export async function inviteAppMember(id: string, email: string, consent: "connections_and_code"): Promise<void> {
-  await controlFetch(`${BASE}/capsules/${encodeURIComponent(id)}/members`, { method: "POST", body: { email, consent } });
+export async function inviteAppMember(
+  id: string,
+  email: string,
+  consent: "connections_and_code",
+  owner: Pick<RequestOpts, "signal" | "isCurrent"> = {},
+): Promise<void> {
+  await controlFetch(`${BASE}/capsules/${encodeURIComponent(id)}/members`, { ...owner, method: "POST", body: { email, consent } });
   resetAppOwnershipCache();
 }
-export async function removeAppMember(id: string, accountId: string): Promise<void> {
-  await controlFetch(`${BASE}/capsules/${encodeURIComponent(id)}/members/${encodeURIComponent(accountId)}`, { method: "DELETE" });
+export async function removeAppMember(
+  id: string,
+  accountId: string,
+  owner: Pick<RequestOpts, "signal" | "isCurrent"> = {},
+): Promise<void> {
+  await controlFetch(`${BASE}/capsules/${encodeURIComponent(id)}/members/${encodeURIComponent(accountId)}`, {
+    ...owner, method: "DELETE",
+  });
   resetAppOwnershipCache();
 }
-export async function transferAppOwnership(id: string, toAccountId: string): Promise<{ readonly transferId: string; readonly state: "pending" }> {
-  const transfer = await controlFetch<{ readonly transferId: string; readonly state: "pending" }>(`${BASE}/capsules/${encodeURIComponent(id)}/ownership-transfers`, { method: "POST", body: { toAccountId } });
+export async function transferAppOwnership(
+  id: string,
+  toAccountId: string,
+  owner: Pick<RequestOpts, "signal" | "isCurrent"> = {},
+): Promise<{ readonly transferId: string; readonly state: "pending" }> {
+  const transfer = await controlFetch<{ readonly transferId: string; readonly state: "pending" }>(
+    `${BASE}/capsules/${encodeURIComponent(id)}/ownership-transfers`, { ...owner, method: "POST", body: { toAccountId } });
   resetAppOwnershipCache();
   return transfer;
 }
@@ -4302,8 +4340,11 @@ export async function acceptAppOwnershipTransfer(
   throwIfReadRetired(owner);
   resetAppOwnershipCache();
 }
-export async function cancelAppOwnershipTransfer(id: string): Promise<void> {
-  await controlFetch(`${BASE}/ownership-transfers/${encodeURIComponent(id)}`, { method: "DELETE" });
+export async function cancelAppOwnershipTransfer(
+  id: string,
+  owner: Pick<RequestOpts, "signal" | "isCurrent"> = {},
+): Promise<void> {
+  await controlFetch(`${BASE}/ownership-transfers/${encodeURIComponent(id)}`, { ...owner, method: "DELETE" });
   resetAppOwnershipCache();
 }
 
@@ -4322,21 +4363,28 @@ async function listOwnershipTransfers(
   options: Pick<RequestOpts, "signal" | "isCurrent" | "reuseRecentSharedAuthProbe">,
 ): Promise<readonly AppOwnershipTransfer[] | undefined> {
   try {
-    return await fetchAllPages<AppOwnershipTransfer>(path, (body) => {
+    const transfers = await fetchAllPages<AppOwnershipTransfer>(path, (body) => {
       if (!Array.isArray(body.ownershipTransfers)) {
         throw new ControlApiError(502, "invalid_ownership_transfers_response", "Ownership transfers returned an invalid response.");
       }
       return body.ownershipTransfers.filter((row): row is AppOwnershipTransfer => isRecord(row) && row.state === "pending" &&
         [row.transferId, row.capsuleId, row.fromAccountId, row.toAccountId].every((value) => typeof value === "string" && value.length > 0));
     }, options);
+    throwIfReadRetired(options);
+    return transfers;
   } catch (error) {
+    throwIfReadRetired(options);
     if (isMissingControlRoute(error)) return undefined;
     throw error;
   }
 }
 
-export async function listAppOwnershipTransfers(capsuleId: string, signal?: AbortSignal): Promise<readonly AppOwnershipTransfer[] | undefined> {
-  return await listOwnershipTransfers(`${BASE}/capsules/${encodeURIComponent(capsuleId)}/ownership-transfers?state=pending`, { signal });
+export async function listAppOwnershipTransfers(
+  capsuleId: string,
+  signal?: AbortSignal,
+  owner: Pick<RequestOpts, "isCurrent"> = {},
+): Promise<readonly AppOwnershipTransfer[] | undefined> {
+  return await listOwnershipTransfers(`${BASE}/capsules/${encodeURIComponent(capsuleId)}/ownership-transfers?state=pending`, { signal, ...owner });
 }
 
 export async function listIncomingOwnershipTransfers(

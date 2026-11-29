@@ -143,6 +143,8 @@ interface Props {
   readonly blockedReason?: string;
   /** Reuse the parent screen's visible progress instead of repeating it. */
   readonly blockedReasonId?: string;
+  /** App management can retire before its route transition unmounts this review. */
+  readonly isAppCurrent?: () => boolean;
   /** Same-tab navigation preserves a held removal review on the Run screen. */
   readonly onOpenHeldRemovalDetails?: () => void;
   /** An Apply was started (or may have been): what it applies can no longer change. */
@@ -398,7 +400,7 @@ export default function InstallExecution(props: Props) {
   });
   const [recoverableApply, setRecoverableApply] = createSignal<ApplyAttempt>();
   const [checkingApply, setCheckingApply] = createSignal(false);
-  const sameOwner = (attempt: ApplyAttempt) => !disposed && attempt.epoch === executionEpoch &&
+  const sameOwner = (attempt: ApplyAttempt) => !disposed && (props.isAppCurrent?.() ?? true) && attempt.epoch === executionEpoch &&
     props.capsuleId === attempt.plan.capsuleId && props.planRunId === attempt.propsPlanId &&
     (props.initialRunId ?? props.planRunId) === attempt.initialId &&
     props.uninstallConnectionScope === attempt.uninstallScope;
