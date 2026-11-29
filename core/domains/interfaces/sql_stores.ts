@@ -29,7 +29,12 @@ import type {
   InterfaceStores,
   InterfaceWriteGuard,
 } from "./stores.ts";
-import { isCurrentInterfaceLink, isValidInterfaceLinkReplacement, isValidInterfaceLinkUpdate } from "./stores.ts";
+import {
+  interfaceMatchesMaterializationOwner,
+  isCurrentInterfaceLink,
+  isValidInterfaceLinkReplacement,
+  isValidInterfaceLinkUpdate,
+} from "./stores.ts";
 import { interfaceOAuth2ResourceUri } from "./oauth_resource.ts";
 import { registerIdentityPrincipalStorage } from "../identity-reconciliation/storage-identity.ts";
 
@@ -49,7 +54,9 @@ class SqlInterfaceStore implements InterfaceStore {
     record: Interface,
     authority?: InterfaceMaterializationWriteAuthority,
   ): Promise<boolean> {
-    if (authority && !interfaceMatchesAuthority(record, authority)) return false;
+    if (authority && !interfaceMatchesMaterializationOwner(record, authority)) {
+      return false;
+    }
     const parameters = [...interfaceParameters(record, false)];
     const authorityClause = postgresMaterializationAuthorityClause(
       parameters,
@@ -147,7 +154,9 @@ class SqlInterfaceStore implements InterfaceStore {
     expected: InterfaceWriteGuard,
     authority?: InterfaceMaterializationWriteAuthority,
   ): Promise<boolean> {
-    if (authority && !interfaceMatchesAuthority(record, authority)) return false;
+    if (authority && !interfaceMatchesMaterializationOwner(record, authority)) {
+      return false;
+    }
     if (
       expected.requireActiveWorkspace === true &&
       record.metadata.workspaceId !== expected.record.metadata.workspaceId
@@ -245,7 +254,7 @@ class SqlInterfaceStore implements InterfaceStore {
     if (interfaceOAuth2ResourceUri(input.record) !== input.resource) {
       return false;
     }
-    if (authority && !interfaceMatchesAuthority(input.record, authority)) {
+    if (authority && !interfaceMatchesMaterializationOwner(input.record, authority)) {
       return false;
     }
     const parameters: SqlValue[] = [
@@ -672,17 +681,6 @@ function bindingParameters(record: InterfaceBinding): readonly SqlValue[] {
     record.metadata.createdAt,
     record.metadata.updatedAt,
   ];
-}
-
-function interfaceMatchesAuthority(
-  record: Interface,
-  authority: InterfaceMaterializationWriteAuthority,
-): boolean {
-  return (
-    record.metadata.workspaceId === authority.workspaceId &&
-    record.metadata.ownerRef.kind === "Capsule" &&
-    record.metadata.ownerRef.id === authority.capsuleId
-  );
 }
 
 function postgresMaterializationAuthorityClause(

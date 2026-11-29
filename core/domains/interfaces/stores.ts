@@ -22,6 +22,17 @@ export interface InterfaceMaterializationAuthorityValidator {
   ): boolean;
 }
 
+export function interfaceMatchesMaterializationOwner(
+  record: Interface,
+  authority: Pick<InterfaceMaterializationWriteAuthority, "workspaceId" | "capsuleId">,
+): boolean {
+  return (
+    record.metadata.workspaceId === authority.workspaceId &&
+    record.metadata.ownerRef.kind === "Capsule" &&
+    record.metadata.ownerRef.id === authority.capsuleId
+  );
+}
+
 export interface InterfaceListFilter {
   readonly workspaceId: string;
   readonly type?: string;
@@ -495,9 +506,7 @@ export class InMemoryInterfaceStore implements InterfaceStore {
   ): boolean {
     if (!authority) return true;
     return (
-      record.metadata.workspaceId === authority.workspaceId &&
-      record.metadata.ownerRef.kind === "Capsule" &&
-      record.metadata.ownerRef.id === authority.capsuleId &&
+      interfaceMatchesMaterializationOwner(record, authority) &&
       this.materializationAuthority?.isCapsuleInterfaceMaterializationWriteAuthorityCurrent(
         authority,
         this.now(),
