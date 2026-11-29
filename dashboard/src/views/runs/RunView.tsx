@@ -49,7 +49,7 @@ import {
   listStateVersions,
   listProviderConnectionsWithSignal,
   listReleaseOwnedProviderConnectionsWithSignal,
-  listPlanApplyRuns,
+  listPlanApplyRunsWithDeadline,
   matchesReviewedApplyRun,
   openRunStream,
   type ProviderConnection,
@@ -1172,9 +1172,10 @@ function Inner(props: { readonly session: SessionRecord }) {
       const r = runLatest();
       if (!r?.capsuleId || !isDeployApprovalCandidate(r)) return null;
       // Key by run id so navigating plan → apply → back re-reads the ledger.
-      return [r.capsuleId, r.id, r.workspaceId, r.type] as const;
+      return [r.capsuleId, r.id, r.workspaceId, r.type, readScope()] as const;
     },
-    ([capsuleId, id, workspaceId, type]) => listPlanApplyRuns({ capsuleId, id, workspaceId, type }, readOptions()),
+    ([capsuleId, id, workspaceId, type, scope]) =>
+      listPlanApplyRunsWithDeadline({ capsuleId, id, workspaceId, type }, readOptions(scope)),
   );
   const isDeployableRun = (r: Run): boolean => {
     if (!isDeployApprovalCandidate(r) || applied() || unconfirmedApply() || stalePlan() || heldUninstallApp(r)) return false;

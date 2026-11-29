@@ -675,6 +675,93 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
       }
     });
 
+    for (const consumed of [false, true]) test(`an acknowledged approval can retry a stalled Apply history (${consumed ? "used" : "unused"})`, async ({ page }) => {
+      const id = "plan_approval_history";
+      const capsuleId = "cap_approval_history";
+      const path = `/api/v1/runs/${id}`;
+      const historyPath = `/api/v1/capsules/${capsuleId}/runs`;
+      const run = { id, capsuleId, workspaceId: "ws_alpha", type: "plan", status: "waiting_approval",
+        policyStatus: "pass", planDigest: "sha256:reviewed", baseStateGeneration: 1, requiresApproval: true,
+        summary: { add: 0, change: 1, destroy: 0 }, createdBy: "portable-e2e", createdAt: "2026-11-27T00:00:00Z" };
+      const apply = { ...run, id: "apply_approval_history", type: "apply", status: "succeeded", planRunId: id };
+      await page.addInitScript((applyHistoryPath) => {
+        localStorage.setItem("tg_lang", "en");
+        const fetch = window.fetch.bind(window);
+        let held = false;
+        window.fetch = async (input, options) => {
+          const response = await fetch(input, options);
+          const url = new URL(response.url);
+          if (!held && url.pathname === applyHistoryPath && url.searchParams.get("cursor") === "older") {
+            held = true;
+            // Even after abort, this decoder can deliver the old empty page.
+            response.json = () => new Promise((resolve) => {
+              document.documentElement.dataset.applyHistoryBody = "held";
+              window.addEventListener("release-apply-history", () => {
+                document.documentElement.dataset.applyHistoryBody = "released";
+                resolve({ runs: [] });
+              }, { once: true });
+            });
+          }
+          return response;
+        };
+      }, historyPath);
+      await page.clock.install();
+      let retried = false;
+      const reads: (string | null)[] = [];
+      const writes: string[] = [];
+      await page.route("**/api/v1/**", (route) => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const { pathname } = url;
+        if (request.method() !== "GET") {
+          writes.push(pathname);
+          if (pathname !== `${path}/approve`) return route.fulfill({ status: 503 });
+          run.status = "succeeded";
+          return route.fulfill({ json: { run } });
+        }
+        if (pathname === path) return route.fulfill({ json: { run } });
+        if (pathname === `${path}/stream`) return route.fulfill({ contentType: "text/event-stream", body: "" });
+        if (pathname === `${path}/logs`) return route.fulfill({ json: { diagnostics: [], auditEvents: [] } });
+        if (pathname === `${path}/cost`) return route.fulfill({ json: { cost: {
+          runId: id, billingMode: "disabled", estimatedUsdMicros: 0, ratingStatus: "not_applicable", blocked: false, reasons: [],
+        } } });
+        if (pathname === historyPath) {
+          expect(url.searchParams.get("planRunId")).toBe(id);
+          expect(url.searchParams.getAll("type")).toEqual(["apply"]);
+          const cursor = url.searchParams.get("cursor");
+          reads.push(cursor);
+          return route.fulfill({ json: cursor === null ? { runs: [], nextCursor: "older" }
+            : { runs: retried && consumed ? [apply] : [] } });
+        }
+        return route.fallback();
+      });
+      await page.goto(`/runs/${id}`);
+      await page.getByRole("button", { name: "Approve this change", exact: true }).click();
+      await expect(page.locator("html")).toHaveAttribute("data-apply-history-body", "held");
+      const deploy = page.getByRole("button", { name: "Allow and apply", exact: true });
+      const summary = page.locator(".av-run-summary");
+      await expect(deploy).toHaveCount(0);
+      await page.clock.fastForward(30_001);
+      await expect(summary).toContainText("We couldn't check whether this change can still be applied.");
+      await expect(deploy).toHaveCount(0);
+      expect(reads).toEqual([null, "older"]);
+      retried = true;
+      await summary.getByRole("button", { name: "Retry", exact: true }).click();
+      const consumedRun = page.getByRole("link", { name: "View execution", exact: true });
+      if (consumed) await expect(consumedRun).toHaveAttribute("href", `/runs/${apply.id}`);
+      else await expect(deploy).toBeEnabled();
+      await page.evaluate(() => window.dispatchEvent(new Event("release-apply-history")));
+      await expect(page.locator("html")).toHaveAttribute("data-apply-history-body", "released");
+      if (consumed) {
+        await expect(consumedRun).toHaveAttribute("href", `/runs/${apply.id}`);
+        await expect(deploy).toHaveCount(0);
+      } else {
+        await expect(deploy).toBeEnabled();
+      }
+      expect(reads).toEqual([null, "older", null, "older"]);
+      expect(writes).toEqual([`${path}/approve`]);
+    });
+
     for (const recoveryCase of ["transport", "read-refused", "server-error", "wrong-ack", "post-retired-401", "pending", "stale"] as const) {
     test(recoveryCase === "read-refused"
       ? "an individual Run refusal keeps a lost Apply unconfirmed without another mutation"

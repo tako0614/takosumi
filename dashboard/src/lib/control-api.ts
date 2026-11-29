@@ -2800,6 +2800,14 @@ export async function listPlanApplyRuns(
   throw new ControlApiError(502, "incomplete_capsule_runs_response", "Apply history could not be read completely.");
 }
 
+/** Bound the whole review display read, including pagination and response bodies. */
+export function listPlanApplyRunsWithDeadline(
+  plan: ApplyReviewRun,
+  scope: Pick<RequestOpts, "signal" | "isCurrent"> = {},
+): Promise<readonly Run[]> {
+  return withControlDeadline("Apply history read", scope, (requestScope) => listPlanApplyRuns(plan, requestScope));
+}
+
 // --- Sources ---------------------------------------------------------------
 
 export async function listSources(
