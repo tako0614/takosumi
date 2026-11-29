@@ -775,6 +775,13 @@ export async function runAppApply(args: string[], io: CliIo): Promise<number> {
   let applyType: ApplyRunType = "apply";
   let applyAttempted = false;
   let approvalResponseUnconfirmed = false;
+  let observationStatus: number | undefined;
+  const applyClient = (signal: AbortSignal) => {
+    observationStatus = undefined;
+    return client(options, signal, options.observeOnly === true ? (status) => {
+      if (!signal.aborted) observationStatus = status;
+    } : undefined);
+  };
   try {
     const parsed = argumentsFor(args, "apply");
     if (parsed.help) { io.stdout(applyHelp()); return 0; }
@@ -787,7 +794,7 @@ export async function runAppApply(args: string[], io: CliIo): Promise<number> {
     options = selectTarget(options);
     const selectedApp = appId; const selectedPlan = planId;
     lastRun = await within(parsed.wait, async signal => {
-      const request = client(options, signal);
+      const request = applyClient(signal);
       let plan = savedApplyPlan(runFrom(await request(`/api/v1/runs/${encodeURIComponent(selectedPlan)}`), selectedApp, selectedPlan), applyType);
       lastPlan = plan;
       const initialIdentity = applyPlanIdentity(plan);
@@ -843,10 +850,20 @@ export async function runAppApply(args: string[], io: CliIo): Promise<number> {
     const knownRun = lastRun;
     const approvalWasUnconfirmed = approvalResponseUnconfirmed;
     let observedRun = knownRun; const observedApplyId = locatedApplyId; let observedPlan = lastPlan; let readbackConfirmed = false;
+    const reportObservationRefusal = (failure: unknown): boolean => {
+      if (options.observeOnly !== true) return false;
+      const status = failure instanceof DeployControlApiError ? failure.status : observationStatus;
+      if (status !== 401 && status !== 403 && status !== 404) return false;
+      // A fresh refusal retires the displayed Run state, but not its known locator.
+      write(io, options, { status: "refused", appId, planRunId: planId, runId: knownRun?.id ?? observedApplyId,
+        code: failure instanceof DeployControlApiError ? errorCode(failure) : `http_${status}` });
+      return true;
+    };
+    if (reportObservationRefusal(error)) return 1;
     if (scope && (knownRun || (mutationAttempted && observedApplyId === undefined))) {
       const recoveryScope = scope;
       try { observedRun = await within(5_000, async signal => {
-        const request = client(options, signal);
+        const request = applyClient(signal);
         if (knownRun) return await readApply(request, knownRun.id, recoveryScope);
         const freshPlan = savedApplyPlan(runFrom(await request(`/api/v1/runs/${encodeURIComponent(recoveryScope.planId)}`), recoveryScope.appId, recoveryScope.planId), recoveryScope.type);
         if (freshPlan.workspaceId !== recoveryScope.workspaceId || applyPlanIdentity(freshPlan) !== expectedPlanIdentity) throw new Refusal("observed_plan_changed");
@@ -854,7 +871,10 @@ export async function runAppApply(args: string[], io: CliIo): Promise<number> {
         const observed = await linkedApply(request, recoveryScope);
         if (!observed) return undefined;
         return await readApply(request, observed.id, recoveryScope);
-      }); readbackConfirmed = true; } catch { /* unavailable readback is not proof of no effect */ }
+      }); readbackConfirmed = true; } catch (readbackError) {
+        if (reportObservationRefusal(readbackError)) return 1;
+        // An unavailable readback is not proof of no effect.
+      }
     }
     if (readbackConfirmed && observedRun && SETTLED.has(observedRun.status)) return writeTerminalApply(io, options, appId, planId, observedRun);
     if (approvalWasUnconfirmed && readbackConfirmed && !observedRun &&

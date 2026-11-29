@@ -1178,7 +1178,7 @@ test("linked Apply resumption requires current individual Run evidence", async (
       if (evidence === "failed") {
         expect(r.result).toMatchObject({ status: "failed", runStatus: "failed", code: "runner_execution_indeterminate" });
       } else {
-        expect(r.result.status).toBe(mode === "normal" ? "refused" : "indeterminate");
+        expect(r.result.status).toBe(mode === "normal" || mode === "observe" && evidence === "denied" ? "refused" : "indeterminate");
         expect(r.result.runStatus).toBeUndefined();
         expect(r.result.code).toBe(evidence === "denied" ? "forbidden" : "apply_identity_mismatch");
       }
@@ -1189,6 +1189,65 @@ test("linked Apply resumption requires current individual Run evidence", async (
       expect(r.calls.some(c => new URL(c.url).pathname === `/api/v1/runs/${otherApply.id}`)).toBe(false);
     }
   }
+});
+
+test.each([
+  ["Plan", 401, "complete body"],
+  ["history", 403, "complete body"],
+  ["Apply", 404, "complete body"],
+  ["Apply", 403, "held body"],
+] as const)("observe-only refuses a denied %s read (HTTP %i, %s)", async (stage, status, body) => {
+  const held = body === "held body";
+  const args = applyArgs.filter((arg) => arg !== "--yes").concat("--observe-only");
+  const paths = [`/api/v1/runs/${plan.id}`, `/api/v1/capsules/${plan.capsuleId}/runs`, `/api/v1/runs/${apply.id}`];
+  const index = stage === "Plan" ? 0 : stage === "history" ? 1 : 2;
+  const r = await invoke(held ? args.concat("--timeout-ms", "25") : args, (req) => {
+    if (new URL(req.url).pathname !== paths[index]) return normal(req, { history: { runs: [apply] } });
+    return held
+      ? new Response(new ReadableStream({ start() {} }), { status, headers: { "content-type": "application/json" } })
+      : Response.json({ error: { code: "fixture_read_refused", message: "do not emit raw response" } }, { status });
+  });
+  expect(r.code).toBe(1);
+  expect(r.result).toEqual({ status: "refused", appId: plan.capsuleId, planRunId: plan.id,
+    ...(index === 2 ? { runId: apply.id } : {}), code: held ? `http_${status}` : "fixture_read_refused" });
+  expect(r.calls.map((req) => `${req.method} ${new URL(req.url).pathname}`))
+    .toEqual(paths.slice(0, index + 1).map((path) => `GET ${path}`));
+});
+
+test.each([
+  ["watch refusal", 403, undefined, false],
+  ["readback refusal", 503, 404, false],
+  ["readback refusal with an interrupted body", 503, 403, true],
+  ["transient readback", 503, 503, false],
+  ["fresh watch", 200, undefined, false],
+  ["fresh readback", 503, 200, false],
+] as const)("observe-only uses current Apply evidence after %s", async (_case, watchedStatus, readbackStatus, interruptReadback) => {
+  const args = applyArgs.filter((arg) => arg !== "--yes").concat("--observe-only");
+  const applyPath = `/api/v1/runs/${apply.id}`;
+  let count = 0;
+  const r = await invoke(args, (req) => {
+    if (new URL(req.url).pathname !== applyPath) return normal(req, { history: { runs: [apply] } });
+    if (++count === 1) return Response.json({ run: { ...apply, status: "running" } });
+    const status = count === 2 ? watchedStatus : readbackStatus;
+    if (status === 200) return Response.json({ run: apply });
+    if (status === 503) return Response.json({ error: "authentication_unavailable" }, { status });
+    if (interruptReadback) return new Response(new ReadableStream({
+      start(controller) { controller.error(new TypeError("fixture lost the refusal body")); },
+    }), { status });
+    return Response.json({ error: "current_run_refused" }, { status: status ?? 500 });
+  });
+  const accepted = watchedStatus === 200 || readbackStatus === 200;
+  expect(r.code).toBe(accepted ? 0 : 1);
+  if (accepted) {
+    expect(r.result).toMatchObject({ status: "succeeded", runId: apply.id, runStatus: "succeeded", runUrl: `${origin}/runs/${apply.id}` });
+  } else if (readbackStatus === 503) {
+    expect(r.result).toMatchObject({ status: "pending", runId: apply.id, runStatus: "running", code: "authentication_unavailable" });
+  } else {
+    expect(r.result).toEqual({ status: "refused", appId: plan.capsuleId, planRunId: plan.id, runId: apply.id,
+      code: interruptReadback ? `http_${readbackStatus}` : "current_run_refused" });
+  }
+  expect(r.calls.map((req) => req.method)).toEqual(Array(readbackStatus === undefined ? 4 : 5).fill("GET"));
+  expect(count).toBe(readbackStatus === undefined ? 2 : 3);
 });
 
 test("cycle or malformed Run history never proves absence of Apply", async () => {
