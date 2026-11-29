@@ -202,6 +202,7 @@ takosumi apps recover-uninstall cap_example --destroy-plan destroy_plan_example 
 ```
 
 両方の確認には `read` scopeを使います。`--destroy-plan` は指定のPlanを読みます。
+読取りが一時的に途切れて `unconfirmed` になった場合は、同じ接続先・本人・アプリで、同じ `--current-review` または同じPlan IDの `--destroy-plan` を使って読み直してください。読み直しで新しいPlanを作成したり、承認や削除を実行したりすることはありません。
 
 確認したPlanを実行する場合だけ、別のコマンドで明示します。
 
