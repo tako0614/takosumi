@@ -233,6 +233,7 @@ import type {
 import type { PlanPinnedCapsuleInterfaceMaterialization } from "./interface_materialization_intent.ts";
 import { ConnectionManagement } from "./connection_management.ts";
 import { CapsuleQuery } from "./capsule_query.ts";
+import { getCurrentResourceInventory } from "./current_resource_inventory.ts";
 import { RunQueryService } from "./run_query.ts";
 import {
   BillingService,
@@ -2216,7 +2217,7 @@ export class OpenTofuController {
   async getCurrentResourceInventory(
     capsuleId: string,
   ): Promise<CapsuleCurrentResourceInventoryResponse> {
-    return await this.#capsules.getCurrentResourceInventory(capsuleId);
+    return await getCurrentResourceInventory(this.#store, capsuleId);
   }
 
   /** Internal domain read used by adapters following an ApplyRun.outputId. */

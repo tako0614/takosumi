@@ -11,6 +11,7 @@ import {
   CURRENT_RESOURCE_INVENTORY_LINEAGE_MISMATCH_REASON,
   CURRENT_RESOURCE_INVENTORY_UNKNOWN_ACTION_REASON,
 } from "../../../../core/domains/deploy-control/current_resource_inventory.ts";
+import { OpenTofuController } from "../../../../core/domains/deploy-control/mod.ts";
 import { InMemoryOpenTofuControlStore } from "../../../../core/domains/deploy-control/store.ts";
 
 const workspace = {
@@ -174,7 +175,8 @@ test("projects only surviving value-free resources in stable order", async () =>
     },
   ]);
 
-  const response = await getCurrentResourceInventory(store, "cap_inventory");
+  const controller = new OpenTofuController({ store });
+  const response = await controller.getCurrentResourceInventory("cap_inventory");
   expect(response.inventory.availability).toBe("recorded");
   if (response.inventory.availability !== "recorded") throw new Error("unreachable");
   expect(response.inventory.kind).toBe(
