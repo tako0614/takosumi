@@ -160,14 +160,18 @@ function isSucceededApplyRun(run: Run | undefined): boolean {
   return run?.status === "succeeded" && (run.type === "apply" || run.type === "destroy_apply");
 }
 
-/** True when the run fetch failed because the run genuinely does not exist —
- * anything else (network, 5xx, auth hiccup) is a transient load error and must
- * NOT render the "not found" empty state. */
+/** True when the Run read explicitly reports a missing Run. */
 function isRunNotFound(error: unknown): boolean {
-  return (
-    error instanceof ControlApiError &&
-    (error.status === 404 || error.code === "not_found")
-  );
+  return error instanceof ControlApiError && error.status === 404;
+}
+
+function isRunReadDenied(error: unknown): boolean {
+  return error instanceof ControlApiError &&
+    (error.status === 401 || error.status === 403);
+}
+
+function isRunReadUnavailable(error: unknown): boolean {
+  return isRunReadDenied(error) || isRunNotFound(error);
 }
 
 function diagnosticDisplayText(value: string | undefined): string | undefined {
@@ -614,9 +618,13 @@ function Inner(props: { readonly session: SessionRecord }) {
       ...readOptions(scope), reuseRecentSharedAuthProbe: !refetching,
     }),
   );
-  // A failed refetch keeps the last good Run for this id, without displaying
-  // it under another Run while navigation's next read is pending.
-  const runLatest = createLastGoodValue(run, (r) => r.id === runId());
+  // Keep the last good Run through a transport failure. A definitive refusal
+  // or missing record retires the view and its actions.
+  const runLatest = createLastGoodValue(
+    run,
+    (r) => r.id === runId(),
+    (error) => !isRunReadUnavailable(error),
+  );
   const [logs, { refetch: refetchLogs }] = createResource<
     { scope: ReturnType<typeof readScope>; logs: RunLogs },
     ReturnType<typeof readScope>
@@ -843,7 +851,8 @@ function Inner(props: { readonly session: SessionRecord }) {
       capsuleId() ?? undefined,
     );
   });
-  const completedRunUiSurfaceKey = createMemo(() => {
+  type CompletedRunUiSurfaceScope = { workspaceId: string; capsuleId: string; runId: string };
+  const completedRunUiSurfaceKey = createMemo<CompletedRunUiSurfaceScope | undefined>((previous) => {
     const r = runLatest();
     const id = capsuleId();
     if (
@@ -855,9 +864,12 @@ function Inner(props: { readonly session: SessionRecord }) {
     ) {
       return undefined;
     }
+    // A fresh Run response for the same ready Apply leaves its launcher read in place.
+    if (previous?.runId === r.id && previous.capsuleId === id && previous.workspaceId === r.workspaceId) {
+      return previous;
+    }
     return { workspaceId: r.workspaceId, capsuleId: id, runId: r.id };
   });
-  type CompletedRunUiSurfaceScope = NonNullable<ReturnType<typeof completedRunUiSurfaceKey>>;
   const [completedRunUiSurfaces, { refetch: refetchCompletedRunUiSurfaces }] = createResource<{
     scope: CompletedRunUiSurfaceScope;
     surfaces: Awaited<ReturnType<typeof listAuthorizedUiSurfaces>>;
@@ -892,8 +904,7 @@ function Inner(props: { readonly session: SessionRecord }) {
     const state = completedRunUiSurfaces.state;
     if (state !== "ready" && state !== "refreshing") return undefined;
     const value = completedRunUiSurfaces.latest;
-    if (!value || value.scope.runId !== scope.runId || value.scope.capsuleId !== scope.capsuleId ||
-        value.scope.workspaceId !== scope.workspaceId) return undefined;
+    if (value?.scope !== scope) return undefined;
     return value;
   });
   const completedRunLaunchUrl = createMemo(() => {
@@ -992,12 +1003,13 @@ function Inner(props: { readonly session: SessionRecord }) {
   if (typeof document !== "undefined") {
     const onVisibility = () => {
       const visible = document.visibilityState !== "hidden";
+      const returned = visible && !pageVisible();
       setPageVisible(visible);
       const current = runLatest();
-      if (visible && current && !isTerminalRunStatus(current.status)) {
-        void refetchRun();
-        void refetchLogs();
-      }
+      if (!returned || !current) return;
+      // Returning to an open tab also rechecks access to a completed Run.
+      void refetchRun();
+      if (!isTerminalRunStatus(current.status)) void refetchLogs();
     };
     document.addEventListener("visibilitychange", onVisibility);
     onCleanup(() =>
@@ -1171,7 +1183,7 @@ function Inner(props: { readonly session: SessionRecord }) {
       if (run.error) return null;
       const r = runLatest();
       if (!r?.capsuleId || !isDeployApprovalCandidate(r)) return null;
-      // Key by run id so navigating plan → apply → back re-reads the ledger.
+      // Recheck the approval ledger for every fresh review, including a return to the tab.
       return [r.capsuleId, r.id, r.workspaceId, r.type, readScope()] as const;
     },
     ([capsuleId, id, workspaceId, type, scope]) =>
@@ -1885,7 +1897,7 @@ function Inner(props: { readonly session: SessionRecord }) {
             </span>
           }
           subtitle={appName() ? `${appName()}` : undefined}
-          actions={completedAppActionId() ? undefined : (
+          actions={completedAppActionId() || isRunReadUnavailable(run.error) ? undefined : (
             <Show
               when={capsuleId()}
               fallback={
@@ -1917,13 +1929,12 @@ function Inner(props: { readonly session: SessionRecord }) {
               <Skeleton variant="block" />
             </Card>
           </Match>
-          {/* Load-failure EmptyState is for the INITIAL load only: a transient
-              5xx from the SSE-driven log refetch / 3s poll while a run is
-              already on screen must NOT replace the console — it falls through
-              to the content Match below (which shows a quiet refresh notice). */}
+          {/* An initial failure or a definitive denial leaves no Run to show.
+              A transient refresh failure keeps the last good Run and shows a
+              quiet refresh notice in the content Match below. */}
           <Match when={run.error && !runLatest()}>
             <Show
-              when={isRunNotFound(run.error)}
+              when={isRunReadUnavailable(run.error)}
               fallback={
                 <EmptyState
                   icon={<Activity size={28} />}
@@ -1943,8 +1954,8 @@ function Inner(props: { readonly session: SessionRecord }) {
             >
               <EmptyState
                 icon={<Activity size={28} />}
-                title={t("run.notFoundTitle")}
-                message={t("run.notFoundMessage")}
+                title={t(isRunReadDenied(run.error) ? "run.accessDeniedTitle" : "run.notFoundTitle")}
+                message={t(isRunReadDenied(run.error) ? "run.accessDeniedMessage" : "run.notFoundMessage")}
                 action={
                   <Button variant="secondary" href="/">
                     {t("app.backHome")}

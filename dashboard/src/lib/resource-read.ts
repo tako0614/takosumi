@@ -38,8 +38,12 @@ export function readyOrUndefined<T>(resource: Resource<T>): T | undefined {
 export function createLastGoodValue<T>(
   resource: Resource<T>,
   belongs: (value: T) => boolean,
+  retainOnError: (error: unknown) => boolean = () => true,
 ): Accessor<T | undefined> {
   return createMemo<T | undefined>((previous) => {
+    if (resource.error !== undefined && !retainOnError(resource.error)) {
+      return undefined;
+    }
     const current = latestOrUndefined(resource);
     if (current !== undefined) return belongs(current) ? current : undefined;
     if (

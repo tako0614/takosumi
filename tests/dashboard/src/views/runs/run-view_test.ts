@@ -223,12 +223,10 @@ describe("RunView", () => {
   });
 
   test("distinguishes a missing run from a transient load failure", () => {
-    expect(source).toContain("function isRunNotFound(");
-    expect(source).toContain(
-      'error.status === 404 || error.code === "not_found"',
-    );
-    // Not-found → friendly copy + back to /runs; anything else → retry.
-    expect(source).toContain('t("run.notFoundMessage")');
+    // The Run endpoint expresses absence as HTTP 404. A stale error code in
+    // a transient response cannot turn a recoverable read into a missing Run.
+    expect(source).toContain("error instanceof ControlApiError && error.status === 404");
+    expect(source).toContain('"run.accessDeniedMessage" : "run.notFoundMessage"');
     expect(source).toContain('t("run.loadFailedTitle")');
     expect(source).toContain("onClick={() => void refetchRun()}");
     expect(source).toContain('t("common.retry")');
