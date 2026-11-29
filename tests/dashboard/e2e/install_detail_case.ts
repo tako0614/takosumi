@@ -289,6 +289,15 @@ async function waitForPlan(page: Page): Promise<Locator> {
   return review;
 }
 
+/** Advance one InstallExecution fallback interval and confirm the exact Run GET. */
+async function advanceInstallRunPoll(page: Page, runPath: string): Promise<void> {
+  await Promise.all([
+    page.waitForRequest((request) =>
+      request.method() === "GET" && new URL(request.url()).pathname === runPath),
+    page.clock.fastForward(3_000),
+  ]);
+}
+
 async function expectNoHorizontalOverflow(page: Page, label: string): Promise<void> {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${label} must not overflow horizontally`).toBeLessThanOrEqual(1);
 }
@@ -325,6 +334,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
     test.skip(mode !== "portable", "controlled API fixture; not production evidence");
     for (const completion of ["initial GET", "terminal frame", "fallback GET"] as const) {
       test(`install review retires its Run stream on ${completion}`, async ({ page }) => {
+        if (completion === "fallback GET") await page.clock.install();
         const f = await detailFixture(page, base);
         const runPath = `/api/v1/runs/${planId}`;
         const streamPath = `${runPath}/stream`;
@@ -368,8 +378,10 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
         if (completion === "fallback GET") {
           await expect(planReview(page).getByRole("alert")).toBeVisible();
           expect(streamRequests).toEqual([]);
+          await advanceInstallRunPoll(page, runPath);
           await expect.poll(() => streamRequests, { timeout: 5_000 }).toEqual(["GET"]);
           complete = true;
+          await advanceInstallRunPoll(page, runPath);
         }
         await waitForPlan(page);
         if (completion === "initial GET") {
@@ -385,6 +397,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
     }
 
     test("an earlier Run read cannot restore approval after an install terminal frame", async ({ page }) => {
+      await page.clock.install();
       const f = await detailFixture(page, base);
       const runPath = `/api/v1/runs/${planId}`;
       const streamPath = `${runPath}/stream`;
@@ -430,6 +443,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
         await openInstallSheet(page);
         const approve = planReview(page).getByRole("button", { name: "Approve this change", exact: true });
         await expect(approve).toBeVisible();
+        await advanceInstallRunPoll(page, runPath);
         await fallbackStarted.promise;
         sendTerminal.resolve();
         const review = await waitForPlan(page);
@@ -449,7 +463,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
 
     for (const [denied, heldBody] of [[403, false], [404, false], [404, true]] as const) {
       test(`install review retires its evidence when the Run returns ${denied}${heldBody ? " with a stalled body" : ""}`, async ({ page }) => {
-        if (heldBody) await page.clock.install();
+        await page.clock.install();
         const f = await detailFixture(page, base);
         const runPath = `/api/v1/runs/${planId}`;
         const streamPath = `${runPath}/stream`;
@@ -538,6 +552,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
 
           if (denied === 403) {
             phase = "transient";
+            await advanceInstallRunPoll(page, runPath);
             await expect(page.locator("html")).toHaveAttribute("data-install-transient-run-read", "true");
             await expect(action).toBeVisible();
             await expect(logs).toContainText("Fixture Run log");
@@ -548,6 +563,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
 
           phase = "denied";
           if (denied === 404) await returnToTab();
+          else await advanceInstallRunPoll(page, runPath);
           if (heldBody) {
             await expect(page.locator("html")).toHaveAttribute("data-install-run-refusal-headers", String(denied));
             await page.clock.fastForward(30_000);
@@ -565,6 +581,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
           }
 
           phase = "recovery";
+          await advanceInstallRunPoll(page, runPath);
           await recoveryStarted.promise;
           await expect(planDetails).toHaveCount(0);
           await expect(action).toHaveCount(0);
