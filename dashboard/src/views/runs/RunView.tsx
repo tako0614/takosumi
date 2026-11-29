@@ -62,10 +62,12 @@ import {
 import { readRunCost, runCostDisplayState } from "../../lib/run-cost.ts";
 import { isActionablePlanResource } from "../../lib/run-plan-resources.ts";
 import { readableProviderSourceLabel } from "../../lib/provider-labels.ts";
-import { providerConnectionDisplayName } from "../../lib/provider-connections.ts";
 import {
   createRunProviderConnectionRequestLoader,
   providerConnectionIdsFromResolutions,
+  providerResolutionNeedsAttention,
+  providerResolutionRows,
+  type ProviderResolutionRow,
 } from "../../lib/run-provider-connections.ts";
 import { createAction } from "../account/lib/action.tsx";
 import {
@@ -455,21 +457,6 @@ function NameList(props: { readonly names: readonly string[] }) {
   );
 }
 
-interface ProviderResolutionRow {
-  readonly provider: string;
-  readonly connectionId?: string;
-  readonly connectionName?: string;
-  readonly status: ProviderResolution["status"];
-  readonly blockedReason?: string;
-}
-
-function providerRequirementLabel(resolution: ProviderResolution): string {
-  const requirement = resolution.requirement;
-  const provider =
-    requirement.providerSource || requirement.providerName || "provider";
-  return requirement.alias ? `${provider}.${requirement.alias}` : provider;
-}
-
 function providerResolutionStatusLabel(
   status: ProviderResolution["status"],
 ): string {
@@ -496,48 +483,6 @@ function providerResolutionTone(status: ProviderResolution["status"]): Tone {
 
 function providerDisplayName(provider: string): string {
   return readableProviderSourceLabel(provider);
-}
-
-function providerResolutionNeedsAttention(row: ProviderResolutionRow): boolean {
-  return row.status !== "resolved_provider_connection";
-}
-
-function providerConnectionName(
-  connectionId: string | undefined,
-  connectionsById: ReadonlyMap<string, ProviderConnection>,
-): string | undefined {
-  if (!connectionId) return undefined;
-  const connection = connectionsById.get(connectionId);
-  return connection
-    ? providerConnectionDisplayName(connection) ||
-        providerDisplayName(connection.providerSource)
-    : undefined;
-}
-
-function providerResolutionRows(
-  run: Run | undefined,
-  connectionsById: ReadonlyMap<string, ProviderConnection>,
-): readonly ProviderResolutionRow[] {
-  return (run?.providerResolutions ?? []).map((resolution) => {
-    const evidence = resolution.evidence;
-    const connectionId =
-      resolution.connectionId ??
-      (evidence.kind === "provider_connection"
-        ? evidence.connectionId
-        : undefined);
-    const connection = connectionId
-      ? connectionsById.get(connectionId)
-      : undefined;
-    return {
-      provider: providerRequirementLabel(resolution),
-      connectionId,
-      connectionName: providerConnectionName(connectionId, connectionsById),
-      status: resolution.status,
-      blockedReason:
-        resolution.blockedReason ??
-        (evidence.kind === "blocked" ? evidence.reason : undefined),
-    };
-  });
 }
 
 function ProviderResolutionTable(props: {

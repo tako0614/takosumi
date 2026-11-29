@@ -14,6 +14,10 @@ const controlApiSource = readFileSync(
   resolve(here, "../../../../../dashboard/src/lib/control-api.ts"),
   "utf8",
 );
+const providerConnectionSource = readFileSync(
+  resolve(here, "../../../../../dashboard/src/lib/run-provider-connections.ts"),
+  "utf8",
+);
 // The plan resource list and the cost panel are shared components RunView
 // renders; their invariants are asserted where the code now lives.
 const planResourceListSource = readFileSync(
@@ -59,9 +63,9 @@ describe("Run review ProviderConnection evidence", () => {
     expect(runViewSource).toContain("rows={providerRowsNeedingAttention()}");
     expect(runViewSource).toContain("listProviderConnections");
     expect(runViewSource).toContain("providerConnectionsForRun");
-    expect(runViewSource).toContain("providerConnectionDisplayName");
-    expect(runViewSource).toContain(
-      "providerDisplayName(connection.providerSource)",
+    expect(providerConnectionSource).toContain("providerConnectionDisplayName");
+    expect(providerConnectionSource).toContain(
+      "readableProviderSourceLabel(connection.providerSource)",
     );
     expect(runViewSource).not.toContain("managedProvider");
     expect(en["run.details.title"]).toBe("Reference info");

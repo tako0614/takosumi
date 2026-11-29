@@ -2,11 +2,14 @@ import { describe, expect, test } from "bun:test";
 import type {
   ProviderConnection,
   ProviderResolution,
+  Run,
 } from "../../../../dashboard/src/lib/control-api.ts";
 import {
   createRunProviderConnectionRequestLoader,
   loadRunProviderConnections,
   providerConnectionIdsFromResolutions,
+  providerResolutionNeedsAttention,
+  providerResolutionRows,
   type RunProviderConnectionLoaders,
 } from "../../../../dashboard/src/lib/run-provider-connections.ts";
 
@@ -82,6 +85,51 @@ function loaders(
 }
 
 describe("Run provider connection loading", () => {
+  test("projects exact resolution evidence and loaded connection names", () => {
+    const explicit = {
+      ...resolution("conn_explicit", "conn_evidence"),
+      requirement: {
+        ...resolution("conn_explicit").requirement,
+        alias: "west",
+      },
+    };
+    const run = {
+      providerResolutions: [
+        explicit,
+        { ...resolution(undefined, "conn_evidence"), status: "resolved_provider_connection" },
+        resolution(undefined),
+      ],
+    } as Run;
+    const rows = providerResolutionRows(run, new Map([
+      ["conn_explicit", connection("conn_explicit", { displayName: "Selected account" })],
+      ["conn_evidence", connection("conn_evidence", { displayName: "Other account" })],
+    ]));
+    expect(rows).toEqual([
+      {
+        provider: "registry.example.test/example/provider.west",
+        connectionId: "conn_explicit",
+        connectionName: "Selected account",
+        status: "resolved_provider_connection",
+        blockedReason: undefined,
+      },
+      {
+        provider: "registry.example.test/example/provider",
+        connectionId: "conn_evidence",
+        connectionName: "Other account",
+        status: "resolved_provider_connection",
+        blockedReason: undefined,
+      },
+      {
+        provider: "registry.example.test/example/provider",
+        connectionId: undefined,
+        connectionName: undefined,
+        status: "blocked_missing_connection",
+        blockedReason: "missing connection",
+      },
+    ]);
+    expect(rows.map(providerResolutionNeedsAttention)).toEqual([false, false, true]);
+  });
+
   test("derives unique exact IDs from resolution and evidence", () => {
     expect(
       providerConnectionIdsFromResolutions([
