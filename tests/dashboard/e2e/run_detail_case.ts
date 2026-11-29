@@ -80,9 +80,20 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         })).toBeVisible();
         await expect(app).toHaveCount(0);
         await expect(backToApp).toHaveCount(0);
-        await expect(page.getByRole("link", { name: "Back to Home", exact: true })).toHaveCount(1);
+        const backToHome = page.getByRole("link", { name: "Back to Home", exact: true });
+        await expect(backToHome).toHaveCount(1);
         expect(runReads).toEqual([200, 503, unavailable]);
         expect({ logs, streams, writes }).toEqual({ logs: 1, streams: 0, writes: [] });
+
+        if (unavailable === 403) {
+          const homeDocument = page.waitForRequest(request =>
+            request.isNavigationRequest() && request.resourceType() === "document" &&
+            new URL(request.url()).pathname === "/");
+          await backToHome.click();
+          expect((await homeDocument).method()).toBe("GET");
+          await page.waitForURL(url => url.pathname === "/", { waitUntil: "domcontentloaded" });
+          expect(writes).toEqual([]);
+        }
       });
     }
 
