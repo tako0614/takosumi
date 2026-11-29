@@ -640,6 +640,14 @@ interface DestroySourceLineage {
   readonly destroySnapshotId?: string;
 }
 
+/** Only the reviewed plans and configuration needed after state provenance checks. */
+interface CapsulePlanStateProvenance {
+  readonly appliedPlan: PlanRun | undefined;
+  readonly rollbackPlan: PlanRun | undefined;
+  readonly variableConfig: InstallConfig | undefined;
+  readonly rollbackInstallConfig: PlanRun["rollbackInstallConfig"];
+}
+
 interface PreparedPlanRun {
   readonly planRun: PlanRun;
   readonly profile: RunnerProfile;
@@ -3258,44 +3266,14 @@ export class RunEngine {
         ...(lifecycleActions ? { lifecycleActions } : {}),
       });
     }
-    const appliedState = destroy
-      ? await this.#loadDestroyAppliedState(capsule)
-      : undefined;
-    const appliedPlan = appliedState?.plan;
-    const rollbackTarget = internal.origin?.kind === "rollback" ? internal.origin : undefined;
-    const rollbackState = rollbackTarget
-      ? await this.#rollbackStatePlan(capsule, rollbackTarget.stateVersionId, internal.sourceSnapshotId)
-      : undefined;
-    const reviewedState = rollbackState ?? appliedState;
-    const variableConfig = reviewedState
-      ? await this.#stateVariableConfiguration(
-          capsule,
-          installConfig,
-          reviewedState,
-          compatibilityExecutionAuthorityEpoch,
-          rollbackState ? "rollback" : "destroy",
-        )
-      : undefined;
-    const rollbackInstallConfig = rollbackState && variableConfig && variableConfig.id !== installConfig.id
-      ? { id: variableConfig.id, digest: await stableJsonDigest(variableConfig) }
-      : undefined;
-    if (rollbackInstallConfig && variableConfig) {
-      if (!sameRollbackRuntimeDeclarations(installConfig, variableConfig)) {
-        throw new OpenTofuControllerError(
-          "failed_precondition",
-          "The earlier version uses different runtime declarations. Review and adopt its settings before applying.",
-          { reason: "rollback_runtime_declarations_changed" },
-        );
-      }
-      if (variableConfig.workspaceId !== capsule.workspaceId ||
-        !rollbackChangedInputsAreNonSecret(installConfig, variableConfig)) {
-        throw new OpenTofuControllerError(
-          "failed_precondition",
-          "The earlier version changes inputs that cannot be safely recovered. Review and adopt its settings before applying.",
-          { reason: "rollback_applied_variables_unproven" },
-        );
-      }
-    }
+    const { appliedPlan, rollbackPlan, variableConfig, rollbackInstallConfig } =
+      await this.#prepareCapsulePlanStateProvenance({
+        capsule,
+        installConfig,
+        destroy,
+        internal,
+        compatibilityExecutionAuthorityEpoch,
+      });
     const destroyProviderSelection = destroy
       ? await this.#selectDestroyProviderPlan({
           capsule,
@@ -3349,8 +3327,8 @@ export class RunEngine {
       : capsule.currentStateVersionId
         ? "update"
         : "create";
-    const modulePath = rollbackState
-      ? this.#assertAppliedPlanSource({ operation: "rollback", capsule, source, snapshot, planRun: rollbackState.plan })
+    const modulePath = rollbackPlan
+      ? this.#assertAppliedPlanSource({ operation: "rollback", capsule, source, snapshot, planRun: rollbackPlan })
       : destroy && appliedPlan ? destroySourceLineage?.appliedModulePath : installConfig.modulePath;
     const compatibilityReportFromHint =
       !destroy && Boolean(internal.compatibilityReportId);
@@ -3478,6 +3456,56 @@ export class RunEngine {
       trackRecoverySave ? () => reservedPlanRunId : undefined,
     );
     return await this.#dispatchPreparedPlanRun(prepared);
+  }
+
+  /** Keep StateVersion producers local while preparing the exact Plan lineage. */
+  async #prepareCapsulePlanStateProvenance(input: {
+    readonly capsule: Capsule;
+    readonly installConfig: InstallConfig;
+    readonly destroy: boolean;
+    readonly internal: Pick<CreateCapsulePlanInternal, "origin" | "sourceSnapshotId">;
+    readonly compatibilityExecutionAuthorityEpoch: number | undefined;
+  }): Promise<CapsulePlanStateProvenance> {
+    const { capsule, installConfig, destroy, internal, compatibilityExecutionAuthorityEpoch } = input;
+    const appliedState = destroy
+      ? await this.#loadDestroyAppliedState(capsule)
+      : undefined;
+    const appliedPlan = appliedState?.plan;
+    const rollbackTarget = internal.origin?.kind === "rollback" ? internal.origin : undefined;
+    const rollbackState = rollbackTarget
+      ? await this.#rollbackStatePlan(capsule, rollbackTarget.stateVersionId, internal.sourceSnapshotId)
+      : undefined;
+    const reviewedState = rollbackState ?? appliedState;
+    const variableConfig = reviewedState
+      ? await this.#stateVariableConfiguration(
+          capsule,
+          installConfig,
+          reviewedState,
+          compatibilityExecutionAuthorityEpoch,
+          rollbackState ? "rollback" : "destroy",
+        )
+      : undefined;
+    const rollbackInstallConfig = rollbackState && variableConfig && variableConfig.id !== installConfig.id
+      ? { id: variableConfig.id, digest: await stableJsonDigest(variableConfig) }
+      : undefined;
+    if (rollbackInstallConfig && variableConfig) {
+      if (!sameRollbackRuntimeDeclarations(installConfig, variableConfig)) {
+        throw new OpenTofuControllerError(
+          "failed_precondition",
+          "The earlier version uses different runtime declarations. Review and adopt its settings before applying.",
+          { reason: "rollback_runtime_declarations_changed" },
+        );
+      }
+      if (variableConfig.workspaceId !== capsule.workspaceId ||
+        !rollbackChangedInputsAreNonSecret(installConfig, variableConfig)) {
+        throw new OpenTofuControllerError(
+          "failed_precondition",
+          "The earlier version changes inputs that cannot be safely recovered. Review and adopt its settings before applying.",
+          { reason: "rollback_applied_variables_unproven" },
+        );
+      }
+    }
+    return { appliedPlan, rollbackPlan: rollbackState?.plan, variableConfig, rollbackInstallConfig };
   }
 
   /** Resolve the Plan snapshot using the Capsule's pin and tracking rules. */
