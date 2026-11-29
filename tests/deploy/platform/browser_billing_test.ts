@@ -984,6 +984,185 @@ test("a lost browser billing GET response gives an explicit GET back to the same
   expect(f.seen.generic).toHaveLength(0);
 });
 
+async function expectBillingSignIn(result: Response, workspace: string, language: string) {
+  expect(result.status).toBe(401);
+  expect(result.headers.get("content-type")).toBe("text/html; charset=utf-8");
+  expect(result.headers.get("content-language")).toBe(language);
+  expect(result.headers.get("cache-control")).toBe("private, no-store");
+  expect(result.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(result.headers.get("content-security-policy"))
+    .toBe("default-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
+  for (const header of ["location", "refresh", "link", "set-cookie", "www-authenticate"]) {
+    expect(result.headers.has(header)).toBe(false);
+  }
+  const html = await result.text();
+  expect(html).toContain(`<html lang="${language}">`);
+  expect(html).toContain(language === "ja" ? "サインイン" : "Sign in");
+  expect(html).not.toContain("<form");
+  expect(html).not.toContain("<script");
+  const destination = `${root}?workspaceId=${encodeURIComponent(workspace)}&lang=${language}&resume=1`;
+  expect([...html.matchAll(/href="([^"]+)"/gu)].map((match) => match[1])).toEqual([
+    `/auth/oidc/login?return=${encodeURIComponent(destination)}`,
+  ]);
+}
+
+test("an anonymous billing GET offers only a local sign-in link returning to its Workspace", async () => {
+  const f = fixture();
+  f.rpc.authenticateSharedAuth = async incoming => {
+    f.seen.auth.push(incoming);
+    expect(incoming.headers.has("cookie")).toBe(false);
+    return { kind: "unauthenticated" };
+  };
+  f.rpc.fetchSharedAuth = async () => { throw new Error("billing must not initiate login"); };
+  const response = await fetch(new Request(origin + root + "?workspaceId=ws%3Aview&lang=ja", {
+    headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8", "accept-language": "en" },
+  }), f.env);
+  await expectBillingSignIn(response, "ws:view", "ja");
+  expect(f.seen.auth.map(incoming => incoming.method)).toEqual(["GET"]);
+  expect(f.seen.selected).toBe(0);
+  expect(f.seen.dashboard).toHaveLength(0);
+  expect(f.seen.generic).toHaveLength(0);
+});
+
+test("a billing view form whose session expired offers sign-in without dispatching the form", async () => {
+  const f = fixture();
+  f.rpc.authenticateSharedAuth = async incoming => {
+    f.seen.auth.push(incoming);
+    expect(incoming.body).toBeNull();
+    return { kind: "unauthenticated" };
+  };
+  const response = await fetch(post(root + "?workspaceId=ws_selected", "workspaceId=ws_selected", {
+    accept: "text/html", "content-type": "application/x-www-form-urlencoded",
+    "accept-language": "en-US,ja;q=0.2",
+  }), f.env);
+  await expectBillingSignIn(response, "ws_selected", "en");
+  expect(f.seen.auth.map(incoming => incoming.method)).toEqual(["POST"]);
+  expect(f.seen.selected).toBe(0);
+  expect(f.seen.dashboard).toHaveLength(0);
+  expect(f.seen.generic).toHaveLength(0);
+});
+
+test("a qualified Hosted 401 during billing navigation cancels its body without waiting or replaying", async () => {
+  const f = fixture();
+  const dispatch = f.rpc.fetchWorkspaceDashboard;
+  let cancels = 0;
+  f.rpc.fetchWorkspaceDashboard = async function (incoming, session) {
+    await dispatch.call(this, incoming, session);
+    return new Response(new ReadableStream({
+      cancel() { cancels++; return new Promise<never>(() => {}); },
+    }), { status: 401, headers: {
+      "content-type": "application/json",
+      refresh: "0;url=https://other.example.test/",
+      link: "<https://other.example.test/>",
+      "set-cookie": "synthetic=unused",
+      "www-authenticate": "Bearer",
+    } });
+  };
+  const response = await fetch(post(root + "?workspaceId=ws_selected&lang=ja", "workspaceId=ws_selected", {
+    accept: "text/html", "content-type": "application/x-www-form-urlencoded",
+  }), f.env);
+  await expectBillingSignIn(response, "ws_selected", "ja");
+  expect(cancels).toBe(1);
+  expect(f.seen.auth).toHaveLength(1);
+  expect(f.seen.dashboard.map(({ request }) => [request.method, new URL(request.url).search])).toEqual([
+    ["POST", "?workspaceId=ws_selected"],
+  ]);
+  expect(f.seen.selected).toBe(0);
+  expect(f.seen.generic).toHaveLength(0);
+});
+
+const billingReturnNavigation = {
+  accept: "text/html,application/xhtml+xml,*/*;q=0.8",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-dest": "document",
+  "sec-fetch-site": "cross-site",
+};
+
+test("the cross-site OIDC billing return opens only a data-free landing before a same-origin GET", async () => {
+  const f = fixture();
+  const billing = root + "?workspaceId=ws%3Aselected&lang=ja";
+  const landing = await fetch(request(billing + "&resume=1", { headers: billingReturnNavigation }), f.env);
+  expect(landing.status).toBe(200);
+  expect(landing.headers.get("content-type")).toBe("text/html; charset=utf-8");
+  expect(landing.headers.get("content-language")).toBe("ja");
+  expect(landing.headers.get("cache-control")).toBe("private, no-store");
+  expect(landing.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(landing.headers.get("content-security-policy")).toContain("form-action 'none'");
+  for (const header of ["location", "set-cookie", "server-timing"]) expect(landing.headers.has(header)).toBe(false);
+  const html = await landing.text();
+  for (const value of ["<form", "<script", cookie, "tsub_canonical", "synthetic private dashboard"]) {
+    expect(html).not.toContain(value);
+  }
+  expect(f.seen).toEqual({ auth: [], dashboard: [], selected: 0, generic: [] });
+  const links = [...html.matchAll(/href="([^"]+)"/gu)].map((match) => match[1]!.replaceAll("&amp;", "&"));
+  expect(links).toEqual([billing]);
+
+  const view = await fetch(request(links[0], {
+    headers: { ...billingReturnNavigation, "sec-fetch-site": "same-origin" },
+  }), f.env);
+  expect(view.status).toBe(200);
+  expect(await view.text()).toBe("synthetic private dashboard");
+  expect(f.seen.auth.map(incoming => incoming.method)).toEqual(["GET"]);
+  expect(f.seen.dashboard.map(({ request }) => [request.method, new URL(request.url).search])).toEqual([
+    ["GET", "?workspaceId=ws%3Aselected"],
+  ]);
+  expect(f.seen.generic).toHaveLength(0);
+});
+
+test("billing resume is restricted to a validated top-level HTML GET", async () => {
+  const billing = root + "?workspaceId=ws_selected&lang=en";
+  const landing = billing + "&resume=1";
+  const crossSite = billingReturnNavigation;
+  for (const [value, status] of [
+    [request(billing, { headers: crossSite }), 403],
+    [request(landing + "&resume=1", { headers: crossSite }), 403],
+    [request(landing + "&format=json", { headers: crossSite }), 403],
+    [request(landing + "&workspaceId=other", { headers: crossSite }), 403],
+    [request(landing.replace("lang=en", "lang=fr"), { headers: crossSite }), 403],
+    [request(landing.replace("&lang=en", ""), { headers: crossSite }), 403],
+    [request(landing.replace("ws_selected", "ws%2Fother"), { headers: crossSite }), 403],
+    [request(landing, { headers: { ...crossSite, accept: "application/json" } }), 403],
+    [request(landing, { headers: { ...crossSite, "sec-fetch-mode": "cors" } }), 403],
+    [request(landing, { headers: { ...crossSite, "sec-fetch-dest": "iframe" } }), 403],
+    [request(landing, { headers: { ...crossSite, origin: "https://foreign.example.test" } }), 403],
+    [request(landing, { headers: { ...crossSite, authorization: "Bearer synthetic" } }), 401],
+    [request(landing, { method: "HEAD", headers: crossSite }), 405],
+    [request(landing.replace(root, root + "/subscription"), { headers: crossSite }), 403],
+    [post(landing, "workspaceId=ws_selected", {
+      ...crossSite, "sec-fetch-site": "same-origin", "content-type": "application/x-www-form-urlencoded",
+    }), 400],
+  ] as const) {
+    const f = fixture();
+    expect((await fetch(value, f.env)).status).toBe(status);
+    expect(f.seen).toEqual({ auth: [], dashboard: [], selected: 0, generic: [] });
+  }
+});
+
+test("billing sign-in recovery leaves API, financial and non-browser refusals intact", async () => {
+  const view = root + "?workspaceId=ws_selected";
+  for (const [value, status, code, dashboard] of [
+    [request(view), 401, "unauthenticated", true],
+    [request(view + "&format=json", { headers: { accept: "text/html" } }), 401, "unauthenticated", true],
+    [request(root + "/subscription?workspaceId=ws_selected", { headers: { accept: "text/html" } }), 401, "unauthenticated", true],
+    [post(view, { workspaceId: "ws_selected" }, { accept: "text/html" }), 401, "unauthenticated", true],
+    [request(view, { headers: { accept: "text/html", authorization: "Bearer synthetic" } }), 401, "unauthenticated", false],
+    [request(view, { headers: { accept: "text/html", "sec-fetch-site": "cross-site" } }), 403, "csrf_failed", false],
+    [post(view, "workspaceId=other", { accept: "text/html", "content-type": "application/x-www-form-urlencoded" }), 400, "invalid_billing_request", false],
+  ] as const) {
+    const f = fixture();
+    const dispatch = f.rpc.fetchWorkspaceDashboard;
+    f.rpc.fetchWorkspaceDashboard = async function (incoming, session) {
+      await dispatch.call(this, incoming, session);
+      return Response.json({ error: "unauthenticated" }, { status: 401 });
+    };
+    const response = await fetch(value, f.env);
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error: code });
+    expect(f.seen.dashboard).toHaveLength(dashboard ? 1 : 0);
+    expect(f.seen.generic).toHaveLength(0);
+  }
+});
+
 test("browser billing recovery leaves API requests, financial forms and known Hosted responses intact", async () => {
   const query = "?workspaceId=ws_selected";
   const form = "workspaceId=ws_selected";
