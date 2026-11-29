@@ -23,9 +23,6 @@ test("unavailableFsAdapter fails closed on every IO method", () => {
   expect(() => fs.readFile("x")).toThrow(
     "fs.readFile is not available on the workers runtime",
   );
-  expect(() => fs.readTextFileSync("x")).toThrow(
-    "fs.readTextFileSync is not available on the workers runtime",
-  );
   expect(() => fs.writeTextFile("x", "y")).toThrow(
     "fs.writeTextFile is not available on the workers runtime",
   );
@@ -89,6 +86,23 @@ test("nodeRuntime fs.makeTempDir nests inside the OS temp dir with no prefix", a
     expect(pathMod.basename(prefixed).startsWith("takosumi-node-temp-")).toBeTruthy();
   } finally {
     await nodeRuntime.fs.remove(prefixed, { recursive: true });
+  }
+});
+
+test("nodeRuntime keeps asynchronous text and binary reads", async () => {
+  const file = new URL("./runtime_test.ts", import.meta.url);
+  const text = await nodeRuntime.fs.readTextFile(file);
+  const bytes = await nodeRuntime.fs.readFile(file);
+  expect(text).toContain("nodeRuntime keeps asynchronous text and binary reads");
+  expect(new TextDecoder().decode(bytes)).toBe(text);
+});
+
+test("Bun selects the Node-shaped runtime adapter", () => {
+  resetRuntimeForTesting();
+  try {
+    expect(currentRuntime()).toBe(nodeRuntime);
+  } finally {
+    resetRuntimeForTesting();
   }
 });
 

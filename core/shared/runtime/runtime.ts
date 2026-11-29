@@ -46,11 +46,6 @@ export interface FsAdapter {
   writeTextFile(path: string, content: string): Promise<void>;
   mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
   /**
-   * Synchronous text read for descriptor bundles that are loaded at
-   * module init time. Available on Node/Bun; throws on Workers.
-   */
-  readTextFileSync(path: string | URL): string;
-  /**
    * Create a uniquely-named temporary directory and return its absolute
    * path. Used by the deploy control pipeline to stage immutable Git source
    * checkouts before running OpenTofu. Available on Node/Bun;
@@ -141,9 +136,6 @@ export function unavailableFsAdapter(runtime: RuntimeKind): FsAdapter {
     },
     readFile(): Promise<Uint8Array> {
       throw new UnavailableInRuntimeError("fs.readFile", runtime);
-    },
-    readTextFileSync(): string {
-      throw new UnavailableInRuntimeError("fs.readTextFileSync", runtime);
     },
     writeTextFile() {
       throw new UnavailableInRuntimeError("fs.writeTextFile", runtime);

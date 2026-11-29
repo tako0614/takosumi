@@ -65,23 +65,6 @@ const fs: FsAdapter = {
     const buf = await mod.readFile(path as string | URL);
     return new Uint8Array(buf);
   },
-  readTextFileSync(path) {
-    // Synchronous read: prefer the CommonJS `require` global when running on
-    // classic Node, otherwise use the `require` synthesised from
-    // `node:module#createRequire(import.meta.url)` that we pre-warm
-    // asynchronously at module load (see `warmNodeRequire`). On pure-ESM Node
-    // there is no `globalThis.require`, so the pre-warmed cache is the only
-    // path; the read happens lazily (descriptor
-    // JSON loading at deploy-plan time), long after the warm-up import has
-    // resolved.
-    const required = nodeRequireSync("node:fs") as
-      | { readFileSync(p: string | URL, enc: string): string }
-      | undefined;
-    if (!required) {
-      throw new Error("node:fs synchronous read not available in this runtime");
-    }
-    return required.readFileSync(path, "utf8");
-  },
   async writeTextFile(path, content) {
     const mod = await import("node:fs/promises");
     await mod.writeFile(path, content, "utf8");
@@ -119,83 +102,6 @@ const fs: FsAdapter = {
     return hasErrorCode(error, "ENOENT");
   },
 };
-
-/**
- * Synchronously resolve a CJS specifier on Node (and Bun's Node-compat
- * surface).
- *
- * Resolution order:
- *   1. A `require` synthesised from `node:module#createRequire(import.meta.url)`
- *      that {@link warmNodeRequire} pre-warms via an async import at module
- *      load. This is the only path that works on pure-ESM Node and Bun's
- *      node-compat shim, where `globalThis.require` is absent.
- *   2. `globalThis.require` directly, when a CommonJS bootstrap exposes one.
- *
- * `createRequire` cannot be obtained synchronously without an existing
- * `require` (we would have to `await import("node:module")`), so the async
- * warm-up is started eagerly at module load. `readTextFileSync`'s only caller
- * loads descriptor JSON lazily at deploy-plan time — long after the warm-up
- * import resolves — so the cache is populated by the time the sync read runs.
- */
-let cachedRequire: ((specifier: string) => unknown) | undefined;
-
-function nodeRequireSync(specifier: string): unknown {
-  if (cachedRequire) return cachedRequire(specifier);
-  const proc = getProcess() as (NodeProcess & {
-    getBuiltinModule?: (specifier: string) => unknown;
-  }) | undefined;
-  if (typeof proc?.getBuiltinModule === "function") {
-    const module = proc.getBuiltinModule(specifier);
-    if (module !== undefined) return module;
-  }
-  const builtin = (globalThis as {
-    require?: (specifier: string) => unknown;
-  }).require;
-  if (typeof builtin === "function") {
-    cachedRequire = builtin;
-    return cachedRequire(specifier);
-  }
-  // No global require and the async warm-up has not resolved yet (or this is
-  // a runtime without `node:module`). Returning undefined lets the caller
-  // surface a clear "not available in this runtime" error.
-  return undefined;
-}
-
-/**
- * Eagerly build a `require` via `node:module#createRequire(import.meta.url)`.
- *
- * Started once at module load and never awaited at the top level (so a runtime
- * without `node:module`, e.g. Cloudflare Workers, never blocks or throws at
- * import time — the dynamic import simply rejects and is swallowed). On Node /
- * Bun / Node-compatible runtimes the import resolves and populates {@link cachedRequire}
- * for the synchronous read path.
- */
-function warmNodeRequire(): void {
-  if (cachedRequire) return;
-  if (
-    typeof (globalThis as { require?: unknown }).require === "function"
-  ) {
-    return;
-  }
-  try {
-    import("node:module").then((moduleNs) => {
-      const createRequire = (moduleNs as {
-        createRequire?: (url: string) => (specifier: string) => unknown;
-      }).createRequire;
-      if (cachedRequire || typeof createRequire !== "function") return;
-      cachedRequire = createRequire(import.meta.url);
-    }).catch(() => {
-      // Runtime without `node:module` (e.g. Workers). The sync read path falls
-      // back to throwing "node:fs synchronous read not available in this
-      // runtime", which is the documented behaviour for such runtimes.
-    });
-  } catch {
-    // Some runtimes reject `import("node:*")` synchronously rather than
-    // returning a rejected promise; swallow the same way.
-  }
-}
-
-warmNodeRequire();
 
 const subprocess: SubprocessAdapter = {
   available: true,
