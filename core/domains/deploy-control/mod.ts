@@ -23,7 +23,6 @@ import type {
   ProviderConfigurationsEnvelope,
 } from "takosumi-contract";
 import type {
-  ApplyExpectedGuard,
   ApplyRun,
   ApplyRunResponse,
   ProviderConnection,
@@ -325,6 +324,11 @@ export {
   resolveEnabledRunnerProfiles,
 } from "./runner_profiles.ts";
 export { providerMatches } from "./policy.ts";
+export {
+  applyExpectedGuardFromPlanRun,
+  assertStateGenerationMatches,
+  checkApplyExpected,
+} from "./validation.ts";
 export type { PlanRunInternalContext, RestoreRunLifecycleEvent } from "./run-engine/run_engine.ts";
 
 export function publicCapsule(capsule: Capsule): PublicCapsule {
@@ -2729,145 +2733,6 @@ function normalizeCredentialRecipeCatalog(
   return [...byId.values()].sort((left, right) =>
     left.id.localeCompare(right.id),
   );
-}
-
-/**
- * State generation guard. A PlanRun records the target's `baseStateGeneration`
- * at creation; if the target Capsule's generation has advanced since (a
- * successful apply/destroy ran in between), this plan is stale and must not
- * apply over the newer state. `create` plans (no planned Capsule) are
- * exempt — they have no prior generation to race.
- */
-export function assertStateGenerationMatches(
-  planRun: PlanRun,
-  plannedCapsule: Capsule | undefined,
-): void {
-  if (!plannedCapsule) return;
-  const base = planRun.baseStateGeneration ?? 0;
-  const current = plannedCapsule.currentStateGeneration;
-  if (current !== base) {
-    throw new OpenTofuControllerError(
-      "failed_precondition",
-      `state_generation_mismatch: plan run ${planRun.id} was created against ` +
-        `state generation ${base} but Capsule ${plannedCapsule.id} ` +
-        `is now at generation ${current}`,
-      { reason: "state_generation_mismatch" },
-    );
-  }
-}
-
-export async function checkApplyExpected(
-  expected: CreateApplyRunRequest["expected"],
-  planRun: PlanRun,
-): Promise<void> {
-  if (!expected) {
-    throw new OpenTofuControllerError(
-      "failed_precondition",
-      "apply requires expected guard from the reviewed PlanRun",
-    );
-  }
-  const reviewed = applyExpectedGuardFromPlanRun(planRun);
-  // Structural compare: the request guard must reproduce the reviewed guard
-  // exactly. Both sides are projected onto the same fixed guard key set (absent
-  // optional keys normalized to `undefined`) before digesting, so this is
-  // equivalent to the prior per-field equality over every known guard field —
-  // including the directions where one side omits an optional field.
-  const [reviewedHash, expectedHash] = await Promise.all([
-    stableJsonDigest(projectApplyExpectedGuard(reviewed)),
-    stableJsonDigest(projectApplyExpectedGuard(expected)),
-  ]);
-  if (reviewedHash !== expectedHash) {
-    throw new OpenTofuControllerError(
-      "failed_precondition",
-      "expected guard does not match the reviewed PlanRun",
-    );
-  }
-}
-
-// Canonical key order for the ApplyExpectedGuard structural compare. Listing the
-// fixed field set (instead of an object's provider envs) keeps the digest comparison
-// equivalent to the prior per-field equality: every known guard field is
-// compared in both directions, and absent optional fields read as `undefined`.
-const APPLY_EXPECTED_GUARD_KEYS = [
-  "planRunId",
-  "capsuleId",
-  "currentStateVersionId",
-  "capsuleExecutionAuthorityEpoch",
-  "runnerProfileId",
-  "sourceDigest",
-  "variablesDigest",
-  "policyDecisionDigest",
-  "planDigest",
-  "planArtifactDigest",
-  "sourceCommit",
-  "providerLockDigest",
-  "resolvedProviderBindingsDigest",
-] as const satisfies readonly (keyof ApplyExpectedGuard)[];
-
-function projectApplyExpectedGuard(
-  guard: ApplyExpectedGuard,
-): Record<string, JsonValue | null | undefined> {
-  const projection: Record<string, JsonValue | null | undefined> = {};
-  for (const key of APPLY_EXPECTED_GUARD_KEYS) {
-    projection[key] = guard[key];
-  }
-  return projection;
-}
-
-export function applyExpectedGuardFromPlanRun(
-  planRun: PlanRun,
-): ApplyExpectedGuard {
-  if (!planRun.planDigest) {
-    throw new OpenTofuControllerError(
-      "failed_precondition",
-      "PlanRun has no planDigest; apply requires a completed OpenTofu plan",
-    );
-  }
-  if (!planRun.planArtifact) {
-    throw new OpenTofuControllerError(
-      "failed_precondition",
-      "PlanRun has no planArtifact; apply requires an immutable plan artifact",
-    );
-  }
-  // TOCTOU pin: the Capsule's current StateVersion at plan time (state
-  // cursor). Present (string
-  // or null), never undefined, whenever the plan targets an existing Capsule.
-  const capsuleId = planRun.capsuleId ?? planRun.capsuleId;
-  if (capsuleId && planRun.capsuleCurrentStateVersionId === undefined) {
-    throw new OpenTofuControllerError(
-      "failed_precondition",
-      "PlanRun has no capsule current StateVersion guard",
-    );
-  }
-  return {
-    planRunId: planRun.id,
-    ...(capsuleId ? { capsuleId } : {}),
-    ...(capsuleId
-      ? { currentStateVersionId: planRun.capsuleCurrentStateVersionId ?? null }
-      : {}),
-    ...(planRun.capsuleExecutionAuthorityEpoch !== undefined
-      ? {
-          capsuleExecutionAuthorityEpoch:
-            planRun.capsuleExecutionAuthorityEpoch,
-        }
-      : {}),
-    runnerProfileId: planRun.runnerProfileId,
-    sourceDigest: planRun.sourceDigest,
-    variablesDigest: planRun.variablesDigest,
-    policyDecisionDigest: planRun.policyDecisionDigest,
-    planDigest: planRun.planDigest,
-    planArtifactDigest: planRun.planArtifact.digest,
-    ...(planRun.sourceCommit ? { sourceCommit: planRun.sourceCommit } : {}),
-    ...(planRun.providerLockDigest
-      ? { providerLockDigest: planRun.providerLockDigest }
-      : {}),
-    ...(planRun.resolvedProviderBindingsDigest
-      ? {
-          resolvedProviderBindingsDigest:
-            planRun.resolvedProviderBindingsDigest,
-        }
-      : {}),
-  };
 }
 
 /**
