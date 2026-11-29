@@ -316,6 +316,192 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       }
     });
 
+    test("app Run history retries timed-out and older pages without retaining refused history", async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
+      await page.clock.install();
+      await page.addInitScript(() => {
+        const fetchResponse = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          const response = await fetchResponse(input, init);
+          const held = response.headers.get("x-fixture-held-history-body");
+          if (held) {
+            Object.defineProperty(response, "json", { value: () => {
+              document.documentElement.dataset.historyBodyHeld = held;
+              return new Promise(() => {});
+            } });
+          }
+          return response;
+        };
+      });
+      const path = `/api/v1/capsules/${CAPSULE_ID}/runs`;
+      const failures: { readonly status: number; readonly body: string }[] = [];
+      const writes: string[] = [];
+      const cursors: (string | null)[] = [];
+      const first = lifecycleRun("run_history_first", "apply", "succeeded", "2026-11-23T00:00:00Z");
+      const older = lifecycleRun("run_history_older", "apply", "failed", "2026-11-22T00:00:00Z");
+      const recovered = lifecycleRun("run_history_recovered", "apply", "succeeded", "2026-11-24T00:00:00Z");
+      await page.route("**/api/v1/**", (route) => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (request.method() !== "GET") writes.push(request.method());
+        if (url.pathname !== path) return route.fallback();
+        const cursor = url.searchParams.get("cursor");
+        cursors.push(cursor);
+        switch (cursors.length) {
+          case 1: return route.fulfill({
+            headers: { "x-fixture-held-history-body": "first" },
+            json: { runs: [first], nextCursor: "earlier" },
+          });
+          case 2: return route.fulfill({ json: { runs: [first], nextCursor: "earlier" } });
+          case 3: return route.fulfill({ status: 503, json: { error: "history_unavailable" } });
+          case 4: return route.fulfill({ json: { runs: [older], nextCursor: "oldest" } });
+          case 5: return route.fulfill({
+            status: 403,
+            headers: { "x-fixture-held-history-body": "refused" },
+            json: { error: "forbidden" },
+          });
+          default: return route.fulfill({ json: { runs: [recovered] } });
+        }
+      });
+      page.on("response", (response) => {
+        const held = response.headers()["x-fixture-held-history-body"];
+        if (held) failures.push({ status: response.status(), body: held });
+      });
+
+      await page.goto(`/apps/${CAPSULE_ID}#history`, { waitUntil: "domcontentloaded" });
+      const section = page.getByTestId("app-history");
+      const retry = section.getByRole("button", { name: "Retry", exact: true });
+      const more = section.getByRole("button", { name: "Show more", exact: true });
+      const alert = section.getByRole("alert");
+      const runLink = (id: string) => section.locator(`a[href="/runs/${id}"]`);
+      await expect(page.locator("html")).toHaveAttribute("data-history-body-held", "first");
+      await page.clock.fastForward(30_100);
+      await expect(alert).toHaveText("Couldn't load the history.");
+      await retry.click();
+      await expect(runLink(first.id)).toBeVisible();
+
+      await more.click();
+      await expect(alert).toBeVisible();
+      await expect(runLink(first.id)).toBeVisible();
+      await more.click();
+      await expect(runLink(older.id)).toBeVisible();
+      await expect(runLink(first.id)).toBeVisible();
+      await expect(alert).toHaveCount(0);
+
+      await more.click();
+      await expect(page.locator("html")).toHaveAttribute("data-history-body-held", "refused");
+      await page.clock.fastForward(30_100);
+      await expect(alert).toHaveText("Couldn't load the history.");
+      await expect(runLink(first.id)).toHaveCount(0);
+      await expect(runLink(older.id)).toHaveCount(0);
+      await expect(more).toHaveCount(0);
+      await retry.click();
+      await expect(runLink(recovered.id)).toBeVisible();
+      await expect(runLink(first.id)).toHaveCount(0);
+      await expect(runLink(older.id)).toHaveCount(0);
+      await expect(more).toHaveCount(0);
+      expect(cursors).toEqual([null, null, "earlier", "earlier", "oldest", null]);
+      expect(failures).toEqual([{ status: 200, body: "first" }, { status: 403, body: "refused" }]);
+      expect(writes).toEqual([]);
+    });
+
+    for (const refusal of [false, true]) test(refusal
+      ? "a history refusal fences an already-started first page before its body returns"
+      : "a first history refresh failure keeps displayed rows and offers a GET retry", async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
+      await page.clock.install();
+      if (refusal) {
+        await page.addInitScript(() => {
+          const fetchResponse = window.fetch.bind(window);
+          window.fetch = async (input, init) => {
+            const response = await fetchResponse(input, init);
+            const held = response.headers.get("x-fixture-held-history-body");
+            if (held) {
+              const body = await response.json();
+              Object.defineProperty(response, "json", { value: () => {
+                document.documentElement.setAttribute(`data-history-${held}-held`, "true");
+                return new Promise((resolve) => {
+                  document.addEventListener(`fixture-release-history-${held}`, () => resolve(body), { once: true });
+                });
+              } });
+            }
+            return response;
+          };
+        });
+      }
+      const path = `/api/v1/capsules/${CAPSULE_ID}`;
+      const cursors: (string | null)[] = [];
+      const writes: string[] = [];
+      let appPhase: "preparing" | "updating" | "settled" = "preparing";
+      const first = lifecycleRun("run_refresh_original", "apply", "succeeded", "2026-11-22T00:00:00Z");
+      const superseded = lifecycleRun("run_refresh_superseded", "apply", "succeeded", "2026-11-23T00:00:00Z");
+      const recovered = lifecycleRun("run_refresh_recovered", "apply", "succeeded", "2026-11-24T00:00:00Z");
+      await page.route("**/api/v1/**", (route) => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (request.method() !== "GET") writes.push(request.method());
+        if (url.pathname === `${path}/app`) return route.fulfill({ json: {
+          app: appView(CAPSULE_ID, PORTABLE_EXPECTATIONS.appName, {
+            state: appPhase === "updating" ? "updating" : "installed",
+            progress: { revisionPreparing: appPhase === "preparing" },
+          }),
+        } });
+        if (url.pathname !== `${path}/runs`) return route.fallback();
+        const cursor = url.searchParams.get("cursor");
+        cursors.push(cursor);
+        if (cursor) return route.fulfill({
+          status: 403,
+          headers: { "x-fixture-held-history-body": "refusal" },
+          json: { error: "forbidden" },
+        });
+        if (cursors.length === 1) return route.fulfill({ json: { runs: [first], nextCursor: "earlier" } });
+        if (cursors.length === 2) return refusal
+          ? route.fulfill({
+            headers: { "x-fixture-held-history-body": "refresh" },
+            json: { runs: [superseded], nextCursor: "earlier" },
+          })
+          : route.fulfill({ status: 503, json: { error: "history_unavailable" } });
+        return route.fulfill({ json: { runs: [recovered] } });
+      });
+
+      await page.goto(`/apps/${CAPSULE_ID}#history`, { waitUntil: "domcontentloaded" });
+      const section = page.getByTestId("app-history");
+      const retry = section.getByRole("button", { name: "Retry", exact: true });
+      const more = section.getByRole("button", { name: "Show more", exact: true });
+      const runLink = (id: string) => section.locator(`a[href="/runs/${id}"]`);
+      await expect(runLink(first.id)).toBeVisible();
+      appPhase = "updating";
+      await page.clock.fastForward(15_100);
+      await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-state", "updating");
+      appPhase = "settled";
+      await page.clock.fastForward(15_100);
+      await expect.poll(() => cursors).toEqual([null, null]);
+      if (refusal) {
+        await expect(page.locator("html")).toHaveAttribute("data-history-refresh-held", "true");
+        await more.click();
+        await expect(page.locator("html")).toHaveAttribute("data-history-refusal-held", "true");
+        await page.evaluate(() => {
+          document.dispatchEvent(new Event("fixture-release-history-refresh"));
+        });
+        await expect(section.getByRole("alert")).toHaveText("Couldn't load the history.");
+        await expect(runLink(first.id)).toHaveCount(0);
+        await expect(runLink(superseded.id)).toHaveCount(0);
+        await expect(more).toHaveCount(0);
+      } else {
+        await expect(retry).toBeVisible();
+        await expect(runLink(first.id)).toBeVisible();
+        await expect(more).toBeVisible();
+      }
+
+      await retry.click();
+      await expect(runLink(recovered.id)).toBeVisible();
+      await expect(runLink(first.id)).toHaveCount(0);
+      await expect(runLink(superseded.id)).toHaveCount(0);
+      await expect(retry).toHaveCount(0);
+      expect(cursors).toEqual(refusal ? [null, null, "earlier", null] : [null, null, null]);
+      expect(writes).toEqual([]);
+    });
+
     test("a stalled app read offers Retry and opens the app with reads only", async ({ page }) => {
       await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
       await page.clock.install();

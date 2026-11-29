@@ -2569,13 +2569,26 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       await expect(recovery).toHaveCount(0);
       expect(f.mutations).toEqual([`DELETE /api/v1/capsules/${capId}`]);
     });
-    test("an acknowledged cancellation restores app actions while a history refresh is pending", async ({ page }) => {
+    for (const loadedHistory of [false, true]) test(loadedHistory
+      ? "an acknowledged cancellation keeps app history after its refresh deadline"
+      : "an acknowledged cancellation restores app actions while a history refresh is pending", async ({ page }) => {
       const f = await detailFixture(page, base); f.finish();
       await page.clock.setFixedTime(new Date(now));
       let heldHistory: Route | undefined;
+      const cursors: (string | null)[] = [];
+      const firstRun = { id: applyId, capsuleId: capId, workspaceId: "ws_alpha", type: "apply", status: "succeeded", createdAt: now };
+      const olderRun = { ...firstRun, id: "run_history_before_cancellation", status: "failed", createdAt: "2026-10-26T01:00:00.000Z" };
       await page.route(`**/api/v1/capsules/${capId}/runs?*`, (route) => {
-        if (f.capsule().uninstall?.phase !== "cancelled") return route.fallback();
-        heldHistory = route;
+        const cursor = new URL(route.request().url()).searchParams.get("cursor");
+        cursors.push(cursor);
+        if (f.capsule().uninstall?.phase === "cancelled") {
+          heldHistory = route;
+          return;
+        }
+        if (!loadedHistory) return route.fallback();
+        return route.fulfill({ json: cursor === "earlier"
+          ? { runs: [olderRun], nextCursor: "oldest" }
+          : { runs: [firstRun], nextCursor: "earlier" } });
       });
       await page.goto(`/apps/${capId}`);
       const section = await openUninstall(page);
@@ -2588,7 +2601,17 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
         new URL(response.url()).pathname === `/api/v1/capsules/${capId}/runs`);
       await history.click();
       expect((await firstHistory).ok()).toBe(true);
-      await page.getByTestId("app-section-back").click();
+      const events = page.getByTestId("app-history");
+      const firstLink = events.locator(`a[href="/runs/${firstRun.id}"]`);
+      const olderLink = events.locator(`a[href="/runs/${olderRun.id}"]`);
+      const more = events.getByRole("button", { name: "Show more", exact: true });
+      if (loadedHistory) {
+        await expect(firstLink).toBeVisible();
+        await more.click();
+        await expect(olderLink).toBeVisible();
+      } else {
+        await page.getByTestId("app-section-back").click();
+      }
 
       const receipt = page.waitForResponse((response) => response.request().method() === "POST" &&
         new URL(response.url()).pathname === cancelUninstallPath);
@@ -2597,6 +2620,14 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       try {
         await expect.poll(() => heldHistory !== undefined).toBe(true);
         await expect(page.getByRole("link", { name: "Open", exact: true })).toBeVisible();
+        if (loadedHistory) {
+          await expect(events.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+          await expect(firstLink).toBeVisible();
+          await expect(olderLink).toBeVisible();
+          await expect(more).toBeEnabled();
+          expect(cursors).toEqual([null, "earlier", null]);
+          await page.getByTestId("app-section-back").click();
+        }
         const restoredSection = await openUninstall(page);
         await expect(restoredSection.getByRole("button", { name: "Uninstall", exact: true })).toBeEnabled();
         expect(f.mutations).toEqual([`DELETE /api/v1/capsules/${capId}`, `POST ${cancelUninstallPath}`]);

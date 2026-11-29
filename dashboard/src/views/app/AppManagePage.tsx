@@ -23,6 +23,7 @@ import "../../styles/wave-a.css";
 import "../../styles/wave-b.css";
 import "../new/install-view.css";
 import {
+  batch,
   createEffect,
   createMemo,
   createResource,
@@ -526,25 +527,104 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
   );
 
   // --- history: the app's own Runs, page by page --------------------------------
-  const [historyFirst, { refetch: refetchHistory }] = createResource<CapsuleRunPage, string, { readonly signal?: AbortSignal; readonly isCurrent: () => boolean; readonly withDeadline?: boolean }>(
-    () => versionsVisited() ? capsuleId() : null,
-    (id, { refetching }) => listCapsuleRuns(id, {
-      limit: APP_HISTORY_PAGE_SIZE, types: APP_HISTORY_RUN_TYPES,
-      ...(typeof refetching === "object" ? refetching : {}),
-    }),
-  );
-  const historyFirstValue = () => settledValue(historyFirst);
-  // Older pages survive a refresh of the first page (see mergeAppHistoryPages).
-  const [olderRuns, setOlderRuns] = createSignal<AppOlderHistory>();
-  const historyPages = createMemo(() => mergeAppHistoryPages(historyFirstValue(), olderRuns()));
-  const historyRuns = () => historyPages().runs;
-  const historyCursor = () => historyPages().nextCursor;
+  type FirstHistoryPage = {
+    readonly page: CapsuleRunPage;
+    readonly epoch: number;
+    readonly ownerIsCurrent: () => boolean;
+  };
+  const [historyReadEpoch, setHistoryReadEpoch] = createSignal(0);
+  const [olderRuns, setOlderRuns] = createSignal<AppOlderHistory & { readonly ownerIsCurrent: () => boolean }>();
   const [moreBusy, setMoreBusy] = createSignal(false);
   const [moreError, setMoreError] = createSignal<string>();
+  let firstHistoryRequest: AbortController | undefined;
+  let olderHistoryRequest: AbortController | undefined;
+  onCleanup(() => {
+    firstHistoryRequest?.abort();
+    olderHistoryRequest?.abort();
+  });
+
+  // A refusal also invalidates a first-page refresh already in flight.
+  const retireHistory = () => {
+    firstHistoryRequest?.abort();
+    olderHistoryRequest?.abort();
+    batch(() => {
+      setHistoryReadEpoch((epoch) => epoch + 1);
+      setOlderRuns(undefined);
+      setMoreError(undefined);
+    });
+  };
+
+  const [historyFirst, { refetch: refetchHistory }] = createResource<
+    FirstHistoryPage,
+    string,
+    AppReadTrigger
+  >(
+    () => versionsVisited() ? capsuleId() : null,
+    async (id, { refetching }) => {
+      const owner = reads.readOptions(id, refetching !== false);
+      const scope = typeof refetching === "object" ? reads.readOptions(id, refetching) : owner;
+      const ownerIsCurrent = () => !disposed && owner.isCurrent();
+      const epoch = historyReadEpoch();
+      firstHistoryRequest?.abort();
+      const request = new AbortController();
+      firstHistoryRequest = request;
+      const signal = scope.signal ? AbortSignal.any([scope.signal, request.signal]) : request.signal;
+      const isCurrent = () => !disposed && scope.isCurrent() &&
+        epoch === historyReadEpoch() && firstHistoryRequest === request;
+      try {
+        const page = await listCapsuleRuns(id, {
+          limit: APP_HISTORY_PAGE_SIZE, types: APP_HISTORY_RUN_TYPES,
+          signal, isCurrent, withDeadline: true, cache: "no-store",
+          onReadRefusal: () => { if (isCurrent()) retireHistory(); },
+        });
+        return { page, epoch, ownerIsCurrent };
+      } catch (cause) {
+        if (isCurrent() && isAppReadRefusal(cause)) retireHistory();
+        throw cause;
+      } finally {
+        if (firstHistoryRequest === request) firstHistoryRequest = undefined;
+      }
+    },
+  );
+  const historyFirstObserved = createMemo<FirstHistoryPage | undefined>((previous) => {
+    const failure: unknown = historyFirst.error;
+    const interrupted = failure instanceof DOMException &&
+      (failure.name === "AbortError" || failure.name === "TimeoutError");
+    const transient = interrupted || failure instanceof TypeError || (failure instanceof ControlApiError &&
+      (failure.status === 0 || failure.status === 408 || failure.status === 429 || failure.status >= 500));
+    const current = readyOrUndefined(historyFirst) ?? (historyFirst.loading || transient ? previous : undefined);
+    return current?.epoch === historyReadEpoch() && current.ownerIsCurrent() ? current : undefined;
+  });
+  const historyFirstValue = () => historyFirstObserved()?.page;
+  const historyFailed = () => !historyFirstValue() && (Boolean(historyFirst.error) || historyReadEpoch() > 0);
+  const historyRefreshFailed = () => Boolean(historyFirstValue() && historyFirst.error) && !historyFirst.loading;
+  const retryHistory = () => {
+    if (!historyFirst.loading) void Promise.resolve(refetchHistory()).catch(() => undefined);
+  };
+  // Keep older pages while a refreshed first page still reaches them.
+  const currentOlderRuns = () => {
+    const older = olderRuns();
+    return older?.ownerIsCurrent() ? older : undefined;
+  };
+  const historyPages = createMemo(() => mergeAppHistoryPages(historyFirstValue(), currentOlderRuns()));
+  const historyRuns = () => historyPages().runs;
+  const historyCursor = () => historyPages().nextCursor;
+  createEffect(on(historyFirstValue, () => {
+    // A superseded page must not keep the new cursor busy.
+    olderHistoryRequest?.abort();
+    setMoreError(undefined);
+  }, { defer: true }));
   const loadMoreHistory = async () => {
+    const first = historyFirstValue();
     const cursor = historyCursor();
-    if (!cursor || moreBusy()) return;
+    if (!first || !cursor || moreBusy()) return;
     const forCapsule = capsuleId();
+    const scope = reads.readOptions(forCapsule);
+    const ownerIsCurrent = () => !disposed && scope.isCurrent();
+    const controller = new AbortController();
+    olderHistoryRequest = controller;
+    const isCurrent = () =>
+      ownerIsCurrent() && first === historyFirstValue() && historyCursor() === cursor;
     setMoreBusy(true);
     setMoreError(undefined);
     try {
@@ -552,20 +632,29 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
         limit: APP_HISTORY_PAGE_SIZE,
         cursor,
         types: APP_HISTORY_RUN_TYPES,
+        signal: controller.signal, isCurrent, withDeadline: true, cache: "no-store",
+        onReadRefusal: () => { if (isCurrent()) retireHistory(); },
       });
-      if (capsuleId() !== forCapsule || historyCursor() !== cursor) return;
+      if (!isCurrent()) return;
       // Continue the older pages when this cursor came from them; otherwise
       // (the first page moved past them) start the older pages afresh.
-      const previous = olderRuns()?.nextCursor === cursor ? olderRuns() : undefined;
+      const appended = currentOlderRuns();
+      const previous = appended?.nextCursor === cursor ? appended : undefined;
       setOlderRuns({
+        ownerIsCurrent,
         startCursor: previous?.startCursor ?? cursor,
         runs: [...(previous?.runs ?? []), ...page.runs],
         ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
       });
     } catch (cause) {
-      if (capsuleId() === forCapsule) setMoreError(friendlyError(cause, t).message);
+      if (!isCurrent()) return;
+      if (isAppReadRefusal(cause)) retireHistory();
+      else setMoreError(friendlyError(cause, t).message);
     } finally {
-      if (capsuleId() === forCapsule) setMoreBusy(false);
+      if (olderHistoryRequest === controller) {
+        olderHistoryRequest = undefined;
+        if (!disposed) setMoreBusy(false);
+      }
     }
   };
 
@@ -1548,7 +1637,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
       await recoverUninstall(operation);
       if (scope.isCurrent()) {
         // The current app and reservation determine the outcome. History can refresh separately.
-        void Promise.resolve(refetchHistory({ ...scope, signal: AbortSignal.timeout(UNINSTALL_READ_TIMEOUT_MS), withDeadline: true }))
+        void Promise.resolve(refetchHistory({ ...scope, signal: AbortSignal.timeout(UNINSTALL_READ_TIMEOUT_MS) }))
           .catch(() => undefined);
       }
     } catch (cause) {
@@ -2276,8 +2365,9 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
               <AppHistorySection
                 events={history()}
                 loading={historyFirst.loading && !historyFirstValue()}
-                failed={Boolean(historyFirst.error) && !historyFirstValue()}
-                onReload={() => void refetchHistory()}
+                failed={historyFailed()}
+                refreshFailed={historyRefreshFailed()}
+                onReload={retryHistory}
                 hasMore={historyCursor() !== undefined}
                 moreBusy={moreBusy()}
                 moreError={moreError()}

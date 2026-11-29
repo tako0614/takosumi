@@ -7,6 +7,7 @@ import {
   getRun,
   listAccessibleApps,
   listAccessibleAppsPage,
+  listCapsuleRuns,
   resetAppOwnershipCache,
 } from "../../../../dashboard/src/lib/control-api.ts";
 
@@ -145,6 +146,76 @@ test.each([
   heldBody.resolve({ error: { code: "late_receipt", message: "Late body" } });
   await flushContinuations();
   expect(outcome()).toMatchObject({ error: expected });
+});
+
+test.each([
+  [403, "current", { status: 403, isHttpStatusFallback: true }],
+  [404, "current", { status: 404, isHttpStatusFallback: true }],
+  [404, "retired", { name: "AbortError" }],
+  [503, "current", { status: 0, code: "request_timeout" }],
+] as const)("bounded app history preserves HTTP %i only for its current scope (%s)", async (status, scope, expected) => {
+  const body = deferred<unknown>();
+  const decode = jest.fn(() => body.promise);
+  const onReadRefusal = jest.fn();
+  const request = jest.fn(async () => ({
+    status,
+    ok: false,
+    headers: new Headers({ "content-type": "application/json" }),
+    json: decode,
+  } as Response));
+  globalThis.fetch = request as unknown as typeof fetch;
+  let current = true;
+  const outcome = observe(listCapsuleRuns("cap/fixture", {
+    cursor: "older+page",
+    isCurrent: () => current,
+    withDeadline: true,
+    cache: "no-store",
+    onReadRefusal,
+  }));
+  await flushContinuations();
+  expect(decode).toHaveBeenCalledTimes(1);
+  expect(onReadRefusal).toHaveBeenCalledTimes(status === 403 || status === 404 ? 1 : 0);
+  expect(outcome()).toBeUndefined();
+  current = scope === "current";
+  jest.advanceTimersByTime(30_000);
+  await flushContinuations();
+  expect(outcome()).toMatchObject({ error: expected });
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith("/api/v1/capsules/cap%2Ffixture/runs?cursor=older%2Bpage", expect.objectContaining({
+    method: "GET", cache: "no-store", signal: expect.any(AbortSignal),
+  }));
+  expect(jest.getTimerCount()).toBe(0);
+
+  body.resolve({ error: "late" });
+  await flushContinuations();
+  expect(outcome()).toMatchObject({ error: expected });
+});
+
+test("a successful history body is discarded after its cursor is superseded", async () => {
+  const body = deferred<unknown>();
+  const decode = jest.fn(() => body.promise);
+  const request = jest.fn(async () => ({
+    status: 200,
+    ok: true,
+    headers: new Headers({ "content-type": "application/json" }),
+    json: decode,
+  } as Response));
+  globalThis.fetch = request as unknown as typeof fetch;
+  let cursor = "earlier";
+  const outcome = observe(listCapsuleRuns("cap_history", {
+    cursor,
+    isCurrent: () => cursor === "earlier",
+    withDeadline: true,
+  }));
+  await flushContinuations();
+  expect(decode).toHaveBeenCalledTimes(1);
+
+  cursor = "different";
+  body.resolve({ runs: [{ id: "run_old_page", capsuleId: "cap_history" }], nextCursor: "oldest" });
+  await flushContinuations();
+  expect(outcome()).toMatchObject({ error: { name: "AbortError" } });
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(jest.getTimerCount()).toBe(0);
 });
 
 test("getRun preserves 200 and HTTP errors and clears the timer early", async () => {
