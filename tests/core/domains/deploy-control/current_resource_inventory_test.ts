@@ -204,8 +204,17 @@ test("projects only surviving value-free resources in stable order", async () =>
 });
 
 test("distinguishes recorded empty from a legacy plan without the projection", async () => {
+  const store = await lineage([]);
   const empty = await getCurrentResourceInventory(
-    await lineage([]),
+    {
+      getCapsule: store.getCapsule.bind(store),
+      getWorkspace: store.getWorkspace.bind(store),
+      getStateVersion: store.getStateVersion.bind(store),
+      getStateRecoveryRun: store.getStateRecoveryRun.bind(store),
+      getApplyRun: store.getApplyRun.bind(store),
+      getPlanRun: store.getPlanRun.bind(store),
+      getSourceSnapshot: store.getSourceSnapshot.bind(store),
+    },
     "cap_inventory",
   );
   expect(empty.inventory.availability).toBe("recorded");
