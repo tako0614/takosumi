@@ -923,6 +923,8 @@ export const ja = {
   "run.notFoundTitle": "この実行は見つかりませんでした",
   "run.notFoundMessage":
     "この実行は削除されたか、URL が正しくない可能性があります。",
+  "run.accessDeniedTitle": "この実行を閲覧する権限がありません",
+  "run.accessDeniedMessage": "閲覧権限のあるアカウントで、この実行を開いてください。",
   "run.loadFailedTitle": "実行を読み込めませんでした",
   "run.refreshFailed":
     "最新の状態を取得できませんでした。最後に取得した内容を表示しています。",

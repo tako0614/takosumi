@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import {
   createTakosumiProductCapabilities,
   createTakosumiWellKnownDocument,
@@ -8,9 +8,83 @@ import {
 } from "takosumi-contract";
 import type { DashboardE2EMode } from "./traffic-policy.ts";
 
+async function returnToRunTab(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    for (const state of ["hidden", "visible"] as const) {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+  });
+}
+
 export function registerRunDetailCases(mode: DashboardE2EMode) {
   test.describe("App-owned Run details", () => {
     test.skip(mode !== "portable", "isolated app Run fixture only");
+
+    for (const unavailable of [403, 404] as const) {
+      test(`returning to a completed Run retires its view on HTTP ${unavailable}`, async ({ page }) => {
+        await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
+        const id = "plan_run_readback_fixture";
+        const capsuleId = "cap_run_readback_fixture";
+        const appName = "Run access fixture";
+        const runPath = `/api/v1/runs/${id}`;
+        const createdAt = "2026-11-25T00:00:00Z";
+        let readStatus: number = 200;
+        let logs = 0;
+        let streams = 0;
+        const runReads: number[] = [];
+        const writes: string[] = [];
+        await page.route("**/api/v1/**", (route) => {
+          const request = route.request();
+          const { pathname } = new URL(request.url());
+          if (request.method() !== "GET") writes.push(pathname);
+          if (pathname === runPath) {
+            runReads.push(readStatus);
+            if (readStatus !== 200) return route.fulfill({
+              status: readStatus,
+              json: { error: readStatus === 403 ? "forbidden" : readStatus === 404 ? "not_found" : "unavailable" },
+            });
+            return route.fulfill({ json: { run: {
+              id, capsuleId, workspaceId: "ws_alpha", type: "plan", status: "failed",
+              createdBy: "portable-e2e", createdAt, errorCode: "plan_failed",
+            } } });
+          }
+          if (pathname === `${runPath}/logs`) {
+            logs += 1;
+            return route.fulfill({ json: { diagnostics: [], auditEvents: [] } });
+          }
+          if (pathname === `${runPath}/stream`) streams += 1;
+          if (pathname === `/api/v1/capsules/${capsuleId}`) return route.fulfill({ json: { capsule: {
+            id: capsuleId, workspaceId: "ws_alpha", name: appName, slug: "run-access-fixture",
+            installConfigId: "cfg_run_readback", status: "active", environment: "production",
+            currentStateGeneration: 1, currentStateVersionId: "sv_run_readback", createdAt, updatedAt: createdAt,
+          } } });
+          return route.fallback();
+        });
+        await page.goto(`/runs/${id}`);
+        const app = page.getByText(appName, { exact: true });
+        const backToApp = page.getByRole("link", { name: "Back to the app", exact: true });
+        await expect(app).toBeVisible();
+        await expect(backToApp).toBeVisible();
+        await expect.poll(() => logs).toBe(1);
+
+        readStatus = 503;
+        await returnToRunTab(page);
+        await expect(page.getByText(/showing the last loaded state/)).toBeVisible();
+        await expect(app).toBeVisible();
+
+        readStatus = unavailable;
+        await returnToRunTab(page);
+        await expect(page.getByRole("heading", {
+          name: unavailable === 403 ? "You don't have access to this run" : "This run was not found",
+        })).toBeVisible();
+        await expect(app).toHaveCount(0);
+        await expect(backToApp).toHaveCount(0);
+        await expect(page.getByRole("link", { name: "Back to Home", exact: true })).toHaveCount(1);
+        expect(runReads).toEqual([200, 503, unavailable]);
+        expect({ logs, streams, writes }).toEqual({ logs: 1, streams: 0, writes: [] });
+      });
+    }
 
     for (const read of ["run", "logs", "cost", "capsule"] as const) {
       test(`a retired ${read} read cannot sign the visitor out of another Run`, async ({ page }) => {
@@ -1348,6 +1422,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           return route.fulfill({ json: { authenticated: true } });
         });
         let partial = true;
+        let finishedAt: string | undefined;
         await page.route("**/api/v1/**", async (route) => {
           const request = route.request();
           const url = new URL(request.url());
@@ -1370,7 +1445,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
               runnerId: "opentofu-default", sourceDigest: "sha256:source", variablesDigest: "sha256:variables",
               policyDecisionDigest: "sha256:policy", planDigest: "sha256:plan", planArtifactDigest: "sha256:artifact",
             } } : {}),
-            createdBy: "portable-e2e", createdAt: now,
+            createdBy: "portable-e2e", createdAt: now, finishedAt,
           } } });
           if (path === `/api/v1/runs/${runId}/stream`) return route.fulfill({ contentType: "text/event-stream", body: "" });
           if (path === `/api/v1/runs/${runId}/logs`) return route.fulfill({ headers, json: { diagnostics, auditEvents: [] } });
@@ -1649,6 +1724,17 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         expect(requests.filter(({ path }) => path === health)).toHaveLength(1);
         expect(requests.filter(({ path }) => path === "/api/v1/ui-surfaces").map((read) => read.guarded)).toEqual([true, false]);
         expect(launcherReads).toEqual([`?capsuleId=${capsuleId}`, `?capsuleId=${capsuleId}`]);
+        await page.getByText("Reference info", { exact: true }).click();
+        const finished = page.locator("dt").filter({ hasText: /^Finished$/ }).locator("+ dd");
+        await expect(finished).toHaveText("—");
+        finishedAt = "2026-11-14T00:01:00Z";
+        const beforeReturn = requests.length;
+        const runPath = `/api/v1/runs/${runId}`;
+        await returnToRunTab(page);
+        await expect(finished).not.toHaveText("—");
+        await expect(open).toHaveAttribute("href", launchUrl);
+        expect(requests.slice(beforeReturn).filter(({ path }) => path.startsWith("/api/v1/"))
+          .map(({ path }) => path)).toEqual([runPath]);
         expect(legacyReads).toEqual([]);
         expect(mutations).toEqual([]);
         expect(errors).toEqual([]);

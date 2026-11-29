@@ -910,6 +910,8 @@ export const en: Record<keyof typeof ja, string> = {
   "run.title.other": "Operation",
   "run.notFoundTitle": "This run was not found",
   "run.notFoundMessage": "It may have been deleted, or the link may be wrong.",
+  "run.accessDeniedTitle": "You don't have access to this run",
+  "run.accessDeniedMessage": "Open this run with an account that has access.",
   "run.loadFailedTitle": "Couldn't load this run",
   "run.refreshFailed":
     "Couldn't fetch the latest status — showing the last loaded state.",
