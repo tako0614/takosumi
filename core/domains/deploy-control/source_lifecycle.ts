@@ -51,7 +51,7 @@ import {
   sourceSyncRunForDrainFailure,
 } from "./store.ts";
 import type { OpenTofuRunner, OpenTofuSourceSyncResult } from "./mod.ts";
-import { NON_TERMINAL_RUN_STATUSES } from "./mod.ts";
+import { NON_TERMINAL_RUN_STATUSES } from "./run_lifecycle.ts";
 import {
   mapVaultError,
   OpenTofuControllerError,

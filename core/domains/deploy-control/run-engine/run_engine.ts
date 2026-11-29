@@ -294,21 +294,15 @@ import {
   type RuntimeInputMaterializer,
 } from "../runtime_input_materializer.ts";
 import { runtimeInputWiringFromResolved } from "../runtime_input_wiring.ts";
-// Shared helpers, constants, and run-engine types stay in the controller module
-// (`../mod.ts`) so the domain's public entry point and external importers are
-// unchanged; this engine imports the ones its moved bodies reference. The
-// resulting `mod.ts <-> run_engine.ts` cycle is runtime-only (every symbol is
-// used inside a method, never at module-evaluation time).
+// The engine uses these controller helpers inside methods, after both modules initialize.
 import {
   assertStateGenerationMatches,
   auditEvent,
   checkApplyExpected,
   defaultProviderMirrorRequiredForProfile,
-  isTerminalStatus,
   jsonRecordFromPublicOutputs,
   mergeJsonVariableDefaults,
   newId,
-  NON_TERMINAL_RUN_STATUSES,
   providerInstallationAuditEvents,
   publicCapsule,
   publicPlanRun,
@@ -316,13 +310,17 @@ import {
   releaseActivationCommands,
   releaseActivationOutputs,
   applyExpectedGuardFromPlanRun,
-  RUN_HEARTBEAT_STALE_MS,
-  RUN_RENEWAL_INTERVAL_MS,
   runEnvironmentFailedRun,
   snapshotModuleSource,
   moduleDispatchFromInputs,
   withRunEnvironmentEvidence,
 } from "../mod.ts";
+import {
+  isTerminalStatus,
+  NON_TERMINAL_RUN_STATUSES,
+  RUN_HEARTBEAT_STALE_MS,
+  RUN_RENEWAL_INTERVAL_MS,
+} from "../run_lifecycle.ts";
 import { executionEvidenceAuthoritiesEqual } from "../runner_profiles.ts";
 
 interface RuntimeSecretRetirementIntent {

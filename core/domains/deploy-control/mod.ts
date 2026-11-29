@@ -192,7 +192,6 @@ import type {
   RunServiceDataRestoreResult,
   RunType,
 } from "takosumi-contract/runs";
-import { IN_FLIGHT_RUN_STATUSES, runIsInFlight } from "takosumi-contract/runs";
 import type {
   CreateRestoreRequest,
   ServiceDataBackupPointer,
@@ -212,7 +211,6 @@ import type {
 } from "./runtime_secret_file_materializer.ts";
 import { projectApplyRun, projectPlanRun } from "./projection_run.ts";
 import {
-  DEFAULT_CAPSULE_LEASE_TTL_MS,
   type CapsuleCoordination,
   type LeaseHandle,
   withCapsuleLease,
@@ -284,6 +282,13 @@ import {
   type ResolvedRunEnvironment,
 } from "./run_env_resolver.ts";
 import { RunVerificationService } from "./run_verification.ts";
+import { RUN_RENEWAL_INTERVAL_MS } from "./run_lifecycle.ts";
+export {
+  isTerminalStatus,
+  NON_TERMINAL_RUN_STATUSES,
+  RUN_HEARTBEAT_STALE_MS,
+  RUN_RENEWAL_INTERVAL_MS,
+} from "./run_lifecycle.ts";
 import {
   PlanResolutionService,
   providerBindingsFromResolved,
@@ -1097,37 +1102,6 @@ export interface OpenTofuRunDispatch {
 }
 
 export type EnqueueRun = (dispatch: OpenTofuRunDispatch) => Promise<void>;
-
-/**
- * Stale-heartbeat takeover window. A run left `running` by a crashed consumer
- * may be retried once its heartbeat is older than this; a fresh `running`
- * heartbeat means a sibling consumer holds the run and the duplicate no-ops.
- */
-export const RUN_HEARTBEAT_STALE_MS = 10 * 60 * 1000;
-
-/**
- * Renewal cadence for a long-running apply/destroy: re-stamp the run heartbeat
- * and renew the lease at a fraction of the tighter of the lease TTL and the
- * heartbeat-stale window, so a sibling never observes the run as crashed while
- * the single blocking runner fetch is in flight. `/3` leaves room for at least
- * two renewals before either deadline elapses.
- */
-export const RUN_RENEWAL_INTERVAL_MS = Math.floor(
-  Math.min(DEFAULT_CAPSULE_LEASE_TTL_MS, RUN_HEARTBEAT_STALE_MS) / 3,
-);
-
-/**
- * The non-terminal run statuses a TERMINAL transition (succeeded / failed /
- * cancelled) is allowed to fire from. A run already in a terminal state is
- * never re-terminalized (the fenced CAS loses and the existing row stands).
- *
- * Derived from the contract's one exhaustive `RUN_PROGRESS_PHASE` map rather
- * than restated: a new `RunStatus` fails to compile until it is classified
- * there, instead of silently becoming a state no terminal transition may fire
- * from.
- */
-export const NON_TERMINAL_RUN_STATUSES: readonly RunStatus[] =
-  IN_FLIGHT_RUN_STATUSES;
 
 export function providersRequiringProviderBindings(
   providers: readonly string[],
@@ -3276,18 +3250,4 @@ export function redactRunApproval(
 
 export function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
-}
-
-/**
- * Whether a run status is settled — the run engine will not dispatch / re-run it.
- * The unified RunStatus has no `blocked`; `waiting_approval` is settled for this
- * purpose (the plan execution finished and is parked awaiting a human approval,
- * so a DLQ retry must NOT re-fail it).
- *
- * The exact complement of {@link NON_TERMINAL_RUN_STATUSES}, and derived from
- * the same map so the two can never disagree about a status one of them has
- * been taught about and the other has not.
- */
-export function isTerminalStatus(status: RunStatus): boolean {
-  return !runIsInFlight(status);
 }
