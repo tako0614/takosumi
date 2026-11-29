@@ -13,9 +13,11 @@ import type {
   Capsule,
   CreateApplyRunRequest,
   OpenTofuOperation,
+  OpenTofuModuleSource,
   PlanRun,
 } from "@takosumi/internal/deploy-control-api";
 import type { InstallContextVariableMapping } from "takosumi-contract/install-configs";
+import type { Source, SourceSnapshot } from "takosumi-contract/sources";
 import { stableJsonDigest } from "../../adapters/source/digest.ts";
 import {
   isRecord,
@@ -286,6 +288,134 @@ export function mergeInstallContextVariables(
   const normalized = normalizeVariables(variables);
   const authoritative = materializeInstallContextVariables(mapping, context);
   return overrideJsonRecord(normalized, authoritative);
+}
+
+/**
+ * Merges service-side variable defaults with explicit Capsule inputs. Explicit
+ * nulls retain an existing default, and object inputs merge recursively.
+ */
+export function mergeJsonVariableDefaults(
+  defaults: Readonly<Record<string, unknown>>,
+  explicit: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, JsonValue>> {
+  return deepMergeRequestedJsonDefaults(
+    mergeJsonVariables(defaults),
+    mergeJsonVariables(explicit),
+  );
+}
+
+function mergeJsonVariables(
+  ...records: readonly Readonly<Record<string, unknown>>[]
+): Readonly<Record<string, JsonValue>> {
+  const out: Record<string, JsonValue> = {};
+  for (const record of records) {
+    for (const [key, value] of Object.entries(record)) {
+      if (!isMergeJsonValue(value)) {
+        throw new OpenTofuControllerError(
+          "invalid_argument",
+          `variableMapping.${key} must be a JSON value`,
+        );
+      }
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function deepMergeRequestedJsonDefaults(
+  defaults: Readonly<Record<string, JsonValue>>,
+  explicit: Readonly<Record<string, JsonValue>>,
+): Readonly<Record<string, JsonValue>> {
+  const out: Record<string, JsonValue> = {};
+  for (const [key, value] of Object.entries(explicit)) {
+    out[key] = requestedJsonValue(defaults[key], value);
+  }
+  return out;
+}
+
+function deepMergeJsonRecords(
+  defaults: Readonly<Record<string, JsonValue>>,
+  explicit: Readonly<Record<string, JsonValue>>,
+): Readonly<Record<string, JsonValue>> {
+  const out: Record<string, JsonValue> = { ...defaults };
+  for (const [key, value] of Object.entries(explicit)) {
+    out[key] = requestedJsonValue(out[key], value);
+  }
+  return out;
+}
+
+function requestedJsonValue(
+  existing: JsonValue | undefined,
+  value: JsonValue,
+): JsonValue {
+  if (value === null && existing !== undefined) return existing;
+  return isMergeJsonObject(existing) && isMergeJsonObject(value)
+    ? deepMergeJsonRecords(existing, value)
+    : value;
+}
+
+function isMergeJsonValue(value: unknown): value is JsonValue {
+  if (value === null) return true;
+  const type = typeof value;
+  if (type === "string" || type === "boolean") return true;
+  if (type === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every(isMergeJsonValue);
+  if (type !== "object") return false;
+  return Object.values(value as Record<string, unknown>).every(isMergeJsonValue);
+}
+
+function isMergeJsonObject(
+  value: JsonValue | undefined,
+): value is Readonly<Record<string, JsonValue>> {
+  return (
+    value !== undefined &&
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value)
+  );
+}
+
+/**
+ * Describes the Git source identity for an env-driven plan, pinned to the
+ * resolved commit. Dispatch restores the actual bytes through `sourceArchive`.
+ * The selected module path is relative to that restored archive, so
+ * `snapshot.path` is metadata only. Normalizing SSH and scp-style URLs to
+ * HTTPS satisfies the descriptor validator. Fetching uses the snapshot archive.
+ */
+export function snapshotModuleSource(
+  source: Source,
+  snapshot: SourceSnapshot,
+  modulePath?: string,
+): OpenTofuModuleSource {
+  const normalizedModulePath = normalizeRelativeModulePath(modulePath);
+  return {
+    kind: "git",
+    url: normalizeGitUrlToHttps(source.url),
+    ...(snapshot.resolvedCommit
+      ? { commit: snapshot.resolvedCommit.toLowerCase() }
+      : {}),
+    ...(normalizedModulePath ? { modulePath: normalizedModulePath } : {}),
+  };
+}
+
+function normalizeRelativeModulePath(
+  path: string | undefined,
+): string | undefined {
+  const value = path?.trim();
+  if (!value || value === ".") return undefined;
+  const normalized = value.replace(/\\/g, "/").replace(/^\.\/+/, "");
+  if (!normalized || normalized === ".") return undefined;
+  return normalized.replace(/\/+$/g, "");
+}
+
+function normalizeGitUrlToHttps(url: string): string {
+  const value = url.trim();
+  if (/^https:\/\//i.test(value)) return value;
+  const sshMatch = /^ssh:\/\/(?:[^@/]+@)?([^/]+)\/(.+)$/i.exec(value);
+  if (sshMatch) return `https://${sshMatch[1]}/${sshMatch[2]}`;
+  const scpMatch = /^(?:[^@/:]+)@([^:/]+):(.+)$/.exec(value);
+  if (scpMatch) return `https://${scpMatch[1]}/${scpMatch[2]}`;
+  return value;
 }
 
 function overrideJsonRecord(

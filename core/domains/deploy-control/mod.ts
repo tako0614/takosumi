@@ -330,6 +330,8 @@ export {
   checkApplyExpected,
 } from "./validation.ts";
 export type { PlanRunInternalContext, RestoreRunLifecycleEvent } from "./run-engine/run_engine.ts";
+export { mergeJsonVariableDefaults, snapshotModuleSource } from "./validation.ts";
+export { moduleDispatchFromInputs } from "./run-engine/run_engine.ts";
 
 export function publicCapsule(capsule: Capsule): PublicCapsule {
   const {
@@ -2735,82 +2737,6 @@ function normalizeCredentialRecipeCatalog(
   );
 }
 
-/**
- * Merges service-side variable defaults with explicit Capsule inputs.
- */
-function mergeJsonVariables(
-  ...records: readonly Readonly<Record<string, unknown>>[]
-): Readonly<Record<string, JsonValue>> {
-  const out: Record<string, JsonValue> = {};
-  for (const record of records) {
-    for (const [key, value] of Object.entries(record)) {
-      if (!isJsonValue(value)) {
-        throw new OpenTofuControllerError(
-          "invalid_argument",
-          `variableMapping.${key} must be a JSON value`,
-        );
-      }
-      out[key] = value;
-    }
-  }
-  return out;
-}
-
-export function mergeJsonVariableDefaults(
-  defaults: Readonly<Record<string, unknown>>,
-  explicit: Readonly<Record<string, unknown>>,
-): Readonly<Record<string, JsonValue>> {
-  return deepMergeRequestedJsonDefaults(
-    mergeJsonVariables(defaults),
-    mergeJsonVariables(explicit),
-  );
-}
-
-function deepMergeRequestedJsonDefaults(
-  defaults: Readonly<Record<string, JsonValue>>,
-  explicit: Readonly<Record<string, JsonValue>>,
-): Readonly<Record<string, JsonValue>> {
-  const out: Record<string, JsonValue> = {};
-  for (const [key, value] of Object.entries(explicit)) {
-    const existing = defaults[key];
-    out[key] = requestedJsonValue(existing, value);
-  }
-  return out;
-}
-
-function deepMergeJsonRecords(
-  defaults: Readonly<Record<string, JsonValue>>,
-  explicit: Readonly<Record<string, JsonValue>>,
-): Readonly<Record<string, JsonValue>> {
-  const out: Record<string, JsonValue> = { ...defaults };
-  for (const [key, value] of Object.entries(explicit)) {
-    const existing = out[key];
-    out[key] = requestedJsonValue(existing, value);
-  }
-  return out;
-}
-
-function requestedJsonValue(
-  existing: JsonValue | undefined,
-  value: JsonValue,
-): JsonValue {
-  if (value === null && existing !== undefined) return existing;
-  return isJsonObject(existing) && isJsonObject(value)
-    ? deepMergeJsonRecords(existing, value)
-    : value;
-}
-
-function isJsonObject(
-  value: JsonValue | undefined,
-): value is Readonly<Record<string, JsonValue>> {
-  return (
-    value !== undefined &&
-    value !== null &&
-    typeof value === "object" &&
-    !Array.isArray(value)
-  );
-}
-
 function isJsonValue(value: unknown): value is JsonValue {
   if (value === null) return true;
   const type = typeof value;
@@ -2819,112 +2745,6 @@ function isJsonValue(value: unknown): value is JsonValue {
   if (Array.isArray(value)) return value.every(isJsonValue);
   if (type !== "object") return false;
   return Object.values(value as Record<string, unknown>).every(isJsonValue);
-}
-
-/**
- * Builds the OpenTofu module source for an env-driven plan from the registered
- * Source + resolved SourceSnapshot (M2). The bytes are restored from the
- * snapshot archive via the `sourceArchive` dispatch field, so this descriptor is
- * identity/metadata only: a `git` source pinned to the resolved commit. The
- * selected module path is already relative to the restored SourceSnapshot
- * archive, so `snapshot.path` is metadata only and must not be used to rewrite
- * that coordinate. SSH / scp-style Source URLs are normalized to their https
- * form so the descriptor satisfies the HTTPS-only git source validation (the
- * real fetch never uses this URL).
- */
-export function snapshotModuleSource(
-  source: Source,
-  snapshot: SourceSnapshot,
-  modulePath?: string,
-): OpenTofuModuleSource {
-  const normalizedModulePath = normalizeRelativeModulePath(modulePath);
-  return {
-    kind: "git",
-    url: normalizeGitUrlToHttps(source.url),
-    ...(snapshot.resolvedCommit
-      ? { commit: snapshot.resolvedCommit.toLowerCase() }
-      : {}),
-    ...(normalizedModulePath
-      ? { modulePath: normalizedModulePath }
-      : {}),
-  };
-}
-
-function normalizeRelativeModulePath(
-  path: string | undefined,
-): string | undefined {
-  const value = path?.trim();
-  if (!value || value === ".") return undefined;
-  const normalized = value.replace(/\\/g, "/").replace(/^\.\/+/, "");
-  if (!normalized || normalized === ".") return undefined;
-  return normalized.replace(/\/+$/g, "");
-}
-
-/**
- * Normalizes a Source URL (https / ssh:// / scp-style `git@host:path`) to an
- * https URL for the OpenTofu module-source descriptor. The Source URL policy
- * already rejected forbidden transports and embedded credentials; this only
- * reshapes ssh/scp into https for the validation seam.
- */
-function normalizeGitUrlToHttps(url: string): string {
-  const value = url.trim();
-  if (/^https:\/\//i.test(value)) return value;
-  const sshMatch = /^ssh:\/\/(?:[^@/]+@)?([^/]+)\/(.+)$/i.exec(value);
-  if (sshMatch) return `https://${sshMatch[1]}/${sshMatch[2]}`;
-  const scpMatch = /^(?:[^@/:]+)@([^:/]+):(.+)$/.exec(value);
-  if (scpMatch) return `https://${scpMatch[1]}/${scpMatch[2]}`;
-  return value;
-}
-
-/**
- * Reads module dispatch fields off the persisted plan-run-inputs sidecar.
- * Defensive copies are not needed because the
- * store hands back its own records and the runner job only reads.
- */
-export function moduleDispatchFromInputs(
-  inputs:
-    | {
-        readonly generatedRoot?: DispatchGeneratedRoot;
-        readonly operatorModule?: RunModuleDispatch["operatorModule"];
-        readonly workspaceOutputAllowlist?: InstallConfig["outputAllowlist"];
-        readonly outputAllowlist?: InstallConfig["outputAllowlist"];
-        readonly sourceBuild?: InstallConfig["sourceBuild"];
-        readonly lifecycleActions?: InstallConfig["lifecycleActions"];
-        readonly stateAdoption?: DispatchStateAdoption;
-        readonly priorState?: DispatchPriorState;
-        readonly runtimeInputs?: readonly DispatchRuntimeInputs[];
-        readonly privateRunFileSlots?: InstallConfig["privateRunFiles"];
-      }
-    | undefined,
-): RunModuleDispatch {
-  if (!inputs) return {};
-  return {
-    ...(inputs.generatedRoot ? { generatedRoot: inputs.generatedRoot } : {}),
-    ...(inputs.operatorModule
-      ? {
-          operatorModule: inputs.operatorModule,
-          legacySourcelessDestroyRecovery: true as const,
-        }
-      : {}),
-    ...(inputs.workspaceOutputAllowlist
-      ? { workspaceOutputAllowlist: inputs.workspaceOutputAllowlist }
-      : {}),
-    ...(inputs.outputAllowlist
-      ? { outputAllowlist: inputs.outputAllowlist }
-      : {}),
-    ...(inputs.sourceBuild ? { sourceBuild: inputs.sourceBuild } : {}),
-    ...(inputs.lifecycleActions
-      ? { lifecycleActions: inputs.lifecycleActions }
-      : {}),
-    ...(inputs.stateAdoption ? { stateAdoption: inputs.stateAdoption } : {}),
-    ...(inputs.priorState ? { priorState: inputs.priorState } : {}),
-    ...(inputs.runtimeInputs && inputs.runtimeInputs.length > 0
-      ? { runtimeInputs: inputs.runtimeInputs }
-      : {}),
-    ...(inputs.privateRunFileSlots && inputs.privateRunFileSlots.length > 0
-      ? { privateRunFileSlots: inputs.privateRunFileSlots }
-      : {}),
-  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
