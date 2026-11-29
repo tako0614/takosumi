@@ -1905,7 +1905,7 @@ export async function createTakosumiService(
     updateWorkspaceBillingSettings: (workspaceId, input) =>
       opentofuController.updateWorkspaceBillingSettings(workspaceId, input),
     backups: backupsService,
-    getSourceSnapshot: (id) => opentofuController.getSourceSnapshot(id),
+    getSourceSnapshot: (id) => sourcesService.getSourceSnapshot(id),
     readSourceSnapshotFiles: (id, fileOptions) =>
       opentofuController.readSourceSnapshotFiles(id, fileOptions),
     resolveStableSourceTag: (url) =>
@@ -2152,40 +2152,40 @@ export async function createTakosumiService(
     dispatchQueuedRun: (dispatch, control) =>
       opentofuController.dispatchQueuedRun(dispatch, control),
     createSource: (request, expectedWorkspaceManagementAuthority) =>
-      opentofuController.createSource(
+      sourcesService.createSource(
         request,
         expectedWorkspaceManagementAuthority,
       ),
-    ensureOwnedSource: (request, authority) => opentofuController.ensureOwnedSource(request, authority),
+    ensureOwnedSource: (request, authority) => sourcesService.ensureOwnedSource(request, authority),
     retireOwnedSource: (sourceId, reason) => sourcesService.retireOwnedSource(sourceId, reason),
     listSources: (workspaceId, params) =>
       sourcesService.listSources(workspaceId, params),
     getSource: (id) => sourcesService.getSource(id),
-    patchSource: (id, patch) => opentofuController.patchSource(id, patch),
-    rotateSourceHookSecret: (id, actorId) => opentofuController.rotateSourceHookSecret(id, actorId),
-    deleteSource: (id, actorId, authority) => opentofuController.deleteSource(id, actorId, authority),
+    patchSource: (id, patch) => sourcesService.patchSource(id, patch),
+    rotateSourceHookSecret: (id, actorId) => sourcesService.rotateSourceHookSecret(id, actorId),
+    deleteSource: (id, actorId, authority) => sourcesService.deleteSource(id, actorId, authority),
     createSourceSync: (sourceId, opts, expectedWorkspaceManagementAuthority, actorAccountId) =>
-      opentofuController.createSourceSync(
+      sourcesService.createSync(
         sourceId,
         opts ?? {},
         expectedWorkspaceManagementAuthority,
         actorAccountId,
       ),
-    convergeOwnedSourceLane: (sourceId) => opentofuController.convergeOwnedSourceLane(sourceId),
+    convergeOwnedSourceLane: (sourceId) => sourcesService.convergeOwnedSourceLane(sourceId),
     createSourceReconciliationSyncs: (sourceId, options) =>
-      opentofuController.createSourceReconciliationSyncs(sourceId, options),
-    createSourceCompatibilityCheck: (sourceId, request, context) =>
-      opentofuController.createSourceCompatibilityCheck(
+      sourcesService.createReconciliationSyncs(sourceId, options),
+    createSourceCompatibilityCheck: (sourceId, request = {}, context = { kind: "fresh" }) =>
+      sourcesService.createCompatibilityCheck(
         sourceId,
         request,
         context,
       ),
     getCompatibilityReport: (reportId) =>
-      opentofuController.getCompatibilityReport(reportId),
+      sourcesService.getCompatibilityReport(reportId),
     listCredentialRecipes: () => opentofuController.listCredentialRecipes(),
     listSourceSnapshots: (sourceId) =>
-      opentofuController.listSourceSnapshots(sourceId),
-    getSourceSyncRun: (id) => opentofuController.getSourceSyncRun(id),
+      sourcesService.listSnapshots(sourceId),
+    getSourceSyncRun: (id) => sourcesService.getSyncRun(id),
     createRestoreRun: (workspaceId, backupId, request, context) =>
       opentofuController.createRestoreRun(
         workspaceId,
@@ -2194,7 +2194,7 @@ export async function createTakosumiService(
         context,
       ),
     verifySourceHookSecret: (sourceId, presentedSecret) =>
-      opentofuController.verifySourceHookSecret(sourceId, presentedSecret),
+      sourcesService.verifyHookSecret(sourceId, presentedSecret),
   };
   return { app, context, role, operations };
 }
