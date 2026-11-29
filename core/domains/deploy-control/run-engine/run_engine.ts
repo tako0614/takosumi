@@ -1,4 +1,4 @@
-import { convergeOwnedSourceLane } from "../../sources/owned-lane.ts";
+import { convergeOwnedSourceLane } from "../owned_source_lane.ts";
 import { readCommittedApplyReceiptCommand, readCommittedApplyReceiptProbeCommand } from "../committed_apply_receipt.ts";
 /**
  * Run / Capsule-lifecycle orchestration engine (P3 god-file split).

@@ -1,8 +1,8 @@
 import type { Capsule } from "takosumi-contract/capsules";
-import type { OpenTofuControlStore, StoredSource } from "../deploy-control/store.ts";
-import { getCapsuleAdoptedSourceSnapshot } from "../deploy-control/capsule_source_revision.ts";
-import { OpenTofuControllerError } from "../deploy-control/errors.ts";
-import { MAX_SOURCE_RECONCILIATION_CAPSULES } from "../deploy-control/source_sync_settlement.ts";
+import type { OpenTofuControlStore, StoredSource } from "./store.ts";
+import { getCapsuleAdoptedSourceSnapshot } from "./capsule_source_revision.ts";
+import { OpenTofuControllerError } from "./errors.ts";
+import { MAX_SOURCE_RECONCILIATION_CAPSULES } from "./source_sync_settlement.ts";
 
 /** Converge from applied provenance, fencing both the Source and its owner. */
 export async function convergeOwnedSourceLane(

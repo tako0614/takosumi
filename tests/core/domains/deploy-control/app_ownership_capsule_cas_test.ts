@@ -4,7 +4,7 @@ import type { Capsule } from "takosumi-contract/capsules";
 import type { Run } from "takosumi-contract/runs";
 import { stableJsonDigest } from "../../../../core/adapters/source/digest.ts";
 import { postgresStorageMigrationStatements } from "../../../../core/adapters/storage/migrations.ts";
-import { convergeOwnedSourceLane } from "../../../../core/domains/sources/owned-lane.ts";
+import { convergeOwnedSourceLane } from "../../../../core/domains/deploy-control/owned_source_lane.ts";
 import {
   VERIFIED_RECOVERY_ARTIFACT_FORMAT,
   stateVersionIdForRecoveryRun,
