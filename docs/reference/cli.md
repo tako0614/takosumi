@@ -145,13 +145,14 @@ failed/cancelled/expiredのRunも新Planで盲目的に再実行せず、保存R
 
 ## 削除予約の状態を読む
 
-`apps uninstall <app-id> --yes` は選んだ接続先へ一回だけ予約を要求します。通信が途切れたり、リダイレクトや対象アプリの予約を確認できない応答が返ったりした場合は、同じ接続先・アプリ・Accounts IDで `--status` を実行し、予約状況を読み取ってください。読取りには対象アプリを閲覧できるAccounts PATの `read` が必要です。
+`apps uninstall <app-id> --yes` は選んだ接続先へ一回だけ予約を要求します。通信断、リダイレクト、HTTP 408・429・5xx、対象アプリの予約を確認できない応答の場合は、同じ接続先・アプリ・Accounts IDで `--status` を実行してください。読取りには対象アプリを閲覧できるAccounts PATの `read` が必要です。
 
 ```bash
 takosumi apps uninstall cap_example --status --url https://takosumi.example.com --json
 ```
 
 `--status` は一回のGETで、アプリ状態と保存されている予約のID・段階・要求時刻・削除予定時刻を表示します。`uninstall: null` は読取り時点に予約が見えていない状態です。途中で切れた要求の結果は引き続き不明です。
+両方のコマンドは応答本文を含めて最大120秒待ちます。`--timeout-ms <1..120000>` で待ち時間を短くできます。期限を迎えると CLI の待機は終わり、受理済みの予約は残ります。読取りが途切れた場合は、同じ `--status` コマンドをもう一度実行します。
 
 削除が停止している予約は `uninstall.blocked: true` と表示します。`uninstall.authorizationRejected: true` は予約時の権限を確認できなかったことを示します。アプリの管理画面で予約を確認し、段階が `scheduled` で取り消せる場合は、現在の権限で予約し直してください。
 

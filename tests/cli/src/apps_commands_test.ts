@@ -529,6 +529,105 @@ test("apps uninstall calls the app-scoped uninstall route and returns the saved 
   }
 });
 
+const uninstallFixtureArgs = [
+  "apps", "uninstall", "cap_owned", "--json", "--url", "https://takosumi.example.test", "--token", "account-pat",
+];
+
+test.each([
+  { mode: "--status", method: "GET", path: "/api/v1/capsules/cap_owned", status: 200 },
+  { mode: "--yes", method: "POST", path: "/api/v1/capsules/cap_owned/uninstall", status: 202 },
+])("apps uninstall $mode bounds an unfinished successful body", async ({ mode, method, path, status }) => {
+  const originalFetch = globalThis.fetch;
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const requests: Request[] = [];
+  const payload = JSON.stringify(scheduledUninstallResponse);
+  const encoder = new TextEncoder();
+  let bodyController!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      bodyController = controller;
+      controller.enqueue(encoder.encode(payload.slice(0, 12)));
+    },
+  });
+  globalThis.fetch = (async (input, init) => {
+    requests.push(new Request(input, init));
+    return new Response(body, { status });
+  }) as typeof fetch;
+  const command = main([...uninstallFixtureArgs, mode, "--timeout-ms", "100"], {
+    stdout: line => stdout.push(line), stderr: line => stderr.push(line),
+  });
+  let guard: ReturnType<typeof setTimeout> | undefined;
+  let result: number | "fixture guard";
+  try {
+    result = await Promise.race([command, new Promise<"fixture guard">(resolve => {
+      guard = setTimeout(() => resolve("fixture guard"), 500);
+    })]);
+  } finally {
+    clearTimeout(guard);
+    bodyController.enqueue(encoder.encode(payload.slice(12)));
+    bodyController.close();
+    await command;
+    await Bun.sleep(0);
+    globalThis.fetch = originalFetch;
+  }
+  expect(result).toBe(1);
+  expect(requests.map(request => [request.method, new URL(request.url).pathname])).toEqual([[method, path]]);
+  expect(requests[0]?.signal.aborted).toBe(true);
+  expect(stdout).toEqual([]);
+  expect(stderr.join("\n")).toContain("apps uninstall <app-id> --status");
+  expect(stderr.join("\n")).not.toContain("--yes");
+});
+
+test.each([
+  [401, false], [403, false], [404, false], [409, false],
+  [408, true], [429, true], [503, true],
+] as const)("apps uninstall distinguishes HTTP %i with an unreadable body", async (status, retryStatus) => {
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = (async (input, init) => {
+    const request = new Request(input, init);
+    requests.push(`${request.method} ${new URL(request.url).pathname}`);
+    return new Response(new ReadableStream({
+      start(controller) { controller.error(new Error("fixture private body failure")); },
+    }), { status });
+  }) as typeof fetch;
+  try {
+    for (const mode of ["--yes", "--status"]) {
+      const stdout: string[] = [];
+      const stderr: string[] = [];
+      expect(await main([...uninstallFixtureArgs, mode], {
+        stdout: line => stdout.push(line), stderr: line => stderr.push(line),
+      })).toBe(1);
+      expect(stdout).toEqual([]);
+      expect(stderr[0]).toBe(`HTTP ${status}`);
+      if (retryStatus) expect(stderr[1]).toContain("apps uninstall <app-id> --status");
+      else expect(stderr).toHaveLength(1);
+    }
+    expect(requests).toEqual(["POST /api/v1/capsules/cap_owned/uninstall", "GET /api/v1/capsules/cap_owned"]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("apps uninstall rejects an invalid observation timeout before dispatch", async () => {
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = (async () => {
+    requests++;
+    return Response.json(scheduledUninstallResponse);
+  }) as typeof fetch;
+  try {
+    for (const flags of [["--yes", "--timeout-ms=0"], ["--status", "--timeout-ms"],
+      ["--status", "--timeout-ms=120001"]]) {
+      const stderr: string[] = [];
+      expect(await main([...uninstallFixtureArgs, ...flags], {
+        ...quietIo, stderr: line => stderr.push(line),
+      })).toBe(2);
+      expect(stderr[0]).toContain("--timeout-ms");
+    }
+    expect(requests).toBe(0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test.each([
   { mode: "--status", method: "GET", path: "/api/v1/capsules/cap_owned" },
   { mode: "--yes", method: "POST", path: "/api/v1/capsules/cap_owned/uninstall" },
