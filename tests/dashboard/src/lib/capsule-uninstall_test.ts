@@ -213,6 +213,10 @@ test("uninstall readback separates current reservations from exact cancellation 
   const cancelled: Cap = { ...active, uninstall: { ...record, revision: 2, phase: "cancelled", cancelledAt: "2026-11-18T00:01:00Z" } };
   const restored: View = { ...view, state: "installed", uninstall: { mode: "scheduled", impact: { usedBy: [] } } };
   expect(observeUninstallReadback("schedule", active, pending, view)).toBe("reservation");
+  for (const [id, expected] of [[record.id, "reservation"], ["other", "unverified"]] as const) {
+    const projected: View = { ...view, uninstall: { ...view.uninstall, scheduled: { ...view.uninstall.scheduled!, id } } };
+    expect(observeUninstallReadback("schedule", active, pending, projected)).toBe(expected);
+  }
   // Seeing the same pre-existing reservation never proves our new request was accepted.
   expect(observeUninstallReadback("schedule", pending, pending, view)).toBe("unverified");
   expect(observeUninstallReadback("cancel", pending, cancelled, restored)).toBe("cancelled");

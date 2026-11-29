@@ -178,6 +178,7 @@ const IN_PROGRESS_STATES = new Set<CapsuleAppView["state"]>([
   "updating",
   "uninstalling",
 ]);
+const UNINSTALL_READ_TIMEOUT_MS = 5_000;
 
 /** True only for a genuine "this app does not exist" answer. */
 function isCapsuleNotFound(error: unknown): boolean {
@@ -376,7 +377,7 @@ export default function AppManagePage(props: {
   );
 
   // --- history: the app's own Runs, page by page --------------------------------
-  const [historyFirst, { refetch: refetchHistory }] = createResource<CapsuleRunPage, string, { readonly isCurrent: () => boolean }>(
+  const [historyFirst, { refetch: refetchHistory }] = createResource<CapsuleRunPage, string, { readonly signal?: AbortSignal; readonly isCurrent: () => boolean; readonly withDeadline?: boolean }>(
     () => versionsVisited() ? capsuleId() : null,
     (id, { refetching }) => listCapsuleRuns(id, {
       limit: APP_HISTORY_PAGE_SIZE, types: APP_HISTORY_RUN_TYPES,
@@ -1273,7 +1274,9 @@ export default function AppManagePage(props: {
     try {
       const result = await Promise.race([
         reads,
-        new Promise<undefined>((resolve) => { timer = setTimeout(() => { controller.abort(); resolve(undefined); }, 5_000); }),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => { controller.abort(); resolve(undefined); }, UNINSTALL_READ_TIMEOUT_MS);
+        }),
       ]);
       if (!ownsUninstall(operation) || !result) return "unverified" as const;
       const [context, view] = result;
@@ -1290,13 +1293,12 @@ export default function AppManagePage(props: {
     if (observed === "removed") {
       setUninstallRecovery(undefined);
       leaveRemovedApp();
-    } else if (observed === "cancelled") {
+    } else if (observed === "cancelled" || observed === "reservation") {
+      // Show the current reservation as fact without attributing it to this request.
       setUninstallRecovery(undefined);
       setUninstallError(undefined);
     } else {
-      setUninstallRecovery(operation);
-      // A newly observed reservation is displayed as fact, not attributed to our lost response.
-      setUninstallError(observed === "reservation" ? undefined : operation.message);
+      setUninstallError(operation.message);
     }
   };
   const retryUninstallRead = async () => {
@@ -1345,7 +1347,7 @@ export default function AppManagePage(props: {
         leaveRemovedApp();
         return;
       }
-      if (await rereadUninstall(operation) === "removed" && ownsUninstall(operation)) leaveRemovedApp();
+      await recoverUninstall(operation);
     } catch (cause) {
       if (!ownsUninstall(operation)) return;
       if (cause instanceof ControlApiError && cause.status >= 400 && cause.status < 500) {
@@ -1375,8 +1377,12 @@ export default function AppManagePage(props: {
       }
       await cancelCapsuleUninstall(inst.id, uninstallId, scope);
       if (!scope.isCurrent()) return;
-      clearCaches();
-      await Promise.allSettled([refetchContext(scope), refetchApp(scope), refetchHistory(scope)]);
+      await recoverUninstall(operation);
+      if (scope.isCurrent()) {
+        // The current app and reservation determine the outcome. History can refresh separately.
+        void Promise.resolve(refetchHistory({ ...scope, signal: AbortSignal.timeout(UNINSTALL_READ_TIMEOUT_MS), withDeadline: true }))
+          .catch(() => undefined);
+      }
     } catch (cause) {
       if (!scope.isCurrent()) return;
       if (cause instanceof ControlApiError && cause.status >= 400 && cause.status < 500) {

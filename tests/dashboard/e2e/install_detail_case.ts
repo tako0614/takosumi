@@ -2281,6 +2281,65 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       await expect(header.getByRole("link", { name: "Store", exact: true })).toHaveAttribute("href", "/new");
       await expect(header.getByRole("link", { name: "Install again", exact: true })).toHaveCount(0);
     });
+    test("an acknowledged uninstall offers a read-only refresh when its app read is unavailable", async ({ page }) => {
+      const f = await detailFixture(page, base); f.finish();
+      await page.clock.setFixedTime(new Date(now));
+      let unavailable = true;
+      await page.route(`**/api/v1/capsules/${capId}/app`, (route) => {
+        if (!unavailable || f.capsule().uninstall?.phase !== "scheduled") return route.fallback();
+        return route.fulfill({ status: 503, json: { error: "fixture_read_unavailable" } });
+      });
+      await page.goto(`/apps/${capId}`);
+      const section = await openUninstall(page);
+      await section.getByRole("button", { name: "Uninstall", exact: true }).click();
+      const receipt = page.waitForResponse((response) => response.request().method() === "DELETE" &&
+        new URL(response.url()).pathname === `/api/v1/capsules/${capId}`);
+      await page.getByRole("dialog").getByRole("button", { name: "Uninstall", exact: true }).click();
+      expect((await receipt).ok()).toBe(true);
+      const recovery = page.getByTestId("app-uninstall-recovery");
+      await expect(recovery).toBeVisible();
+
+      unavailable = false;
+      await recovery.getByRole("button", { name: "Refresh", exact: true }).click();
+      await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-state", "uninstall_scheduled");
+      await expect(recovery).toHaveCount(0);
+      expect(f.mutations).toEqual([`DELETE /api/v1/capsules/${capId}`]);
+    });
+    test("an acknowledged cancellation restores app actions while a history refresh is pending", async ({ page }) => {
+      const f = await detailFixture(page, base); f.finish();
+      await page.clock.setFixedTime(new Date(now));
+      let heldHistory: Route | undefined;
+      await page.route(`**/api/v1/capsules/${capId}/runs?*`, (route) => {
+        if (f.capsule().uninstall?.phase !== "cancelled") return route.fallback();
+        heldHistory = route;
+      });
+      await page.goto(`/apps/${capId}`);
+      const section = await openUninstall(page);
+      await section.getByRole("button", { name: "Uninstall", exact: true }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Uninstall", exact: true }).click();
+      await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-state", "uninstall_scheduled");
+      await page.getByTestId("app-section-back").click();
+      const history = page.getByTestId("app-management").locator('[data-app-section-link="history"]');
+      const firstHistory = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === `/api/v1/capsules/${capId}/runs`);
+      await history.click();
+      expect((await firstHistory).ok()).toBe(true);
+      await page.getByTestId("app-section-back").click();
+
+      const receipt = page.waitForResponse((response) => response.request().method() === "POST" &&
+        new URL(response.url()).pathname === cancelUninstallPath);
+      await page.getByTestId("app-header").getByRole("button", { name: "Cancel uninstall", exact: true }).click();
+      expect((await receipt).ok()).toBe(true);
+      try {
+        await expect.poll(() => heldHistory !== undefined).toBe(true);
+        await expect(page.getByRole("link", { name: "Open", exact: true })).toBeVisible();
+        const restoredSection = await openUninstall(page);
+        await expect(restoredSection.getByRole("button", { name: "Uninstall", exact: true })).toBeEnabled();
+        expect(f.mutations).toEqual([`DELETE /api/v1/capsules/${capId}`, `POST ${cancelUninstallPath}`]);
+      } finally {
+        await heldHistory?.abort("failed").catch(() => undefined);
+      }
+    });
     test("a changed reservation identity requests a refresh before sending a cancellation", async ({ page }) => {
       const f = await detailFixture(page, base); f.finish();
       await page.clock.setFixedTime(new Date(now));
@@ -2297,6 +2356,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       await section.getByRole("button", { name: "Uninstall", exact: true }).click();
       await page.getByRole("dialog").getByRole("button", { name: "Uninstall", exact: true }).click();
       await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-state", "uninstall_scheduled");
+      await expect(page.getByTestId("app-uninstall-recovery")).toBeVisible();
       await page.getByTestId("app-section-back").click();
       const reread = page.waitForResponse((response) => response.request().method() === "GET" &&
         new URL(response.url()).pathname === `/api/v1/capsules/${capId}/app`);
@@ -2312,8 +2372,10 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       const replacement = PORTABLE_CAPSULES.ws_beta[0];
       await page.addInitScript((path) => {
         const fetch = window.fetch.bind(window);
-        window.fetch = async (...args) => {
-          const response = await fetch(...args);
+        window.fetch = async (input, init) => {
+          const url = new URL(input instanceof Request ? input.url : input, location.href);
+          // Simulate a transport that can deliver a late response after local abort.
+          const response = await fetch(input, url.pathname === path ? { ...init, signal: null } : init);
           if (response.status === 401 && new URL(response.url).pathname === path) {
             requestAnimationFrame(() => requestAnimationFrame(() => {
               document.documentElement.dataset.cancelReadSettled = "true";
