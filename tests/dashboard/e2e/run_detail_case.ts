@@ -746,7 +746,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
       await expect(deploy).toHaveCount(0);
       expect(reads).toEqual([null, "older"]);
       retried = true;
-      await summary.getByRole("button", { name: "Retry", exact: true }).click();
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
       const consumedRun = page.getByRole("link", { name: "View execution", exact: true });
       if (consumed) await expect(consumedRun).toHaveAttribute("href", `/runs/${apply.id}`);
       else await expect(deploy).toBeEnabled();
