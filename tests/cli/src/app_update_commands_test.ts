@@ -203,6 +203,60 @@ const currentDestroyView = {
   progress: { revisionPreparing: false, review: { runId: destroyPlan.id, runType: "destroy_plan" } },
 };
 
+test.each([
+  ["exact Plan", reviewDestroyArgs, "destroy-plan"],
+  ["current review", currentReviewArgs, "current-review"],
+] as const)("an interrupted %s read can recover without a new Destroy Plan", async (_, args, retryFlag) => {
+  const appPath = "/api/v1/capsules/cap_owned/app";
+  const runPath = `/api/v1/runs/${destroyPlan.id}`;
+  const current = retryFlag === "current-review";
+  const reads = current ? [appPath, runPath, appPath] : [runPath];
+  const interrupted = await invoke([...args], request => {
+    const path = new URL(request.url).pathname;
+    return current && path === appPath
+      ? Response.json({ app: currentDestroyView })
+      : Response.json({ error: { code: "unavailable" } }, { status: 503 });
+  });
+  expect(interrupted.code).toBe(1);
+  expect(interrupted.result).toMatchObject({
+    status: "unconfirmed", appId: destroyPlan.capsuleId, code: "unavailable",
+    recovery: expect.stringContaining(`--${retryFlag}`),
+  });
+  expect(interrupted.result.planRunId).toBe(current ? undefined : destroyPlan.id);
+  expect(interrupted.result.reviewUrl).toBeUndefined();
+  expect(interrupted.calls.map(request => [request.method, new URL(request.url).pathname]))
+    .toEqual(reads.slice(0, current ? 2 : 1).map(path => ["GET", path]));
+
+  const recovered = await invoke([...args], request => new URL(request.url).pathname === appPath
+    ? Response.json({ app: currentDestroyView }) : Response.json({ run: destroyPlan }));
+  expect(recovered.code).toBe(0);
+  expect(recovered.result).toMatchObject({
+    status: "review_required", planRunId: destroyPlan.id, reviewUrl: `${origin}/runs/${destroyPlan.id}`,
+  });
+  expect(recovered.calls.map(request => [request.method, new URL(request.url).pathname]))
+    .toEqual(reads.map(path => ["GET", path]));
+});
+
+test.each([
+  [200, "unconfirmed", "request_not_confirmed"],
+  [403, "refused", "http_403"],
+  [404, "refused", "http_404"],
+  [429, "unconfirmed", "http_429"],
+] as const)(
+  "saved Destroy review preserves the HTTP %i status when its response body stops",
+  async (status, expected, code) => {
+    const result = await invoke(reviewDestroyArgs, () => new Response(
+      new ReadableStream({ pull(controller) { controller.error(new TypeError("body read interrupted")); } }),
+      { status },
+    ));
+    expect(result.code).toBe(1);
+    expect(result.result).toMatchObject({ status: expected, code, planRunId: destroyPlan.id });
+    expect(result.result.recovery === undefined).toBe(expected === "refused");
+    expect(result.result.reviewUrl).toBeUndefined();
+    expect(result.calls.map(request => request.method)).toEqual(["GET"]);
+  },
+);
+
 test("current uninstall review follows the app projection and rereads that exact Plan", async () => {
   const appRead = "/api/v1/capsules/cap_owned/app";
   const planRead = `/api/v1/runs/${destroyPlan.id}`;

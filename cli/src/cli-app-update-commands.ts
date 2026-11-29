@@ -492,7 +492,9 @@ export async function runAppRollback(args: string[], io: CliIo): Promise<number>
   }
 }
 
-async function readDestroyReviewPointer(request: Client, appPath: string, appId: string) {
+type ReadClient = (path: string) => Promise<unknown>;
+
+async function readDestroyReviewPointer(request: ReadClient, appPath: string, appId: string) {
   const body = await request(`${appPath}/app`);
   const app = isRecord(body) ? body.app : undefined;
   if (!isRecord(app) || app.kind !== CAPSULE_APP_VIEW_KIND ||
@@ -549,7 +551,7 @@ function destroyReviewAdvanced(before: string, after: string): boolean {
 }
 
 async function readManualDestroyPlan(
-  request: Client, appPath: string, appId: string,
+  request: ReadClient, appPath: string, appId: string,
   selected: Awaited<ReturnType<typeof readDestroyReviewPointer>>,
 ): Promise<PublicRun> {
   let needsSourceSnapshot = false;
@@ -586,7 +588,7 @@ async function readManualDestroyPlan(
 }
 
 /** Find the current manual Destroy Plan, then recheck both the Run and app. */
-async function currentDestroyReview(request: Client, appId: string): Promise<PublicRun> {
+async function currentDestroyReview(request: ReadClient, appId: string): Promise<PublicRun> {
   const appPath = `/api/v1/capsules/${encodeURIComponent(appId)}`;
   let selected = await readDestroyReviewPointer(request, appPath, appId);
   for (;;) {
@@ -609,6 +611,8 @@ export async function runAppRecoverUninstall(args: string[], io: CliIo): Promise
   let options: CliOptions = {};
   let appId: string | undefined;
   let planRunId: string | undefined;
+  let savedReadMode: "current" | "exact" | undefined;
+  let savedReadStatus: number | undefined;
   let submitted = false;
   try {
     const parsed = argumentsFor(args, "recover-uninstall");
@@ -628,12 +632,20 @@ export async function runAppRecoverUninstall(args: string[], io: CliIo): Promise
       ? connectionReplacements(options.connections)
       : undefined;
     options = selectTarget(options);
+    savedReadMode = useCurrentReview ? "current" : existingPlanId !== undefined ? "exact" : undefined;
     const plan = await within(parsed.wait, async signal => {
       signal.throwIfAborted();
-      const request = client(options, signal);
-      if (useCurrentReview) return await currentDestroyReview(request, selectedApp);
+      const request = client(options, signal, savedReadMode === undefined ? undefined : status => {
+        savedReadStatus = status;
+      });
+      const read = (path: string) => {
+        // Each step of current-review must classify its own response.
+        savedReadStatus = undefined;
+        return request(path);
+      };
+      if (useCurrentReview) return await currentDestroyReview(read, selectedApp);
       if (existingPlanId !== undefined) {
-        return runFrom(await request(`/api/v1/runs/${encodeURIComponent(existingPlanId)}`), selectedApp, existingPlanId);
+        return runFrom(await read(`/api/v1/runs/${encodeURIComponent(existingPlanId)}`), selectedApp, existingPlanId);
       }
       submitted = true;
       return runFrom(await request(
@@ -658,15 +670,29 @@ export async function runAppRecoverUninstall(args: string[], io: CliIo): Promise
   } catch (error) {
     // The store may commit the Plan after the server's save deadline expires.
     const saveTimeout = planSaveTimeoutDetails(error);
-    const refused = !submitted || !saveTimeout &&
-      error instanceof DeployControlApiError && error.status >= 400 && error.status < 500;
+    const httpStatus = error instanceof DeployControlApiError ? error.status : savedReadStatus;
+    const refused = savedReadMode === undefined
+      ? !submitted || !saveTimeout && error instanceof DeployControlApiError && error.status >= 400 && error.status < 500
+      : !interruptedSavedPlanRead(error, httpStatus);
     const candidateId = saveTimeout?.reservedPlanRunId;
     const reservedPlanRunId = submitted && bounded(candidateId, 256) &&
       /^plan_[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(candidateId) ? candidateId : undefined;
-    const recovery = reservedPlanRunId
+    let recovery = reservedPlanRunId
       ? `Use apps recover-uninstall with the same app and --destroy-plan ${reservedPlanRunId} to read it. If the Plan is not found, the save is still unconfirmed.`
       : "Use apps recover-uninstall with the same app and --current-review to inspect its current Destroy Plan, or check the app's Run history before requesting another.";
-    write(io, options, { status: refused ? "refused" : "unconfirmed", appId, planRunId, reservedPlanRunId, code: errorCode(error),
+    if (savedReadMode === "current") {
+      recovery = isJapaneseCli()
+        ? "同じ接続先・本人・アプリで apps recover-uninstall --current-review を実行して確認し直してください。"
+        : "Use apps recover-uninstall --current-review with the same server, Accounts identity, and app to read the current review again.";
+    } else if (savedReadMode === "exact") {
+      recovery = isJapaneseCli()
+        ? "同じ接続先・本人・アプリで、返された planRunId を --destroy-plan に渡して読み直してください。"
+        : "Use --destroy-plan with the returned planRunId and the same server, Accounts identity, and app.";
+    }
+    const code = !(error instanceof DeployControlApiError) && httpStatus !== undefined && httpStatus >= 400
+      ? `http_${httpStatus}`
+      : errorCode(error);
+    write(io, options, { status: refused ? "refused" : "unconfirmed", appId, planRunId, reservedPlanRunId, code,
       connectionRecoveryFailure: submitted ? destroyConnectionRecoveryFailure(error) : undefined,
       recovery: refused ? undefined : recovery });
     return error instanceof Refusal && ARGUMENT_REFUSALS.has(error.code) ? 2 : 1;

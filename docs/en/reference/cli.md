@@ -205,6 +205,7 @@ takosumi apps recover-uninstall cap_example --destroy-plan destroy_plan_example 
 ```
 
 Both review commands require the `read` scope. `--destroy-plan` reads a specific Plan.
+If the read is temporarily interrupted and returns `unconfirmed`, retry with the same server, account, and app. Pass `--current-review` again or pass the original Plan ID to `--destroy-plan`. These reads never create a Plan, approve it, or execute it.
 
 Execute the exact plan in a separate command after reviewing it.
 
