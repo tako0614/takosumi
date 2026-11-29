@@ -633,6 +633,11 @@ interface DestroyProviderPlanSelection {
   readonly destroyReceiptBindingProof?: DestroyReceiptBindingProof;
 }
 
+interface DestroySourceLineage {
+  readonly appliedModulePath?: string;
+  readonly destroySnapshotId?: string;
+}
+
 interface PreparedPlanRun {
   readonly planRun: PlanRun;
   readonly profile: RunnerProfile;
@@ -3240,32 +3245,10 @@ export class RunEngine {
         ...(lifecycleActions ? { lifecycleActions } : {}),
       });
     }
-    // A stateful destroy must be reconstructed from the exact PlanRun that
-    // produced the current StateVersion. CompatibilityReport rows are
-    // admission evidence for create/update only; they are not teardown
-    // authority and may be unreadable legacy storage.
-    const appliedState =
-      destroy && capsule.currentStateGeneration > 0
-        ? await planCreationStage(
-            "current_state_plan_load",
-            this.#currentStatePlanProvenance(capsule),
-          )
-        : undefined;
+    const appliedState = destroy
+      ? await this.#loadDestroyAppliedState(capsule)
+      : undefined;
     const appliedPlan = appliedState?.plan;
-    if (destroy && capsule.currentStateGeneration > 0 && !appliedPlan) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        `capsule ${capsule.id} current StateVersion has no applied PlanRun provenance`,
-        { reason: "destroy_provenance_missing" },
-      );
-    }
-    if (destroy && appliedPlan && !appliedPlan.sourceSnapshotId) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        `capsule ${capsule.id} current StateVersion applied PlanRun has no SourceSnapshot provenance`,
-        { reason: "destroy_source_snapshot_missing" },
-      );
-    }
     const rollbackTarget = internal.origin?.kind === "rollback" ? internal.origin : undefined;
     const rollbackState = rollbackTarget
       ? await this.#rollbackStatePlan(capsule, rollbackTarget.stateVersionId, internal.sourceSnapshotId)
@@ -3320,70 +3303,17 @@ export class RunEngine {
       );
     }
     const source: Source = stored;
-    const appliedSourceSnapshot =
-      destroy && appliedPlan?.sourceSnapshotId
-        ? await planCreationStage(
-            "current_state_source_snapshot_load",
-            this.#requireSourceSnapshotForSource(
-              stored.id,
-              appliedPlan.sourceSnapshotId,
-            ),
-          )
-        : undefined;
-    const appliedModulePath =
-      destroy && appliedPlan && appliedSourceSnapshot
-        ? this.#assertAppliedPlanSource({
-            operation: "destroy",
-            capsule,
-            source,
-            snapshot: appliedSourceSnapshot,
-            planRun: appliedPlan,
-          })
-        : undefined;
-    if (destroy && internal.sourceSnapshotId) {
-      if (!capsule.currentStateVersionId) {
-        throw new OpenTofuControllerError(
-          "failed_precondition",
-          "destroy recovery requires an applied Capsule StateVersion",
-        );
-      }
-      if (source.status !== "active") {
-        throw new OpenTofuControllerError(
-          "failed_precondition",
-          "destroy recovery requires an active Source",
-        );
-      }
-      const recoverySnapshot = await planCreationStage(
-        "source_snapshot_recovery_pin",
-        this.#requireSourceSnapshotForSource(
-          stored.id,
-          internal.sourceSnapshotId,
-        ),
-      );
-      const latest = await planCreationStage(
-        "source_snapshot_recovery_latest",
-        this.#resolveLatestSnapshot(
-          stored.id,
-          stored.defaultRef,
-          stored.defaultPath,
-        ),
-      );
-      if (
-        recoverySnapshot.ref !== stored.defaultRef ||
-        recoverySnapshot.path !== stored.defaultPath ||
-        latest?.id !== recoverySnapshot.id
-      ) {
-        throw new OpenTofuControllerError(
-          "failed_precondition",
-          "destroy recovery SourceSnapshot must be the latest snapshot for the Source current ref and path",
-        );
-      }
-    }
+    const destroySourceLineage = destroy
+      ? await this.#selectDestroySourceLineage({
+          capsule,
+          appliedPlan,
+          source,
+          recoverySnapshotId: internal.sourceSnapshotId,
+        })
+      : undefined;
     // The rollback-plan path pins a specific SourceSnapshot from a prior
     // StateVersion; otherwise resolve the registered Source's latest snapshot.
-    const destroySnapshotId = destroy
-      ? appliedPlan?.sourceSnapshotId
-      : undefined;
+    const destroySnapshotId = destroySourceLineage?.destroySnapshotId;
     const acceptedRepositoryInstallUx =
       installConfig.installExperience?.repositoryInstallUx?.status ===
         "accepted" &&
@@ -3499,7 +3429,7 @@ export class RunEngine {
         : "create";
     const modulePath = rollbackState
       ? this.#assertAppliedPlanSource({ operation: "rollback", capsule, source, snapshot, planRun: rollbackState.plan })
-      : destroy && appliedPlan ? appliedModulePath : installConfig.modulePath;
+      : destroy && appliedPlan ? destroySourceLineage?.appliedModulePath : installConfig.modulePath;
     const compatibilityReportFromHint =
       !destroy && Boolean(internal.compatibilityReportId);
     const compatibilityReport = destroy
@@ -3626,6 +3556,109 @@ export class RunEngine {
       trackRecoverySave ? () => reservedPlanRunId : undefined,
     );
     return await this.#dispatchPreparedPlanRun(prepared);
+  }
+
+  /** Read teardown lineage before rollback or provider recovery preparation. */
+  async #loadDestroyAppliedState(
+    capsule: Capsule,
+  ): Promise<{ readonly plan: PlanRun; readonly producer: StateVersion } | undefined> {
+    // A stateful destroy must be reconstructed from the exact PlanRun that
+    // produced the current StateVersion. CompatibilityReport rows are
+    // admission evidence for create/update only; they are not teardown
+    // authority and may be unreadable legacy storage.
+    const appliedState = capsule.currentStateGeneration > 0
+      ? await planCreationStage(
+          "current_state_plan_load",
+          this.#currentStatePlanProvenance(capsule),
+        )
+      : undefined;
+    const appliedPlan = appliedState?.plan;
+    if (capsule.currentStateGeneration > 0 && !appliedPlan) {
+      throw new OpenTofuControllerError(
+        "failed_precondition",
+        `capsule ${capsule.id} current StateVersion has no applied PlanRun provenance`,
+        { reason: "destroy_provenance_missing" },
+      );
+    }
+    if (appliedPlan && !appliedPlan.sourceSnapshotId) {
+      throw new OpenTofuControllerError(
+        "failed_precondition",
+        `capsule ${capsule.id} current StateVersion applied PlanRun has no SourceSnapshot provenance`,
+        { reason: "destroy_source_snapshot_missing" },
+      );
+    }
+    return appliedState;
+  }
+
+  /** Validate the applied snapshot and any explicit destroy recovery pin. */
+  async #selectDestroySourceLineage(input: {
+    readonly capsule: Capsule;
+    readonly appliedPlan: PlanRun | undefined;
+    readonly source: Source;
+    readonly recoverySnapshotId?: string;
+  }): Promise<DestroySourceLineage> {
+    const { capsule, appliedPlan, source, recoverySnapshotId } = input;
+    const appliedSourceSnapshot = appliedPlan?.sourceSnapshotId
+      ? await planCreationStage(
+          "current_state_source_snapshot_load",
+          this.#requireSourceSnapshotForSource(
+            source.id,
+            appliedPlan.sourceSnapshotId,
+          ),
+        )
+      : undefined;
+    const appliedModulePath = appliedPlan && appliedSourceSnapshot
+      ? this.#assertAppliedPlanSource({
+          operation: "destroy",
+          capsule,
+          source,
+          snapshot: appliedSourceSnapshot,
+          planRun: appliedPlan,
+        })
+      : undefined;
+    if (recoverySnapshotId) {
+      if (!capsule.currentStateVersionId) {
+        throw new OpenTofuControllerError(
+          "failed_precondition",
+          "destroy recovery requires an applied Capsule StateVersion",
+        );
+      }
+      if (source.status !== "active") {
+        throw new OpenTofuControllerError(
+          "failed_precondition",
+          "destroy recovery requires an active Source",
+        );
+      }
+      const recoverySnapshot = await planCreationStage(
+        "source_snapshot_recovery_pin",
+        this.#requireSourceSnapshotForSource(
+          source.id,
+          recoverySnapshotId,
+        ),
+      );
+      const latest = await planCreationStage(
+        "source_snapshot_recovery_latest",
+        this.#resolveLatestSnapshot(
+          source.id,
+          source.defaultRef,
+          source.defaultPath,
+        ),
+      );
+      if (
+        recoverySnapshot.ref !== source.defaultRef ||
+        recoverySnapshot.path !== source.defaultPath ||
+        latest?.id !== recoverySnapshot.id
+      ) {
+        throw new OpenTofuControllerError(
+          "failed_precondition",
+          "destroy recovery SourceSnapshot must be the latest snapshot for the Source current ref and path",
+        );
+      }
+    }
+    return {
+      appliedModulePath,
+      destroySnapshotId: appliedPlan?.sourceSnapshotId,
+    };
   }
 
   /** Select exact applied provider evidence and optional manual Destroy recovery. */
