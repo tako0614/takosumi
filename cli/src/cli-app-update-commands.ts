@@ -201,6 +201,14 @@ function errorCode(error: unknown): string {
   return "request_not_confirmed";
 }
 
+function interruptedSavedPlanRead(error: unknown, httpStatus: number | undefined): boolean {
+  if (httpStatus !== undefined && httpStatus >= 400) {
+    return httpStatus === 408 || httpStatus === 429 || httpStatus >= 500;
+  }
+  return error instanceof TypeError ||
+    (error instanceof Refusal && error.code === "observation_timeout");
+}
+
 function failedPreconditionDetails(error: unknown) {
   if (!(error instanceof DeployControlApiError) || error.status !== 409 ||
     error.code !== "failed_precondition" || !isRecord(error.body) || !isRecord(error.body.error)) return undefined;
@@ -233,6 +241,8 @@ export async function runAppUpdate(args: string[], io: CliIo): Promise<number> {
   let revisionPlanId: string | undefined;
   let ref: string | undefined;
   let key: string | undefined;
+  let savedReadOnly = false;
+  let savedReadStatus: number | undefined;
   let createAttempted = false;
   let coordinatorReturned = false;
   try {
@@ -250,12 +260,20 @@ export async function runAppUpdate(args: string[], io: CliIo): Promise<number> {
       throw new Refusal("exact_ref_and_idempotency_key_required");
     }
     options = selectTarget(options);
+    revisionPlanId = savedRevisionId;
+    savedReadOnly = savedRevisionId !== undefined;
     const requestedRef = ref; const retainedKey = key; const selectedApp = appId;
     const plan = await within(parsed.wait, async signal => {
       const request = client(options, signal);
+      const savedRequest = client(options, signal, status => { savedReadStatus = status; });
+      const read = (path: string) => {
+        if (!savedReadOnly) return request(path);
+        savedReadStatus = undefined;
+        return savedRequest(path);
+      };
       let current: unknown;
       if (savedRevisionId !== undefined) {
-        current = await request(`/api/v1/revision-plans/${encodeURIComponent(savedRevisionId)}`);
+        current = await read(`/api/v1/revision-plans/${encodeURIComponent(savedRevisionId)}`);
       } else {
         createAttempted = true;
         current = await request(`/api/v1/capsules/${encodeURIComponent(selectedApp)}/revision-plans`, "POST", { ref: requestedRef }, retainedKey);
@@ -278,7 +296,7 @@ export async function runAppUpdate(args: string[], io: CliIo): Promise<number> {
         revisionPlanId = rp.id;
         coordinatorReturned = true;
         if (current.nextAction === "review_run" && bounded(rp.planRunId, 256)) {
-          const plan = revisionRun(runFrom(await request(`/api/v1/runs/${encodeURIComponent(rp.planRunId)}`), selectedApp, rp.planRunId), requestedRef);
+          const plan = revisionRun(runFrom(await read(`/api/v1/runs/${encodeURIComponent(rp.planRunId)}`), selectedApp, rp.planRunId), requestedRef);
           if (plan.workspaceId !== rp.workspaceId || plan.baseStateGeneration !== rp.revision.base.capsuleStateGeneration ||
             !bounded(rp.sourceSnapshotId, 256) || plan.sourceSnapshotId !== rp.sourceSnapshotId ||
             (rp.revision.base.capsuleStateVersionId !== undefined && plan.applyExpected?.currentStateVersionId !== rp.revision.base.capsuleStateVersionId)) throw new Refusal("revision_plan_evidence_mismatch");
@@ -293,6 +311,7 @@ export async function runAppUpdate(args: string[], io: CliIo): Promise<number> {
         if (step > 0) await pause(delay, signal);
         const path = `/api/v1/revision-plans/${encodeURIComponent(revisionPlanId)}`;
         try {
+          savedReadOnly = false;
           current = await request(`${path}/reconcile`, "POST");
         } catch (error) {
           signal.throwIfAborted();
@@ -314,12 +333,22 @@ export async function runAppUpdate(args: string[], io: CliIo): Promise<number> {
     write(io, options, { status: "review_required", appId, revisionPlanId, planRunId: plan.id, reviewUrl: runUrl(options, plan.id), plan: review(plan) });
     return 0;
   } catch (error) {
-    const refused = !coordinatorReturned &&
-      (!createAttempted || error instanceof DeployControlApiError && error.status >= 400 && error.status < 500);
-    write(io, options, { status: refused ? "refused" : "unconfirmed", appId, revisionPlanId, ref, code: errorCode(error),
-      recovery: revisionPlanId || options.revisionPlan !== undefined
-        ? "Retry the same app/ref and coordinator ID with --revision-plan."
-        : "Retry only the same app/ref/idempotency key and Accounts identity; no approval or Apply was requested." });
+    const httpStatus = error instanceof DeployControlApiError ? error.status : savedReadStatus;
+    const refused = savedReadOnly
+      ? !interruptedSavedPlanRead(error, httpStatus)
+      : !coordinatorReturned && (!createAttempted ||
+        error instanceof DeployControlApiError && error.status >= 400 && error.status < 500);
+    const code = savedReadOnly && !(error instanceof DeployControlApiError) && httpStatus !== undefined && httpStatus >= 400
+      ? `http_${httpStatus}`
+      : errorCode(error);
+    let recovery = "Retry only the same app/ref/idempotency key and Accounts identity; no approval or Apply was requested.";
+    if (revisionPlanId !== undefined) {
+      recovery = "Use --revision-plan with the returned revisionPlanId and the same URL, Accounts identity, app, and ref.";
+    } else if (options.revisionPlan !== undefined) {
+      recovery = "Retry the same app/ref and coordinator ID with --revision-plan.";
+    }
+    write(io, options, { status: refused ? "refused" : "unconfirmed", appId, revisionPlanId, ref, code,
+      recovery: savedReadOnly && refused ? undefined : recovery });
     return error instanceof Refusal && ARGUMENT_REFUSALS.has(error.code) ? 2 : 1;
   }
 }
@@ -440,11 +469,7 @@ export async function runAppRollback(args: string[], io: CliIo): Promise<number>
     // A save deadline may expire before the store durably accepts this Plan.
     const httpStatus = error instanceof DeployControlApiError ? error.status : savedReadStatus;
     // A refusal already received in the headers survives an interrupted body.
-    const definitiveReadRefusal = httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500 &&
-      httpStatus !== 408 && httpStatus !== 429;
-    const savedReadInterrupted = !submitted && planRunId !== undefined && !definitiveReadRefusal &&
-      (httpStatus === 408 || httpStatus === 429 || (httpStatus !== undefined && httpStatus >= 500) ||
-        error instanceof TypeError || (error instanceof Refusal && error.code === "observation_timeout"));
+    const savedReadInterrupted = !submitted && planRunId !== undefined && interruptedSavedPlanRead(error, httpStatus);
     const refused = !savedReadInterrupted &&
       (!submitted || (!planRunId && !planSaveTimeoutDetails(error) &&
         httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500));
