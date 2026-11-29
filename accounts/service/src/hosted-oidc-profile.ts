@@ -1,5 +1,6 @@
 import type { OidcClientRegistration } from "./mod.ts";
 import type { AccountsStore, AuthorizationCodeRecord, HostedOidcGrantRecord, TokenRecord } from "./store.ts";
+import type { HostedGrantAuthoritySnapshot } from "./identity-state.ts";
 import { base64UrlEncodeBytes, sha256Text } from "./encoding.ts";
 
 export const HOSTED_OIDC_SCOPES = ["openid", "email", "profile", "offline_access"] as const;
@@ -46,6 +47,8 @@ export async function hostedGrantIsActive(input: {
   client: { profile?: "shared-account"; enabled?: boolean; clientId: string; allowedScopes?: readonly string[] };
   now?: number;
   issuer?: string;
+  /** An owner read for the same token and grant, including a negative snapshot. */
+  authoritySnapshot?: HostedGrantAuthoritySnapshot | null;
 }): Promise<boolean> {
   const { record, client, store } = input;
   const now = input.now ?? Date.now();
@@ -68,11 +71,11 @@ export async function hostedGrantIsActive(input: {
     grant.issuer === record.issuer && grant.clientId === client.clientId && grant.subject === record.subject &&
     grant.issuerSessionId === record.issuerSessionId && grant.authTime === record.authTime &&
     scopes.every((scope) => grant.scope.split(/\s+/u).includes(scope));
-  if (store.findHostedGrantAuthority) {
-    const snapshot = await store.findHostedGrantAuthority({
+  if (input.authoritySnapshot !== undefined || store.findHostedGrantAuthority) {
+    const snapshot = input.authoritySnapshot !== undefined ? input.authoritySnapshot : await store.findHostedGrantAuthority?.({
       sid: record.sid, subject: record.takosumiSubject, issuerSessionId: record.issuerSessionId, clientId: client.clientId,
     });
-    return snapshot !== undefined && snapshot.authenticationGeneration === generation && matchesGrant(snapshot.grant);
+    return !!snapshot && snapshot.authenticationGeneration === generation && matchesGrant(snapshot.grant);
   }
   if (!store.findHostedOidcGrant || !store.isHostedOidcSessionRevoked) return false;
   if (await store.isHostedOidcSessionRevoked(record.issuerSessionId)) return false;

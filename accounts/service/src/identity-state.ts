@@ -448,6 +448,11 @@ export interface HostedIdentityStore {
   findHostedGrantAuthority?(
     input: HostedGrantAuthorityInput,
   ): Promise<HostedGrantAuthoritySnapshot | undefined>;
+  /** Read the exact access token and its requested grant authority in one storage snapshot. */
+  findHostedGrantAuthorityWithAccessToken?(
+    input: HostedGrantAuthorityInput,
+    token: string,
+  ): Promise<{ record: TokenRecord; authority: HostedGrantAuthoritySnapshot | undefined } | undefined>;
   pruneConnectionOAuthAttempts?(input: ConnectionOAuthAttemptSweepInput): ConnectionOAuthAttemptSweepResult | Promise<ConnectionOAuthAttemptSweepResult>;
   createConnectionOAuthAttempt?(record: ConnectionOAuthAttemptRecord): boolean | Promise<boolean>;
   consumeConnectionOAuthAttempt?(id: string, browserBindingHash: string, now: number):

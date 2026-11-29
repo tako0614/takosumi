@@ -250,6 +250,30 @@ const FIND_HOSTED_GRANT_AUTHORITY_SQL = `
     AND NOT EXISTS (SELECT 1 FROM ${d1AccountsTableNames.documents}
       WHERE bucket = 'hosted_oidc_revoked_clients' AND key = ?4)`;
 
+interface HostedGrantAuthorityRow {
+  readonly grant_document: string | null;
+  readonly generation_document: string | null;
+}
+
+const FIND_HOSTED_GRANT_WITH_ACCESS_TOKEN_SQL = `
+  WITH grant_authority AS (${FIND_HOSTED_GRANT_AUTHORITY_SQL})
+  SELECT access_token.document AS access_document, grant_authority.*
+  FROM ${d1AccountsTableNames.documents} AS access_token
+  LEFT JOIN grant_authority ON TRUE
+  WHERE access_token.bucket = 'access_tokens' AND access_token.key = ?5`;
+
+function decodeHostedGrantAuthority(row: HostedGrantAuthorityRow): HostedGrantAuthoritySnapshot | undefined {
+  if (row.grant_document === null) return undefined;
+  const grant = JSON.parse(row.grant_document) as HostedOidcGrantRecord | null;
+  const generation = row.generation_document === null
+    ? null
+    : JSON.parse(row.generation_document) as { generation?: number } | null;
+  // Decode in TypeScript so a stored JSON boolean is never a generation 0/1.
+  const authenticationGeneration = generation?.generation ?? 0;
+  if (!grant || !Number.isSafeInteger(authenticationGeneration) || authenticationGeneration < 0) return undefined;
+  return { grant, authenticationGeneration };
+}
+
 const PERSONAL_ACCESS_TOKEN_INVENTORY_PAGE_SQL = `with
   subject_tokens as (
     select idx.sort_key as created_at,
@@ -702,16 +726,18 @@ export class D1AccountsStore implements AccountsStore {
     await this.initialize();
     const row = await this.#db.prepare(FIND_HOSTED_GRANT_AUTHORITY_SQL)
       .bind(input.sid, input.subject, input.issuerSessionId, input.clientId)
-      .first<{ grant_document: string; generation_document: string | null }>();
+      .first<HostedGrantAuthorityRow>();
+    return row ? decodeHostedGrantAuthority(row) : undefined;
+  }
+
+  async findHostedGrantAuthorityWithAccessToken(input: HostedGrantAuthorityInput, token: string) {
+    await this.initialize();
+    const row = await this.#db.prepare(FIND_HOSTED_GRANT_WITH_ACCESS_TOKEN_SQL)
+      .bind(input.sid, input.subject, input.issuerSessionId, input.clientId, await hashSecret(token))
+      .first<HostedGrantAuthorityRow & { access_document: string }>();
     if (!row) return undefined;
-    const grant = JSON.parse(row.grant_document) as HostedOidcGrantRecord | null;
-    const generation = row.generation_document === null
-      ? null
-      : JSON.parse(row.generation_document) as { generation?: number } | null;
-    // Decode in TypeScript so a stored JSON boolean is never a generation 0/1.
-    const authenticationGeneration = generation?.generation ?? 0;
-    if (!grant || !Number.isSafeInteger(authenticationGeneration) || authenticationGeneration < 0) return undefined;
-    return { grant, authenticationGeneration };
+    const record = JSON.parse(row.access_document) as TokenRecord | null;
+    return record ? { record, authority: decodeHostedGrantAuthority(row) } : undefined;
   }
   findHostedOidcGrantForSession(input: {issuerSessionId: string; clientId: string; subject: TakosumiSubject}): Promise<HostedOidcGrantRecord | undefined> { return this.#hosted.findHostedOidcGrantForSession(input); }
   findHostedOidcGrantForCode(authorizationCodeHash: string): Promise<HostedOidcGrantRecord | undefined> { return this.#hosted.findHostedOidcGrantForCode(authorizationCodeHash); }

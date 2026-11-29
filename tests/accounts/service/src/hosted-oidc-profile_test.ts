@@ -666,7 +666,17 @@ test("D1 billing entry reuses each fresh grant check for canonical subject verif
   const body = await entry.json();
   expect(body).toEqual({ ...scope, displayName: workspace.displayName });
   expect(grantChecks()).toBe(6);
+  expect(reads).toHaveLength(8);
+
+  const findCombined = store.findHostedGrantAuthorityWithAccessToken;
+  store.findHostedGrantAuthorityWithAccessToken = undefined as never;
+  reads.length = 0;
+  const fallback = await f.request(`${path}?projection=entry-v1`, grant.access_token);
+  expect(fallback.status).toBe(200);
+  expect(await fallback.json()).toEqual(body);
+  expect(grantChecks()).toBe(6);
   expect(reads).toHaveLength(13);
+  store.findHostedGrantAuthorityWithAccessToken = findCombined;
 
   reads.length = 0;
   const standard = await f.request(path, grant.access_token);
@@ -697,6 +707,7 @@ test("D1 billing entry reuses each fresh grant check for canonical subject verif
 for (const [boundary, change] of [
   ["binding lookup", "grant revocation"], ["final membership", "grant revocation"],
   ["final membership", "client revocation"], ["final membership", "merge fence"],
+  ["final membership", "access token removed"],
 ] as const) {
   test(`D1 billing entry refuses ${change} during ${boundary}`, async () => {
     const db = new SqliteFakeD1();
@@ -733,9 +744,11 @@ for (const [boundary, change] of [
         // Check the client fence itself, without changing the grant fixture.
         await db.prepare("INSERT INTO takosumi_accounts_documents (bucket, key, document, updated_at) VALUES (?, ?, ?, ?)")
           .bind("hosted_oidc_revoked_clients", "hosted", "null", Date.now()).run();
-      } else {
+      } else if (change === "merge fence") {
         await db.prepare("INSERT INTO takosumi_accounts_documents (bucket, key, document, updated_at) VALUES (?, ?, ?, ?)")
           .bind("identity_merge_locks", subject, JSON.stringify({ operationId: "fixture_pending_merge" }), Date.now()).run();
+      } else {
+        await store.deleteToken(grant.access_token);
       }
     } finally {
       f.billingRelease();
@@ -834,12 +847,21 @@ test("workerd + native D1 completes hosted HTTP flow and refresh race with hashe
     const grant=await exchanged.json() as {access_token:string;refresh_token:string;id_token:string};expect(claims(grant.id_token)).toMatchObject({iss:issuer,sub:"tsub_workerd_shared",aud:"hosted",nonce:"workerd-nonce"});
     const active=await runtime.dispatchFetch(`${issuer}/oauth/introspect`,{method:"POST",headers,body:new URLSearchParams({token:grant.access_token}).toString()});
     expect(await active.json()).toMatchObject({active:true,sub:"tsub_workerd_shared"});
+    const db = await runtime.getD1Database("ACCOUNTS_TEST_DB");
+    const nativeStore = new D1AccountsStore(db as unknown as D1Database);
+    const access = (await nativeStore.findAccessToken(grant.access_token))!;
+    const grantKey = { sid: access.sid!, subject: access.takosumiSubject!,
+      issuerSessionId: access.issuerSessionId!, clientId: access.clientId };
+    const snapshot = await nativeStore.findHostedGrantAuthorityWithAccessToken(grantKey, grant.access_token);
+    expect(snapshot?.record).toEqual(access);
+    expect(snapshot?.authority).toEqual(await nativeStore.findHostedGrantAuthority(grantKey));
+    expect(snapshot?.authority?.grant.sid).toBe(grantKey.sid);
     const refresh=()=>runtime.dispatchFetch(`${issuer}/oauth/token`,{method:"POST",headers,body:new URLSearchParams({grant_type:"refresh_token",refresh_token:grant.refresh_token}).toString()});
     const race=await Promise.all([refresh(),refresh()]);expect(race.filter((r)=>r.status===200).length).toBeLessThanOrEqual(1);expect(race.some((r)=>r.status===400)).toBe(true);
     for(const result of race) if(result.status===200) {
       const next=await result.json() as {access_token:string};const active=await runtime.dispatchFetch(`${issuer}/oauth/introspect`,{method:"POST",headers,body:new URLSearchParams({token:next.access_token}).toString()});expect(await active.json()).toEqual({active:false});
     }
-    const db=await runtime.getD1Database("ACCOUNTS_TEST_DB");const rows=await db.prepare("SELECT key,document FROM takosumi_accounts_documents").all();const persisted=JSON.stringify(rows.results);
+    const rows=await db.prepare("SELECT key,document FROM takosumi_accounts_documents").all();const persisted=JSON.stringify(rows.results);
     expect(persisted).not.toContain(grant.access_token);expect(persisted).not.toContain(grant.refresh_token);expect(persisted).not.toContain(code);expect(persisted).not.toContain(cookie.slice(cookie.indexOf("=")+1));
     expect(rows.results.filter((row)=>{const doc=JSON.parse(String(row.document));return doc.sid && doc.revokedAt !== undefined;}).length).toBeGreaterThanOrEqual(1);
   } finally {await runtime.dispose();}
