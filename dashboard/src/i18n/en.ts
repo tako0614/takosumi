@@ -173,6 +173,7 @@ export const en: Record<keyof typeof ja, string> = {
   "installStore.sourceUrl": "Git URL",
   "installStore.sourceRef": "Version (optional)",
   "installStore.sourceAuth": "Git connection",
+  "installStore.sourceConnectionsLoadFailed": "Couldn't load Git connections.",
   "installStore.publicSource": "Public repository",
   "installStore.connectionSettings": "Choose public connection settings",
   "installStore.standardUrl": "Standard URL",

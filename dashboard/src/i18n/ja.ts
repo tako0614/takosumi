@@ -183,6 +183,7 @@ export const ja = {
   "installStore.sourceUrl": "Git URL",
   "installStore.sourceRef": "バージョン（省略可）",
   "installStore.sourceAuth": "Git接続",
+  "installStore.sourceConnectionsLoadFailed": "Git接続を読み込めませんでした。",
   "installStore.publicSource": "公開リポジトリ",
   "installStore.connectionSettings": "接続の設定候補を選ぶ",
   "installStore.standardUrl": "標準URL",
