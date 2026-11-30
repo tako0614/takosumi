@@ -8,7 +8,7 @@
  */
 
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
-import type { D1Database, D1Result } from "./d1-store.ts";
+import type { D1Database, D1Result } from "./d1-binding-types.ts";
 import { base64UrlEncodeBytes } from "./encoding.ts";
 
 /** At most this many pushers per account. */
