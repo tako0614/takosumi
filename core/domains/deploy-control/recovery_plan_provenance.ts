@@ -1,10 +1,17 @@
 /** Read-only lineage for a state-only recovery; no commit or artifact authority. */
-import type { PlanRun } from "@takosumi/internal/deploy-control-api";
+import type { ApplyRun, PlanRun } from "@takosumi/internal/deploy-control-api";
 import type { Capsule } from "takosumi-contract/capsules";
+import type { Run } from "takosumi-contract/runs";
 import type { SourceSnapshot } from "takosumi-contract/sources";
 import type { StateVersion } from "takosumi-contract/state-versions";
 import { stableJsonDigest } from "../../adapters/source/digest.ts";
-import type { OpenTofuControlStore } from "./store.ts";
+
+export type RecoveryPlanProvenanceReader = {
+  getStateRecoveryRun(id: string): Promise<Run | undefined>;
+  getApplyRun(id: string): Promise<ApplyRun | undefined>;
+  getPlanRun(id: string): Promise<PlanRun | undefined>;
+  getSourceSnapshot(id: string): Promise<SourceSnapshot | undefined>;
+};
 
 /** Stable canonical identity shared by the recovery writer and state readers. */
 export async function stateVersionIdForRecoveryRun(runId: string): Promise<string> {
@@ -13,7 +20,7 @@ export async function stateVersionIdForRecoveryRun(runId: string): Promise<strin
 }
 /** Resolve a recovered StateVersion only through its exact failed Apply + pinned Plan. */
 export async function recoveryPlanForStateVersion(
-  reader: Pick<OpenTofuControlStore, "getStateRecoveryRun" | "getApplyRun" | "getPlanRun" | "getSourceSnapshot">,
+  reader: RecoveryPlanProvenanceReader,
   capsule: Capsule,
   state: StateVersion,
 ): Promise<PlanRun | undefined> {
