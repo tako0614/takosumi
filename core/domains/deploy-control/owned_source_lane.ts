@@ -4,7 +4,7 @@ import { getCapsuleAdoptedSourceSnapshot, type CapsuleSourceRevisionReader } fro
 import { OpenTofuControllerError } from "./errors.ts";
 import { MAX_SOURCE_RECONCILIATION_CAPSULES } from "./source_sync_settlement.ts";
 
-type OwnedSourceLaneStore = CapsuleSourceRevisionReader & {
+export type OwnedSourceLaneStore = CapsuleSourceRevisionReader & {
   getCapsule(id: string): Promise<Capsule | undefined>;
   listCapsulesForSource(workspaceId: string, sourceId: string): Promise<readonly Capsule[]>;
   writeSourceConfiguration(input: SourceConfigurationWriteInput): Promise<SourceConfigurationWriteResult>;

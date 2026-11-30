@@ -1,4 +1,4 @@
-import { convergeOwnedSourceLane } from "./owned_source_lane.ts";
+import { convergeOwnedSourceLane, type OwnedSourceLaneStore } from "./owned_source_lane.ts";
 import { log } from "../../shared/log.ts";
 /**
  * Operator-only, state-only recovery of one failed initial Capsule create.
@@ -16,7 +16,9 @@ import type { SourceSnapshot } from "takosumi-contract/sources";
 import type { StateVersion } from "takosumi-contract/state-versions";
 import type { ActivityEvent } from "takosumi-contract/activity";
 import { stableJsonDigest, stableStringify } from "../../adapters/source/digest.ts";
-import type { OpenTofuControlStore, StoredRunRecord, StoredSource, WorkspaceManagementAuthority } from "./store.ts";
+import type { StoredSource } from "../sources/stored_source.ts";
+import type { WorkspaceManagement, WorkspaceManagementAuthority } from "../workspaces/management_admission.ts";
+import type { StoredRunRecord } from "./stored_run_record.ts";
 import { OpenTofuControllerError } from "./errors.ts";
 import {
   recoveryPlanForStateVersion,
@@ -243,9 +245,17 @@ export async function assertRecoveryCommitCandidate(input: CommitRecoveredStateI
   }
 }
 
+type OperatorStateRecoveryStore = OwnedSourceLaneStore & {
+  getInstallConfig(id: string): Promise<InstallConfig | undefined>;
+  getWorkspaceManagement(workspaceId: string): Promise<WorkspaceManagement | undefined>;
+  getCapsuleExecutionAuthorityEpoch(capsuleId: string): Promise<number | undefined>;
+  getActivityEvent(id: string): Promise<ActivityEvent | undefined>;
+  commitRecoveredState(input: CommitRecoveredStateInput): Promise<CommitRecoveredStateResult>;
+};
+
 /** No route calls this: the operator must compose a verified artifact port first. */
 export async function recoverFailedInitialCreateState(input: {
-  readonly store: OpenTofuControlStore;
+  readonly store: OperatorStateRecoveryStore;
   readonly verifier: RecoveryArtifactVerifier;
   readonly artifactHandle: string;
   readonly failedApplyRunId: string;
