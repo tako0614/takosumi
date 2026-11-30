@@ -32,7 +32,10 @@ import {
   MERGE_EMAIL_TRIM_CODE_POINTS,
   upstreamIdentityKey,
 } from "./identity-state.ts";
-import type { TakosumiAccountRecord, UpstreamIdentityRecord } from "./store.ts";
+import type {
+  TakosumiAccountRecord,
+  UpstreamIdentityRecord,
+} from "./account-identity-records.ts";
 
 const table = "takosumi_accounts_documents";
 // Compare semantic JSON including every leaf and container path. SQLite json()

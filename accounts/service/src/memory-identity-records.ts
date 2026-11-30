@@ -22,8 +22,9 @@ import {
 import type {
   AccountSessionRecord,
   TakosumiAccountRecord,
+  TokenRecord,
   UpstreamIdentityRecord,
-} from "./store.ts";
+} from "./account-identity-records.ts";
 import type {
   IdentityOperationReceiptRecord,
   IdentityMergeMutation,
@@ -95,7 +96,7 @@ export class MemoryIdentityRecordRepository
     readonly identities: Map<string, UpstreamIdentityRecord>,
     readonly revoke: (subjects: readonly string[], now: number) => void,
     /** This reads the actual private token map synchronously at final commit. */
-    readonly findCurrentAccessToken?: (accessToken: string) => import("./store.ts").TokenRecord | undefined,
+    readonly findCurrentAccessToken?: (accessToken: string) => TokenRecord | undefined,
   ) {}
   private assertReferences(record: unknown, bucket: string): void {
     const r = record as Record<string, unknown>;

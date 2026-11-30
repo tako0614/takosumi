@@ -1,10 +1,12 @@
 import type {
-  AccountSessionRecord,
   AccountsBearerCredentialCandidates,
   PersonalAccessTokenRecord,
+} from "../store.ts";
+import type {
+  AccountSessionRecord,
   TakosumiAccountRecord,
   TokenRecord,
-} from "../store.ts";
+} from "../account-identity-records.ts";
 import { hashSessionId } from "../session-hash-salt.ts";
 import { isPreGenerationPostgresSchema } from "../account-authentication-generation.ts";
 import {

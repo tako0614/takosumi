@@ -8,7 +8,7 @@ import { boolean, pgSchema, text, timestamp } from "drizzle-orm/pg-core";
 import type {
   TakosumiAccountRecord,
   UpstreamIdentityRecord,
-} from "../store.ts";
+} from "../account-identity-records.ts";
 import {
   accountFromRow,
   type AccountRow,

@@ -13,7 +13,11 @@ import type {
   CredentialUnlinkMutation,
   UnlinkOperationProofContext,
 } from "./identity-unlink-state.ts";
-import type { TakosumiAccountRecord, UpstreamIdentityRecord, TokenRecord } from "./store.ts";
+import type {
+  TakosumiAccountRecord,
+  TokenRecord,
+  UpstreamIdentityRecord,
+} from "./account-identity-records.ts";
 import type {
   FinancialIdentityChallenge,
   FinancialSourceRegistration,

@@ -12,9 +12,7 @@ import type { IdentityOperationReceiptRecord, AccountEmailProofRecord, HostedOid
 import { PostgresIdentityRecordRepository } from "./postgres/identity-records.ts";
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
 import type {
-  AccountSessionRecord,
   AccountsStore,
-  AuthorizationCodeRecord,
   OidcClientRecord,
   PasskeyCredentialRecord,
   PersonalAccessTokenInventoryPage,
@@ -22,10 +20,14 @@ import type {
   PersonalAccessTokenRecord,
   PersonalAccessTokenAppAttenuation,
   PrivacyRequestRecord,
+} from "./store.ts";
+import type {
+  AccountSessionRecord,
+  AuthorizationCodeRecord,
   TakosumiAccountRecord,
   TokenRecord,
   UpstreamIdentityRecord,
-} from "./store.ts";
+} from "./account-identity-records.ts";
 import type {
   RefreshChainRetentionPageInput,
   RefreshChainRetentionPageResult,

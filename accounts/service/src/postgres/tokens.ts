@@ -8,11 +8,11 @@ import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import { bigint, pgSchema, text, timestamp } from "drizzle-orm/pg-core";
+import type { PersonalAccessTokenInventoryPage } from "../store.ts";
 import type {
   AuthorizationCodeRecord,
-  PersonalAccessTokenInventoryPage,
   TokenRecord,
-} from "../store.ts";
+} from "../account-identity-records.ts";
 import {
   assertPersonalAccessTokenAppAttenuation,
   assertPersonalAccessTokenInventoryPageInput,
