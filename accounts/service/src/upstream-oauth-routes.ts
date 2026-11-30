@@ -14,7 +14,7 @@ import type {
   PasskeyHttpOptions,
   UpstreamOAuthClientRegistration,
   UpstreamOAuthOptions,
-} from "./mod.ts";
+} from "./auth-options.ts";
 import type {
   TakosumiAccountsAuthProvider,
   TakosumiAccountsAuthProvidersResponse,

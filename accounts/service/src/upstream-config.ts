@@ -1,7 +1,7 @@
 import type {
   UpstreamOAuthClientRegistration,
   UpstreamOAuthOptions,
-} from "./mod.ts";
+} from "./auth-options.ts";
 import { oidcOAuthProvider } from "./upstream.ts";
 import { assertVerifiedSocialProvider, assertSocialLoginScopes } from "./upstream-verification.ts";
 

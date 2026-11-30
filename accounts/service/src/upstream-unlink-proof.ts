@@ -1,6 +1,6 @@
 import type { AccountsStore, UpstreamLoginTransactionRecord } from "./store.ts";
 import type { CredentialUnlinkReceipt, UnlinkOperationProofContext } from "./identity-unlink-state.ts";
-import type { UpstreamOAuthOptions } from "./mod.ts";
+import type { UpstreamOAuthOptions } from "./auth-options.ts";
 import type { UpstreamAuthorizationCodeExchangeResult } from "./upstream.ts";
 import { buildUpstreamAuthorizationUrl } from "./upstream.ts";
 import { assertSocialLoginScopes, assertVerifiedSocialProvider } from "./upstream-verification.ts";
