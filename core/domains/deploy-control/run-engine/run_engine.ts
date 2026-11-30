@@ -5001,6 +5001,7 @@ export class RunEngine {
           ...(wiring.rootAlias ? { rootAlias: wiring.rootAlias } : {}),
           nonce,
           nonceArgument: wiring.nonceArgument,
+          ...(wiring.target ? { target: wiring.target } : {}),
         },
       };
     }
@@ -5058,6 +5059,7 @@ export class RunEngine {
         nonce,
         nonceArgument: wiring.nonceArgument,
         mapArgument: wiring.mapArgument,
+        ...(wiring.target ? { target: wiring.target } : {}),
       },
     };
   }

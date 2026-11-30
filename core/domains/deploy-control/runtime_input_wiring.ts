@@ -11,7 +11,10 @@
  * Apply-time mint can never disagree about which provider instance is wired.
  */
 
-import { isProviderRuntimeInputs } from "takosumi-contract/credential-recipes";
+import {
+  isProviderRuntimeInputs,
+  type CredentialRecipeRuntimeInputTarget,
+} from "takosumi-contract/credential-recipes";
 import { rootRuntimeInputsVariableName } from "takosumi-rootgen";
 import type { ResolvedCapsuleProviderBinding } from "../connections/mod.ts";
 import {
@@ -30,6 +33,7 @@ export interface RuntimeInputProviderInstanceWiring {
   readonly variableName: string;
   readonly nonceArgument: string;
   readonly mapArgument: string;
+  readonly target?: CredentialRecipeRuntimeInputTarget;
   /** Lowest exact version in the declared provider major accepting the arguments. */
   readonly minimumProviderVersion: string;
 }
@@ -71,6 +75,7 @@ export function runtimeInputWiringFromResolved(
       variableName: rootRuntimeInputsVariableName(binding),
       nonceArgument: declaration.nonceArgument,
       mapArgument: declaration.mapArgument,
+      ...(declaration.target ? { target: declaration.target } : {}),
       minimumProviderVersion: declaration.minimumProviderVersion,
     });
   }

@@ -36,14 +36,17 @@ interface ParsedAuthMode {
 }
 
 /**
- * Value-free protocol shape: the two provider-block argument names a provider
- * reads for run-scoped sensitive inputs. It never declares a value source.
+ * Value-free protocol shape for run-scoped sensitive inputs.
  */
 interface ParsedRuntimeInputs {
   readonly contract: string;
   readonly nonce_argument: string;
   readonly map_argument: string;
   readonly minimum_provider_version: string;
+  readonly target?: {
+    readonly argument: string;
+    readonly module_output: string;
+  };
 }
 
 type ParsedPresentationText = string | Readonly<Record<string, string>>;
@@ -180,6 +183,12 @@ for (const name of names) {
                   mapArgument: mode.runtime_inputs.map_argument,
                   minimumProviderVersion:
                     mode.runtime_inputs.minimum_provider_version,
+                  ...(mode.runtime_inputs.target
+                    ? { target: {
+                        argument: mode.runtime_inputs.target.argument,
+                        moduleOutput: mode.runtime_inputs.target.module_output,
+                      } }
+                    : {}),
                 },
               }
             : {}),

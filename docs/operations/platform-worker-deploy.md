@@ -608,7 +608,11 @@ The protocol shape adds these three fields together; partial bundles are refused
 - `runtimeInputs` is the value-free run-scoped sensitive-input protocol
   descriptor: `contract`, the two provider-block argument names
   (`nonceArgument`, `mapArgument`), and the exact provider version floor at
-  which those arguments exist. Without it a broker Connection is invisible to
+  which those arguments exist. The v2 contract also specifies
+  `target: { argument, moduleOutput }` when a provider needs a child output
+  as its target identity. Select a child output known at provider configuration
+  time and pin the corresponding provider release line in the selected recipe.
+  Without a descriptor a broker Connection is invisible to
   the run-scoped sensitive-input lane, so a Capsule asking for
   binding-delivered values has nowhere to deliver them.
 

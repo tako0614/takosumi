@@ -17,6 +17,8 @@ import { canonicalRunCredentialSettings } from "takosumi-contract/connections";
 import {
   isCredentialRecipeRenewableEnv,
   isProviderRuntimeInputs,
+  copyProviderRuntimeInputs,
+  sameProviderRuntimeInputs,
   type CredentialRecipeRenewableEnv,
   type CredentialRecipeRuntimeInputs,
 } from "takosumi-contract/credential-recipes";
@@ -628,7 +630,7 @@ function optionalProviderCredentialBroker(
           ]) as readonly PlatformExtensionPublicInputCapability[],
         }
       : {}),
-    ...(runtimeInputs ? { runtimeInputs: Object.freeze(runtimeInputs) } : {}),
+    ...(runtimeInputs ? { runtimeInputs: copyProviderRuntimeInputs(runtimeInputs) } : {}),
     ...(renewableEnv ? { renewableEnv: Object.freeze(renewableEnv) } : {}),
     ...(renewableConnectionId ? { renewableConnectionId } : {}),
   });
@@ -861,11 +863,8 @@ function sameProviderCredentialBroker(
     left?.renewableEnv?.fileEnvName === right?.renewableEnv?.fileEnvName &&
     left?.renewableEnv?.minimumProviderVersion ===
       right?.renewableEnv?.minimumProviderVersion &&
-    left?.runtimeInputs?.contract === right?.runtimeInputs?.contract &&
-    left?.runtimeInputs?.nonceArgument === right?.runtimeInputs?.nonceArgument &&
-    left?.runtimeInputs?.mapArgument === right?.runtimeInputs?.mapArgument &&
-    left?.runtimeInputs?.minimumProviderVersion ===
-      right?.runtimeInputs?.minimumProviderVersion &&
+    ((left?.runtimeInputs === undefined && right?.runtimeInputs === undefined) ||
+      sameProviderRuntimeInputs(left?.runtimeInputs, right?.runtimeInputs)) &&
     JSON.stringify(left?.runCredentialSettings) ===
       JSON.stringify(right?.runCredentialSettings) &&
     left?.publicInputExchangePath === right?.publicInputExchangePath &&

@@ -821,13 +821,21 @@ sweeps, providing eventual coverage without a second lifecycle ledger.
 
 An installed CredentialRecipe auth mode may declare that its provider reads
 run-scoped sensitive inputs: a plan-stable nonce plus an Apply-only sensitive
-`map(string)`, named by two provider-block arguments. The declaration is the
-protocol shape only. It never carries, names, or selects a value, and Core holds
-no provider identity of its own: the recipe is the sole place Takosumi learns
-that a provider understands the protocol.
+`map(string)`, named by two provider-block arguments. The installed recipe is
+the authority for this protocol. It carries no sensitive material and cannot
+change the manifest-gated input names.
+
+`takosumi.provider-runtime-inputs/v2` adds a `target` with the provider
+`argument` and the child `moduleOutput` that supplies its target identity.
+The generated root renders a direct child-module output reference. The output
+must be known when OpenTofu configures the provider, including on Destroy, so
+it can depend on module inputs and pure computations. Provider-created URLs
+and other outputs that depend on the same provider cannot serve as the target.
+Apply uses the reviewed root. Destroy uses the same target reference and omits
+the private map.
 
 The declaration also carries the lowest exact version in the provider major that
-accepts the two arguments. A different major may remove the protocol entirely.
+accepts the declared arguments. A different major may remove the protocol entirely.
 The wiring is attached only when the Capsule's resolved requirement for that
 provider instance pins an exact version in the declared major, at or above the
 floor. An older version, a different major, a range, or no declared version leaves

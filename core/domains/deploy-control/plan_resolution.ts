@@ -152,7 +152,7 @@ export function providerBindingsFromResolved(
       ...(configuration && Object.keys(configuration).length > 0
         ? { configuration }
         : {}),
-      // Only the exact declaring provider instance receives the two arguments.
+      // Only the exact declaring provider instance receives these arguments.
       // Every other provider block is left untouched.
       ...(runtimeInputs &&
       runtimeInputs.moduleLocalName === entry.moduleLocalName &&
@@ -161,6 +161,7 @@ export function providerBindingsFromResolved(
             runtimeInputs: {
               nonce: runtimeInputs.nonce,
               nonceArgument: runtimeInputs.nonceArgument,
+              ...(runtimeInputs.target ? { target: runtimeInputs.target } : {}),
               ...(runtimeInputs.mapArgument === undefined
                 ? {}
                 : { mapArgument: runtimeInputs.mapArgument }),

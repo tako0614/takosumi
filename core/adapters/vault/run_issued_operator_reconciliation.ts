@@ -8,7 +8,7 @@ import {
 import {
   isCredentialRecipeRenewableEnv,
   isProviderRuntimeInputs,
-  PROVIDER_RUNTIME_INPUTS_CONTRACT,
+  copyProviderRuntimeInputs,
   type CredentialRecipe,
 } from "takosumi-contract/credential-recipes";
 import {
@@ -192,12 +192,7 @@ export function resolveTargetConnection(
     // surface at the provider.
     ...(isProviderRuntimeInputs(mode.runtimeInputs)
       ? {
-          runtimeInputs: {
-            contract: PROVIDER_RUNTIME_INPUTS_CONTRACT,
-            nonceArgument: mode.runtimeInputs.nonceArgument,
-            mapArgument: mode.runtimeInputs.mapArgument,
-            minimumProviderVersion: mode.runtimeInputs.minimumProviderVersion,
-          },
+          runtimeInputs: copyProviderRuntimeInputs(mode.runtimeInputs),
         }
       : {}),
   };
