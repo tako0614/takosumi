@@ -22,9 +22,21 @@ type VerifiedExecutionDispatch = {
   readonly sourceArchive?: DispatchSourceArchive;
 };
 
+type RunVerificationStore = Pick<
+  OpenTofuControlStore,
+  | "getCapsule"
+  | "getCapsuleCompatibilityReport"
+  | "getCapsuleStorageRoot"
+  | "getLatestStateVersion"
+  | "getPlanRun"
+  | "getSourceSnapshot"
+  | "getStateVersion"
+  | "hasRetiredDependenciesForConsumer"
+>;
+
 /** Shared ledger and policy seams used for run verification. */
 export interface RunVerificationServiceDependencies {
-  readonly store: OpenTofuControlStore;
+  readonly store: RunVerificationStore;
   readonly artifactReferenceAllocator?: ArtifactReferenceAllocator;
   readonly policyForPlanRun: (
     planRun: PlanRun,
@@ -40,7 +52,7 @@ export interface RunVerificationServiceDependencies {
  * identical to the prior inline controller methods.
  */
 export class RunVerificationService {
-  readonly #store: OpenTofuControlStore;
+  readonly #store: RunVerificationStore;
   readonly #artifactReferenceAllocator?: ArtifactReferenceAllocator;
   readonly #policyForPlanRun: (
     planRun: PlanRun,
