@@ -539,7 +539,7 @@ export interface GitInstallPlanReviewSummary {
     readonly connectionId: string;
     /** Current display label, falling back to the committed id. */
     readonly displayName: string;
-    /** Historical explicit/automatic choice is unknown for retained provider rows. */
+    /** Older attempts may lack explicit/automatic selection provenance. */
     readonly autoSelected: boolean | null;
   }[];
   readonly interfaces: readonly {

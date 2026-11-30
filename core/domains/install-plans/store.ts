@@ -3,6 +3,7 @@ import type {
   GitInstallPlanInitialConfiguration,
   GitInstallPlanModuleCandidate,
   GitInstallPlanPhase,
+  GitInstallPlanProviderBindingRequest,
   GitInstallPlanVariablePresentation,
 } from "takosumi-contract";
 import type { JsonValue } from "takosumi-contract";
@@ -109,6 +110,8 @@ export interface StoredGitInstallPlan extends GitInstallPlan {
   readonly creationAttempted?: true;
   /** Set only when this attempt itself turned on polling for its Source. */
   readonly sourcePollingEnabledByAttempt?: true;
+  /** Automatic bindings frozen at confirmation. Absent on older attempts. */
+  readonly autoSelectedProviderBindings?: readonly GitInstallPlanProviderBindingRequest[];
   /** Implicit choices frozen at confirmation, including `later` with no provider. */
   readonly autoSelectedInterfaceKeys?: readonly string[];
   /** Private attempt facts; projected only through `userAction`. */
@@ -887,6 +890,7 @@ export function publicGitInstallPlan(plan: StoredGitInstallPlan): GitInstallPlan
     creationAttempted: _creationAttempted,
     sourcePollingEnabledByAttempt: _sourcePollingEnabledByAttempt,
     sourceCreatedByAttempt: _sourceCreatedByAttempt,
+    autoSelectedProviderBindings: _autoSelectedProviderBindings,
     autoSelectedInterfaceKeys,
     attemptFacts: _attemptFacts,
     ...publicPlan

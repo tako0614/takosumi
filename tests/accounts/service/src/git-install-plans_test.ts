@@ -3852,18 +3852,105 @@ test("GET and open listing reconstruct a committed attempt review without Plan o
           moduleLocalName: "cloudflare",
           connectionId: "conn_cloudflare01",
           displayName: "conn_cloudflare01",
-          autoSelected: null,
+          autoSelected: true,
         }],
         settings: [{ name: "region", sensitive: true, set: true }],
       },
     });
     expect(JSON.stringify(response)).not.toContain('"eu"');
     expect(response.reviewSummary.settings[0].value).toBeUndefined();
+    expect(response.installPlan).not.toHaveProperty("autoSelectedProviderBindings");
   }
   expect(fixture.mutationCount()).toBe(before);
   expect(fixture.approvalCalls).toBe(0);
   expect(fixture.applyCalls).toBe(0);
   expect((await fixture.planStore.get(planId))?.generation).toBe(generation);
+});
+
+test("committed review preserves an explicit connection and never guesses a legacy selection", async () => {
+  const fixture = attemptFixture();
+  const planId = await startAttempt(fixture, {
+    ...attemptBody(),
+    options: {
+      providerBindings: [{ provider: CLOUDFLARE, moduleLocalName: "cloudflare", connectionId: "conn_cloudflare01" }],
+    },
+  });
+  await reachReviewable(fixture, planId);
+  const stored = (await fixture.planStore.get(planId))!;
+  const { autoSelectedProviderBindings, ...legacy } = stored;
+  expect(autoSelectedProviderBindings).toEqual([]);
+  expect((await readPlan(fixture, planId)).reviewSummary.connections[0].autoSelected).toBe(false);
+
+  const updated = await fixture.planStore.transitionUnleased({
+    id: planId,
+    expectedGeneration: stored.generation,
+    expectedPhase: stored.phase,
+    plan: { ...legacy, generation: stored.generation + 1 },
+    at: new Date().toISOString(),
+  });
+  expect(updated.status).toBe("updated");
+  expect((await readPlan(fixture, planId)).reviewSummary.connections[0].autoSelected).toBeNull();
+});
+
+test("a pre-commit provider refusal re-evaluates automatic connections and retains explicit ones", async () => {
+  const takoform = "registry.terraform.io/tako0614/takoform";
+  const explicit = providerConnection(takoform, "conn_takoform01");
+  const previous = providerConnection(CLOUDFLARE, "conn_cloudflare01");
+  const replacement = providerConnection(CLOUDFLARE, "conn_cloudflare02");
+  const explicitBinding = { provider: takoform, moduleLocalName: "takoform", connectionId: explicit.id };
+  const fixture = attemptFixture({
+    providerConnections: [previous, explicit],
+    compatibilityRootProviderRequirements: [
+      { source: CLOUDFLARE, moduleLocalName: "cloudflare", credentialRequired: true },
+      { source: takoform, moduleLocalName: "takoform", credentialRequired: true },
+    ],
+  });
+  const planId = await startAttempt(fixture, {
+    ...attemptBody(),
+    options: { providerBindings: [explicitBinding] },
+  });
+  const paused = await reconcileUntilIdle(fixture, planId);
+  const validate = fixture.operations.validateCapsuleConfigurationProviderBindings;
+  fixture.operations.validateCapsuleConfigurationProviderBindings = async () => {
+    throw new OpenTofuControllerError("failed_precondition", "The fixture rejected provider preflight before commit");
+  };
+  const refused = await answer(fixture, planId, {
+    expectedGeneration: paused.installPlan.generation,
+    continue: true,
+    variables: { region: "eu" },
+  });
+  expect(refused.status).toBe(200);
+  const resumed = await refused.json();
+  expect(resumed.installPlan).toMatchObject({
+    phase: "awaiting_input", diagnostic: { code: "provider_binding_invalid" },
+    options: { providerBindings: expect.arrayContaining([
+      { provider: CLOUDFLARE, moduleLocalName: "cloudflare", connectionId: previous.id },
+      explicitBinding,
+    ]) },
+  });
+  expect(fixture.counts.capsule).toBe(0);
+  expect(fixture.counts.plan).toBe(0);
+
+  fixture.operations.validateCapsuleConfigurationProviderBindings = validate;
+  fixture.operations.connections.listProviderConnections = async () => [replacement, explicit];
+  expect((await readPlan(fixture, planId)).userAction.connections).toEqual(expect.arrayContaining([
+    expect.objectContaining({ provider: CLOUDFLARE, selectedConnectionId: replacement.id, autoSelected: true }),
+    expect.objectContaining({ provider: takoform, selectedConnectionId: explicit.id, autoSelected: false }),
+  ]));
+  const retried = await answer(fixture, planId, {
+    expectedGeneration: resumed.installPlan.generation,
+    continue: true,
+    variables: { region: "eu" },
+  });
+  expect(retried.status).toBe(200);
+  await reconcileUntilIdle(fixture, planId);
+  expect((await readPlan(fixture, planId)).reviewSummary.connections).toEqual(expect.arrayContaining([
+    expect.objectContaining({ provider: CLOUDFLARE, connectionId: replacement.id, autoSelected: true }),
+    expect.objectContaining({ ...explicitBinding, autoSelected: false }),
+  ]));
+  expect(fixture.counts.capsule).toBe(1);
+  expect(fixture.counts.plan).toBe(1);
+  expect(fixture.applyCalls).toBe(0);
 });
 
 test("committed review resolves only selected personal connections owned by the app owner", async () => {

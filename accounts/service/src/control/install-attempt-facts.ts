@@ -30,7 +30,7 @@ import type {
   Capsule,
   InstallConfig,
 } from "takosumi-contract/install-configs";
-import type { ProviderBindingSet } from "takosumi-contract/connections";
+import type { ProviderBinding, ProviderBindingSet } from "takosumi-contract/connections";
 import type {
   CapsuleCompatibilityReport,
   CapsuleRootModuleVariableDeclaration,
@@ -443,7 +443,10 @@ function sameRequirement(
 /** Live connection rows for an `inputs` pause. */
 export async function connectionRequirements(
   operations: ControlPlaneOperations,
-  plan: Pick<StoredGitInstallPlan, "workspaceId" | "createdBy" | "options" | "attemptFacts">,
+  plan: Pick<
+    StoredGitInstallPlan,
+    "workspaceId" | "createdBy" | "options" | "attemptFacts" | "creationAttempted" | "autoSelectedProviderBindings"
+  >,
   personalOwner?: string,
 ): Promise<readonly GitInstallPlanConnectionRequirement[]> {
   const facts = plan.attemptFacts?.inputs;
@@ -457,7 +460,12 @@ export async function connectionRequirements(
     [...workspaceConnections, ...personalConnections].map((connection) => [connection.id, connection]),
   ).values()];
   const policy = mergedProviderPolicy(workspace.policy, facts.providerPolicy);
-  const explicit = plan.options.providerBindings ?? [];
+  // A definitive pre-commit refusal reopens the sheet and removes
+  // creationAttempted. Re-evaluate its automatic choices on the next
+  // confirmation. A resubmission still uses every frozen binding.
+  const explicit = (plan.options.providerBindings ?? []).filter((binding) =>
+    plan.creationAttempted === true || !wasAutoSelectedProviderBinding(plan, binding)
+  );
   // The committed app is owned by the person who started the install.
   return facts.requirements.map((requirement) => {
     const eligible = connections.filter((connection) =>
@@ -527,6 +535,19 @@ export function effectiveProviderBindings(
     ...(row.rootAlias !== undefined ? { rootAlias: row.rootAlias } : {}),
     connectionId: row.selectedConnectionId!,
   }));
+}
+
+export function wasAutoSelectedProviderBinding(
+  plan: Pick<StoredGitInstallPlan, "autoSelectedProviderBindings">,
+  binding: ProviderBinding,
+): boolean | undefined {
+  return plan.autoSelectedProviderBindings?.some((selected) =>
+    selected.provider === binding.provider &&
+    selected.moduleLocalName === binding.moduleLocalName &&
+    selected.childAlias === binding.childAlias &&
+    selected.rootAlias === binding.rootAlias &&
+    selected.connectionId === binding.connectionId
+  );
 }
 
 /** Whether a binding answer names an exact requirement of the analyzed module. */
@@ -684,9 +705,7 @@ export function committedAttemptReviewSummary(input: {
       ...(binding.rootAlias !== undefined ? { rootAlias: binding.rootAlias } : {}),
       connectionId: binding.connectionId,
       displayName: displayNames.get(binding.connectionId) ?? binding.connectionId,
-      // The committed binding set does not distinguish an explicit answer
-      // from a sole-candidate selection. Do not invent that provenance.
-      autoSelected: null,
+      autoSelected: wasAutoSelectedProviderBinding(plan, binding) ?? null,
     })),
     interfaces: (plan.options.interfaceLinks ?? []).map((link) => ({
       requirementKey: link.requirementKey,

@@ -1243,6 +1243,7 @@ async function answerInstallAttempt(
       compatibilityReportId: _reportId,
       installConfigId: _installConfigId,
       attemptFacts: _facts,
+      autoSelectedProviderBindings: _previousAutomaticBindings,
       awaitingInput: _awaiting,
       diagnostic: _diagnostic,
       ...rest
@@ -1286,6 +1287,7 @@ async function answerInstallAttempt(
     next = {
       ...next,
       options: { ...next.options, providerBindings: patch.providerBindings },
+      autoSelectedProviderBindings: undefined,
     };
   }
   if (patch.interfaceLinks !== undefined) {
@@ -1502,6 +1504,7 @@ async function continueInstallAttempt(
           ? { interfaceLinks: effectiveInterfaceLinks(interfaces) }
           : {}),
       },
+      autoSelectedProviderBindings: effectiveProviderBindings(rows.filter((row) => row.autoSelected)),
       ...(interfaces.length > 0
         ? {
             autoSelectedInterfaceKeys: interfaces.filter((row) =>
