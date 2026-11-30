@@ -9,7 +9,7 @@ import type {
 } from "../../../contract/identity-reconciliation.ts";
 import { CONTROL_IDENTITY_AUTHORITY_VERSION } from "../../../contract/identity-reconciliation.ts";
 import { stableJsonDigest } from "../../../core/shared/runtime/digest.ts";
-import type { AccountsStore } from "./store.ts";
+import type { AccountsStore } from "./store-contract.ts";
 import type {
   IdentityMergeOperation,
   IdentityMergeAcknowledgements,

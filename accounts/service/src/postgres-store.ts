@@ -12,15 +12,17 @@ import type { IdentityOperationReceiptRecord, AccountEmailProofRecord, HostedOid
 import { PostgresIdentityRecordRepository } from "./postgres/identity-records.ts";
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
 import type {
+  PersonalAccessTokenAppAttenuation,
+  PersonalAccessTokenInventoryPageInput,
+  PersonalAccessTokenRecord,
+} from "./pat-record-policy.ts";
+import type {
   AccountsStore,
   OidcClientRecord,
   PasskeyCredentialRecord,
   PersonalAccessTokenInventoryPage,
-  PersonalAccessTokenInventoryPageInput,
-  PersonalAccessTokenRecord,
-  PersonalAccessTokenAppAttenuation,
   PrivacyRequestRecord,
-} from "./store.ts";
+} from "./store-contract.ts";
 import type {
   AccountSessionRecord,
   AuthorizationCodeRecord,
@@ -150,7 +152,7 @@ export class PostgresAccountsStore implements AccountsStore {
 
   resolveAccountsBearerCandidates(
     token: string,
-  ): Promise<import("./store.ts").AccountsBearerCredentialCandidates> {
+  ): Promise<import("./store-contract.ts").AccountsBearerCredentialCandidates> {
     return bearer.resolveAccountsBearerCandidates(this.#client, token);
   }
 

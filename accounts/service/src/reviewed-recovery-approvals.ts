@@ -1,4 +1,4 @@
-import type { AccountsStore } from "./store.ts";
+import type { AccountsStore } from "./store-contract.ts";
 import type { OwnerOperationTarget, OwnerOperationRecoveryEvidence } from "./owner-operation-contract.ts";
 import type { ReviewedRecoveryApprovalClaims, ReviewedRecoveryApprovalRecord, ReviewedRecoveryApprovalMutation, ReviewedRecoveryApprovalView } from "./reviewed-recovery-state.ts";
 import { boundedText, canonicalOwnerJson, digest, validOwnerTarget } from "./owner-operation-evidence.ts";

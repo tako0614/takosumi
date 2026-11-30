@@ -32,7 +32,7 @@ import type {
   PasskeyCredentialRecord,
   PersonalAccessTokenInventoryPage,
   PrivacyRequestRecord,
-} from "./store.ts";
+} from "./store-contract.ts";
 import type {
   AccountSessionRecord,
   AuthorizationCodeRecord,

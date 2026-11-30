@@ -1,4 +1,5 @@
-import type { AccountsStore, AccountSessionRecord } from "./store.ts";
+import type { AccountSessionRecord } from "./account-identity-records.ts";
+import type { AccountsStore } from "./store-contract.ts";
 import type {
   CredentialIdentityTuple,
   CredentialUnlinkIntent,

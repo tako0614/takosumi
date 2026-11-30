@@ -1,4 +1,4 @@
-import type { AccountsStore } from "./store.ts";
+import type { AccountsStore } from "./store-contract.ts";
 import type { IdentityMergeOperation, IdentityMergeRetryCheckpoint } from "./identity-state.ts";
 import {
   activateIdentityMerge,
