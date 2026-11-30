@@ -1,9 +1,14 @@
 /** Workspace owner enrollment authority over the existing Control ledger. */
 import { type WorkspaceBillingBinding, type WorkspaceBillingBindingIntent, type WorkspaceBillingBindingState, workspaceBillingIntentMatches } from "takosumi-contract";
-import {
-  assertWorkspaceManagementAdmission, assertWorkspaceManagementAuthorityInput,
-  type OpenTofuControlStore, type StoredWorkspaceBillingBindingIntent, type WorkspaceManagementAuthority,
+import type {
+  OpenTofuControlStore,
+  StoredWorkspaceBillingBindingIntent,
 } from "../deploy-control/store.ts";
+import {
+  assertWorkspaceManagementAdmission,
+  assertWorkspaceManagementAuthorityInput,
+  type WorkspaceManagementAuthority,
+} from "../workspaces/management_admission.ts";
 import { OpenTofuControllerError, requireNonEmptyString } from "../deploy-control/errors.ts";
 
 /** Same Control primary, limited to enrollment and retained-reference reads. */

@@ -86,16 +86,18 @@ import {
   normalizeProviderConfigBaseUrl,
   providerConfigUrlError,
 } from "../../shared/provider_config_urls.ts";
+import type {
+  CommitConnectionTestResultInput,
+  ConnectionActorAuthority,
+  OpenTofuControlStore,
+  StoredSecretBlob,
+} from "../../domains/deploy-control/store.ts";
 import {
   assertWorkspaceManagementAdmission,
   WorkspaceManagementAdmissionConflictError,
-  type OpenTofuControlStore,
-  type StoredSecretBlob,
   type WorkspaceManagementAuthority,
-  type CommitConnectionTestResultInput,
-  type ConnectionActorAuthority,
-  workspaceAccountAuthorityAllowed,
-} from "../../domains/deploy-control/store.ts";
+} from "../../domains/workspaces/management_admission.ts";
+import { workspaceAccountAuthorityAllowed } from "../../domains/workspaces/membership_authority.ts";
 import type { SecretBoundaryCrypto } from "../secret-store/memory.ts";
 import type { SecretPartition } from "../secret-store/types.ts";
 import {
