@@ -21,6 +21,117 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
   test.describe("App-owned Run details", () => {
     test.skip(mode !== "portable", "isolated app Run fixture only");
 
+    for (const projection of ["healthy", "unavailable", "held", "denied", "maintenance"] as const) {
+      test(`completed Run to Home refreshes the session (notifications: ${projection})`, async ({ page }) => {
+        await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
+        const start = Date.parse("2026-11-30T00:00:00Z");
+        if (projection === "held") await page.clock.install({ time: start });
+        else await page.clock.setFixedTime(start);
+        const now = new Date(start).toISOString();
+        const id = "apply_home_session_fixture";
+        const capsuleId = "cap_home_session_fixture";
+        const runPath = `/api/v1/runs/${id}`;
+        const extensions = [TAKOSUMI_SHARED_DASHBOARD_SESSION_CAPABILITY];
+        const session = { subject: "portable-e2e" };
+        const initialFeed = Promise.withResolvers<void>();
+        const arrived = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const reads: string[] = [];
+        const writes: string[] = [];
+        let returning = false;
+        await page.route("**/.well-known/takosumi", route => route.fulfill({
+          json: createTakosumiWellKnownDocument({ extensions, origin: new URL(route.request().url()).origin }),
+        }));
+        await page.route(`**${TAKOSUMI_SHARED_DASHBOARD_SESSION_PATH}`, route => route.fulfill({
+          headers: { [TAKOSUMI_SHARED_DASHBOARD_SESSION_PROOF_HEADER]: "1" }, json: { session },
+        }));
+        await page.route("**/auth/oidc/session", route => route.fulfill({ json: { authenticated: true } }));
+        await page.route("**/api/v1/**", async route => {
+          const request = route.request();
+          const url = new URL(request.url());
+          const headers = { "x-takosumi-shared-auth-read": "1" };
+          if (request.method() !== "GET") writes.push(url.pathname);
+          if (url.pathname === "/api/v1/dashboard/bootstrap") {
+            const withNotifications = url.searchParams.get("includeNotifications") === "true";
+            if (returning) {
+              reads.push(withNotifications ? "notifications" : "session");
+              if (withNotifications) {
+                arrived.resolve();
+                await release.promise;
+                if (projection === "unavailable") {
+                  return route.fulfill({ status: 503, headers, json: { error: "feed_unavailable" } });
+                }
+                if (projection === "denied") {
+                  return route.fulfill({ status: 401, headers, json: { error: "unauthorized" } });
+                }
+                if (projection === "maintenance") {
+                  return route.fulfill({ status: 503, headers, json: { error: "schema_maintenance" } });
+                }
+              }
+            }
+            const notifications = withNotifications && returning ? [{
+              workspaceHandle: "fixture", event: { action: "run.failed", createdAt: now, capsuleId },
+            }] : [];
+            await route.fulfill({ headers, json: { session, notifications } });
+            if (withNotifications && !returning) initialFeed.resolve();
+            return;
+          }
+          const responses: Record<string, unknown> = {
+            "/api/v1/apps": { apps: [] },
+            "/api/v1/ownership-transfers": { ownershipTransfers: [] },
+            "/api/v1/capabilities": createTakosumiProductCapabilities({ extensions, origin: url.origin }),
+            [runPath]: { run: {
+              id, capsuleId, workspaceId: "ws_alpha", type: "apply", status: "succeeded",
+              baseStateGeneration: 0, createdBy: session.subject, createdAt: now,
+            } },
+            [`${runPath}/logs`]: { diagnostics: [], auditEvents: [] },
+            [`/api/v1/capsules/${capsuleId}`]: { capsule: {
+              id: capsuleId, workspaceId: "ws_alpha", slug: "session-fixture", name: "Session fixture",
+              status: "active", currentStateGeneration: 1, createdAt: now, updatedAt: now,
+            } },
+          };
+          if (url.pathname in responses) return route.fulfill({ headers, json: responses[url.pathname] });
+          return route.fallback();
+        });
+        await page.goto(`/runs/${id}`, { waitUntil: "domcontentloaded" });
+        await expect(page.getByRole("heading", { name: "Apply Succeeded", exact: true })).toBeVisible();
+        await initialFeed.promise;
+        if (projection === "held") await page.clock.fastForward(31_000);
+        else await page.clock.setFixedTime(start + 31_000);
+        returning = true;
+        try {
+          await page.getByRole("link", { name: "Home", exact: true }).click();
+          await arrived.promise;
+          await expect(page.getByTestId("home-apps")).toBeVisible();
+          expect(reads).toEqual(["notifications"]);
+          const needsFallback = projection === "unavailable" || projection === "held";
+          const fallback = needsFallback ? page.waitForResponse(response =>
+            new URL(response.url()).search === "?includeWorkspaces=false" && response.status() === 200
+          ) : undefined;
+          const aborted = projection === "held" ? page.waitForEvent("requestfailed", request =>
+            new URL(request.url()).searchParams.get("includeNotifications") === "true"
+          ) : undefined;
+          if (projection === "held") await page.clock.fastForward(10_001);
+          else release.resolve();
+          if (fallback) {
+            await fallback;
+            await aborted;
+            await expect(page.getByRole("link", { name: "Notifications", exact: true })).toBeVisible();
+          } else if (projection === "denied") {
+            await expect(page).toHaveURL(/\/sign-in(?:\?|$)/u);
+          } else if (projection === "maintenance") {
+            await expect(page.getByRole("heading", { name: "Dashboard is temporarily unavailable" })).toBeVisible();
+          } else {
+            await expect(page.getByRole("link", { name: "Notifications (1 needing attention)", exact: true })).toBeVisible();
+          }
+          expect(reads).toEqual(needsFallback ? ["notifications", "session"] : ["notifications"]);
+          expect(writes).toEqual([]);
+        } finally {
+          release.resolve();
+        }
+      });
+    }
+
     const pendingHomeCases = [
       {
         operation: "retry", status: "failed", button: "Review changes again", pendingButton: "Review changes again",

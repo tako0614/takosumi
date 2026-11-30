@@ -12,7 +12,7 @@ const source = readFileSync(
 describe("AuthGuard session failure boundary", () => {
   test("the synchronous first read and mount share the initial preflight request", () => {
     expect(source).toContain("  initialSessionOptions,");
-    expect(source).toContain("const cached = readSessionState(initialSessionOptions)");
+    expect(source).toMatch(/const cached = readSessionState\(initialSessionOptions[),]/u);
     const mountBranch = source.slice(
       source.indexOf("onMount(() =>"),
       source.indexOf("const off = onSessionStateChange"),
