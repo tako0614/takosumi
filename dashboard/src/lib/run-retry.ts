@@ -110,11 +110,12 @@ export function retryChangeForRun(input: {
   if (isRemoval(run.type)) return { kind: "removal" };
   const reviewed = plan ?? run;
   const firstInstall = (reviewed.baseStateGeneration ?? run.baseStateGeneration) === 0;
-  if (firstInstall && (capsule.currentStateGeneration !== 0 || capsule.currentStateVersionId)) {
+  if (run.type === "apply" && firstInstall &&
+    (capsule.currentStateGeneration !== 0 || capsule.currentStateVersionId)) {
     // An initial Apply can save partial state. Keep the existing recovery
     // Plan when the current state came from that exact failed Apply.
     if (
-      run.type === "apply" && run.status === "failed" && capsule.status === "error" &&
+      run.status === "failed" && capsule.status === "error" &&
       capsule.currentStateVersionId && currentState?.id === capsule.currentStateVersionId &&
       currentState.generation === capsule.currentStateGeneration &&
       currentState.createdByRunId === run.id && currentState.capsuleId === capsule.id &&
