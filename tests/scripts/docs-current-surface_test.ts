@@ -371,6 +371,10 @@ test("website starts with app selection and keeps Git installation an explicit h
       expected.get(app.id),
     );
     assert.ok(url.searchParams.get("ref"), `missing pinned ref for ${app.id}`);
+    if (app.id === "yurucommu") {
+      assert.equal(url.searchParams.get("ref"), "999d8f093838d00b1e5c71b250a18e3ecafa7126");
+      assert.match(app.prerequisite, /v2\.5\.2.*Host API v1.*Provider 4\.1\.0/u);
+    }
     assert.equal(url.searchParams.get("name"), app.name === "Takos" ? "takos" : app.name);
   }
 });
