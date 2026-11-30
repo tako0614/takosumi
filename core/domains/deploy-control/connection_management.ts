@@ -30,6 +30,12 @@ import {
   requireNonEmptyString,
 } from "./errors.ts";
 
+/** Connection reads only; writes and credential tests remain Vault operations. */
+type ConnectionReadStore = Pick<
+  OpenTofuControlStore,
+  "listConnectionsPage" | "listOperatorConnections" | "getConnection"
+>;
+
 /**
  * Collaborator owning the Connection lifecycle. When `vault` is absent the
  * write / test / mint methods throw `not_implemented`, matching the prior inline
@@ -37,10 +43,10 @@ import {
  * the store).
  */
 export class ConnectionManagement {
-  readonly #store: OpenTofuControlStore;
+  readonly #store: ConnectionReadStore;
   readonly #vault?: ConnectionVault;
 
-  constructor(store: OpenTofuControlStore, vault?: ConnectionVault) {
+  constructor(store: ConnectionReadStore, vault?: ConnectionVault) {
     this.#store = store;
     this.#vault = vault;
   }
