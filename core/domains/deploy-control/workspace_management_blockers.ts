@@ -1,5 +1,5 @@
 import type { ApplyRun } from "@takosumi/internal/deploy-control-api";
-import type { StoredRunRecord } from "./store.ts";
+import type { StoredRunRecord } from "./stored_run_record.ts";
 import type { StateVersion } from "takosumi-contract/state-versions";
 import type { CapsuleInterfaceMaterializationIntent } from "./interface_materialization_intent.ts";
 import {

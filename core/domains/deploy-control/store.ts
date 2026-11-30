@@ -109,7 +109,22 @@ import {
   applyRunRunnerUsagePending,
 } from "./run_finalization.ts";
 import { runTimestampValue, storedRunRecordTimestamp } from "./run_timestamp.ts";
+import {
+  isApplyRunRecord,
+  isPlanRunRecord,
+  isPublicRunRecord,
+  isRestoreRunRecord,
+  isSourceSyncRunRecord,
+  type StoredRunRecord,
+} from "./stored_run_record.ts";
 export { storedRunRecordTimestamp } from "./run_timestamp.ts";
+export {
+  isApplyRunRecord,
+  isPlanRunRecord,
+  isRestoreRunRecord,
+  isSourceSyncRunRecord,
+  type StoredRunRecord,
+} from "./stored_run_record.ts";
 export {
   APPLY_BILLING_CAPTURE_PENDING_EVENT,
   APPLY_BILLING_CAPTURE_COMPLETED_EVENT,
@@ -3244,8 +3259,6 @@ export function assertSourceSyncSuccessCommit(
     );
   }
 }
-
-export type StoredRunRecord = PlanRun | ApplyRun | SourceSyncRun | Run;
 
 /** Store-owned metadata, excluded from InstallConfig seals and runtime digests. */
 export type StoredInstallConfig = InstallConfig & {
@@ -9823,18 +9836,6 @@ export function providerBindingSetTargetsCapsule(
     bindingSet.environment === capsule.environment;
 }
 
-export function isPlanRunRecord(row: StoredRunRecord): row is PlanRun {
-  return "sourceDigest" in row && "variablesDigest" in row;
-}
-
-export function isApplyRunRecord(row: StoredRunRecord): row is ApplyRun {
-  return "planRunId" in row && "expected" in row;
-}
-
-export function isSourceSyncRunRecord(row: StoredRunRecord): row is SourceSyncRun {
-  return "kind" in row && row.kind === "source_sync";
-}
-
 function isSourceSyncSnapshotProducer(
   value: unknown,
   id: string,
@@ -9876,14 +9877,6 @@ export function readSourceSyncSnapshotProducer(
     : undefined;
 }
 
-function isPublicRunRecord(row: StoredRunRecord): row is Run {
-  return (
-    !isPlanRunRecord(row) &&
-    !isApplyRunRecord(row) &&
-    !isSourceSyncRunRecord(row)
-  );
-}
-
 /**
  * The persisted run kind of a ledger row: the SQL stores' `type`/`kind`
  * column, which equals the public Run `type`.
@@ -9906,10 +9899,6 @@ function storedRunRecordKind(row: StoredRunRecord): string {
 /** The Capsule column the SQL stores persist for a ledger row. */
 function storedRunRecordCapsuleId(row: StoredRunRecord): string | undefined {
   return isSourceSyncRunRecord(row) ? undefined : row.capsuleId;
-}
-
-export function isRestoreRunRecord(row: StoredRunRecord): row is Run {
-  return isPublicRunRecord(row) && row.type === "restore";
 }
 
 function transitionKindForRun(
