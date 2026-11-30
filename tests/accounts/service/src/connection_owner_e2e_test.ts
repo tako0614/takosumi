@@ -132,6 +132,42 @@ const GIT_CONNECTION = (workspaceId: string) => ({
   values: { GIT_HTTPS_TOKEN: "owner-git-token-fixture" },
 });
 
+test("an account can create its own Provider 5 Worker connection with a scoped Host configuration", async () => {
+  const fixture = await compose("memory");
+  const bearer = "provider-v2-owner-bearer-fixture";
+  const providerConfig = {
+    endpoint: "https://forms.example.test",
+    host_api_root: "https://forms.example.test/apis/forms.takoform.com/v2",
+    space: "fixture-space",
+    store_id: "fixture-store",
+    intent_store_slot: "fixture-intent-slot",
+  };
+  const created = await fixture.route(OWNER, "POST", "/api/v1/connections", {
+    provider: "registry.terraform.io/tako0614/takoform",
+    credentialRecipe: {
+      id: "takoform",
+      authMode: "host-v2-worker-token",
+      secretPartition: "provider-credentials",
+    },
+    scopeHints: { providerConfig },
+    values: { TAKOFORM_TOKEN: bearer },
+  });
+  expect(created.status).toBe(201);
+  expect(JSON.stringify(created.json)).not.toContain(bearer);
+  expect(await fixture.deployStore.getConnection(created.json.connection.id)).toMatchObject({
+    scope: "personal",
+    ownerAccountId: OWNER,
+    scopeHints: { providerConfig },
+    credentialRecipe: {
+      authMode: "host-v2-worker-token",
+      runtimeInputs: {
+        contract: "takosumi.provider-runtime-inputs/v2",
+        target: { argument: "runtime_input_resource", moduleOutput: "worker_version_name" },
+      },
+    },
+  });
+});
+
 for (const backend of BACKENDS) {
   test(`[${backend}] a personal connection persists its declared expiry and rejects invalid limits`, async () => {
     const fixture = await compose(backend);

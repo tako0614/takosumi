@@ -342,11 +342,14 @@ token / password / private key などは、ProviderConnection の write-only な
 `values` / `files` に保存します。Run では Credential Recipe を経由して一時注入します。
 
 Provider 5 の Worker module が Plan 時点で `worker_version_name` を確定できる場合は、
-`takoform` recipe の `host-v2-worker-token` を明示選択できます。直接の Host bearer を
+`workspaceId` を省略して `POST /api/v1/connections` から作る個人接続で、`takoform` recipe の
+`host-v2-worker-token` を明示選択できます。直接の Host bearer を
 `values.TAKOFORM_TOKEN` に保存します。確認済みの `endpoint`、`host_api_root`、`space`、
 `store_id` と、`store_path` または `intent_store_slot` の一方を
-`scopeHints.providerConfig` に指定します。Workspace Connection は既存の URL allowlist
-に従います。スロットを使う構成には、ホストが設定する InstallConfig と
+`scopeHints.providerConfig` に指定します。Workspace Connection で利用する場合は、
+オペレーターが注入するVaultの既存URL allowlistに対象URLを登録します。
+`store_path` は、同じ API root と store ID で初期化済みの、Runner から読み書きできる
+intent store を指定します。スロットを使う構成には、ホストが設定する InstallConfig と
 private Run file 配送が必要です。
 
 provider cache / mirror があれば `tofu init` はそれを利用し、なければ通常の
