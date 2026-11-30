@@ -545,14 +545,19 @@ interface ServerConfig {
 // Runtime-provided peer address; never accept a public forwarding header here.
 const privatePeerAddresses = new WeakMap<Request, string>();
 
-export function setReconcileRequestTimeout(
+export function setPlanRequestTimeout(
   request: Request,
   server: { timeout(request: Request, seconds: number): void },
 ): void {
-  if (request.method === "POST" &&
-    /^\/api\/v1\/(?:install-plans|revision-plans)\/[^/]+\/reconcile$/u.test(new URL(request.url).pathname)) {
+  if (request.method !== "POST") return;
+  const path = new URL(request.url).pathname;
+  if (/^\/api\/v1\/(?:install-plans|revision-plans)\/[^/]+\/reconcile$/u.test(path)) {
     // Let the existing coordinator lease govern a silent reconciliation.
     server.timeout(request, Math.ceil(GIT_INSTALL_PLAN_RECONCILE_LEASE_MS / 1_000));
+  } else if (/^\/api\/v1\/state-versions\/[^/]+\/rollback-plan(?:-if-current)?$/u.test(path)) {
+    // Plan preparation can be silent longer than Bun's default idle timeout.
+    // Allow the Dashboard's existing 30-second request budget.
+    server.timeout(request, 30);
   }
 }
 
@@ -578,7 +583,7 @@ async function serveOnAnyRuntime(
       fetch(request, server) {
         const address = server.requestIP(request)?.address;
         if (address) privatePeerAddresses.set(request, address);
-        setReconcileRequestTimeout(request, server);
+        setPlanRequestTimeout(request, server);
         return handler(request);
       },
     });
