@@ -3,7 +3,7 @@
  * Control facade and receiver capabilities; absent capabilities fail closed. */
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
 import type { AccountsStore, TokenRecord } from "./store.ts";
-import type { OidcClientRegistration } from "./mod.ts";
+import type { OidcClientRegistration } from "./auth-options.ts";
 import type {
   FinancialSourceProtectedMutation, FinancialSourcePrecommitCheckpoint,
   FinancialSourceAuthoritySnapshot, FinancialSourceParentScope,

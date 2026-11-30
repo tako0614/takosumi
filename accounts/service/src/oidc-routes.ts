@@ -32,7 +32,7 @@ import {
 import type {
   OidcAuthorizationCodeFlow,
   OidcClientRegistration,
-} from "./mod.ts";
+} from "./auth-options.ts";
 import { readEnvVar } from "./read-env.ts";
 import type { SharedHostedSessionContext } from "./shared-account-workspace.ts";
 import { authLanguage, authPage, authSignInTitle, escapeAuthHtml, stagingSignInProduct } from "./auth-page.ts";

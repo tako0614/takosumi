@@ -6,7 +6,7 @@ import {
   verifyPasskeyRegistrationClientData,
 } from "./passkey.ts";
 import type { AccountsStore } from "./store.ts";
-import type { PasskeyHttpOptions } from "./mod.ts";
+import type { PasskeyHttpOptions } from "./auth-options.ts";
 import {
   errorJson,
   base64UrlBytesValue,

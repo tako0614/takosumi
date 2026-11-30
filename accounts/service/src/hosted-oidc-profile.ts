@@ -1,4 +1,4 @@
-import type { OidcClientRegistration } from "./mod.ts";
+import type { OidcClientRegistration } from "./auth-options.ts";
 import type { AccountsStore, AuthorizationCodeRecord, HostedOidcGrantRecord, TokenRecord } from "./store.ts";
 import type { HostedGrantAuthoritySnapshot } from "./identity-state.ts";
 import { base64UrlEncodeBytes, sha256Text } from "./encoding.ts";
