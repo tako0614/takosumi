@@ -1,5 +1,5 @@
-import { InMemoryAppOwnershipStore, type AppOwnershipStore } from "../app-ownership/store.ts";
-import { InMemoryOpenTofuControlStore } from "../deploy-control/store.ts";
+import type { AppOwnershipStore } from "../app-ownership/store.ts";
+import { appOwnershipWithInMemoryFallback } from "../app-ownership/in_memory_reader.ts";
 /**
  * Connections domain: Provider Connection binding resolution.
  *
@@ -270,9 +270,19 @@ export function destroyConnectionCredentialDelivery(
   return [...deliveries.values()].sort((a, b) => compareText(a.connectionId, b.connectionId));
 }
 
+type ProviderBindingReadStore = Pick<
+  OpenTofuControlStore,
+  | "getConnection"
+  | "getInstallConfig"
+  | "getProviderBindingSetByCapsule"
+  | "getWorkspace"
+  | "listConnections"
+  | "listOwnedConnections"
+>;
+
 export interface ConnectionsServiceDependencies {
   readonly appOwnership?: Pick<AppOwnershipStore, "getOwnership">;
-  readonly store: OpenTofuControlStore;
+  readonly store: ProviderBindingReadStore;
   readonly newId?: (prefix: string) => string;
   readonly now?: () => string;
   /**
@@ -292,7 +302,7 @@ export interface ConnectionsServiceDependencies {
 
 export class ConnectionsService {
   readonly #appOwnership?: Pick<AppOwnershipStore, "getOwnership">;
-  readonly #store: OpenTofuControlStore;
+  readonly #store: ProviderBindingReadStore;
   readonly #newId: (prefix: string) => string;
   readonly #now: () => string;
   readonly #allowOperatorScopedProviderConnections: boolean;
@@ -303,8 +313,7 @@ export class ConnectionsService {
 
   constructor(dependencies: ConnectionsServiceDependencies) {
     this.#store = dependencies.store;
-    this.#appOwnership = dependencies.appOwnership ?? (dependencies.store instanceof InMemoryOpenTofuControlStore
-      ? new InMemoryAppOwnershipStore(dependencies.store) : undefined);
+    this.#appOwnership = appOwnershipWithInMemoryFallback(dependencies);
     this.#newId =
       dependencies.newId ??
       ((prefix) =>

@@ -1,5 +1,6 @@
 import { ConnectionVaultError } from "./errors.ts";
-import { InMemoryAppOwnershipStore, type AppOwnershipStore } from "../../domains/app-ownership/store.ts";
+import type { AppOwnershipStore } from "../../domains/app-ownership/store.ts";
+import { appOwnershipWithInMemoryFallback } from "../../domains/app-ownership/in_memory_reader.ts";
 import { CredentialRecipeRefreshFailure } from "./driver_ports.ts";
 /**
  * In-process credential Vault broker (Phase 1A credential core).
@@ -87,7 +88,6 @@ import {
 } from "../../shared/provider_config_urls.ts";
 import {
   assertWorkspaceManagementAdmission,
-  InMemoryOpenTofuControlStore,
   WorkspaceManagementAdmissionConflictError,
   type OpenTofuControlStore,
   type StoredSecretBlob,
@@ -98,11 +98,19 @@ import {
 } from "../../domains/deploy-control/store.ts";
 import type { SecretBoundaryCrypto } from "../secret-store/memory.ts";
 import type { SecretPartition } from "../secret-store/types.ts";
-import { resolveCanonicalCapsuleRunCredentialContext } from "../../domains/deploy-control/run_credential_context.ts";
+import {
+  type CapsuleRunCredentialLedger,
+  resolveCanonicalCapsuleRunCredentialContext,
+} from "../../domains/deploy-control/run_credential_context.ts";
 import { connectionCredentialIssuanceAttemptRef } from "../../domains/deploy-control/credential_issuance_attempt.ts";
 import type { AppAccessResolver } from "../../../contract/app-access.ts";
 import type { Capsule } from "takosumi-contract/capsules";
-import { InMemoryAppMintLeaseStore, type AppMintConnectionBinding, type AppMintLease, type AppMintLeaseStore } from "../../domains/app-authorization/mint-leases.ts";
+import {
+  appMintLeasesWithInMemoryFallback,
+  type AppMintConnectionBinding,
+  type AppMintLease,
+  type AppMintLeaseStore,
+} from "../../domains/app-authorization/mint-leases.ts";
 
 const CREDENTIAL_BUNDLE_MARKER = "[credential-bundle]";
 const CREDENTIAL_VERIFICATION_KIND =
@@ -389,8 +397,25 @@ interface ObservedProviderSecretMaterial {
 /** Injected fetch implementation so driver verification is unit-testable. */
 export type VaultFetch = CredentialDriverFetch;
 
+type VaultControlStore = CapsuleRunCredentialLedger & Pick<
+  OpenTofuControlStore,
+  | "commitConnectionTestResult"
+  | "createConnectionRegistration"
+  | "getConnection"
+  | "getRunnerProfile"
+  | "getSecretBlob"
+  | "getSource"
+  | "getSourceSyncRun"
+  | "getWorkspace"
+  | "getWorkspaceManagement"
+  | "getWorkspaceMember"
+  | "listConnections"
+  | "markConnectionExpiredIfUnchanged"
+  | "revokeConnectionIfUnchanged"
+>;
+
 export interface StaticSecretConnectionVaultDependencies {
-  readonly store: OpenTofuControlStore;
+  readonly store: VaultControlStore;
   readonly crypto: SecretBoundaryCrypto;
   readonly appAccessResolver?: AppAccessResolver;
   readonly appOwnership?: Pick<AppOwnershipStore, "getOwnership">;
@@ -429,7 +454,7 @@ export interface StaticSecretConnectionVaultDependencies {
 }
 
 export class StaticSecretConnectionVault implements ConnectionVault {
-  readonly #store: OpenTofuControlStore;
+  readonly #store: VaultControlStore;
   readonly #crypto: SecretBoundaryCrypto;
   readonly #appAccessResolver?: AppAccessResolver;
   readonly #appOwnership?: Pick<AppOwnershipStore, "getOwnership">;
@@ -453,12 +478,10 @@ export class StaticSecretConnectionVault implements ConnectionVault {
     this.#store = deps.store;
     this.#crypto = deps.crypto;
     this.#appAccessResolver = deps.appAccessResolver;
-    this.#appOwnership = deps.appOwnership ?? (deps.store instanceof InMemoryOpenTofuControlStore
-      ? new InMemoryAppOwnershipStore(deps.store) : undefined);
+    this.#appOwnership = appOwnershipWithInMemoryFallback(deps);
     this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
     this.#now = deps.now ?? (() => new Date());
-    this.#appMintLeases = deps.appMintLeases ?? (deps.store instanceof InMemoryOpenTofuControlStore
-      ? new InMemoryAppMintLeaseStore(deps.store, { now: () => this.#now().getTime() }) : undefined);
+    this.#appMintLeases = appMintLeasesWithInMemoryFallback(deps, () => this.#now().getTime());
     this.#newId = deps.newId ?? defaultConnectionId;
     this.#operatorProviderConnections = fixedOperatorConnectionMap(
       deps.operatorProviderConnections ?? [],

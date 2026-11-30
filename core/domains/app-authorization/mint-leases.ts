@@ -467,6 +467,17 @@ export class D1AppMintLeaseStore implements AppMintLeaseStore {
   }
 }
 
+/** Compatibility for direct composition with the in-memory control ledger. */
+export function appMintLeasesWithInMemoryFallback(dependencies: {
+  readonly store: object;
+  readonly appMintLeases?: AppMintLeaseStore;
+}, now: () => number): AppMintLeaseStore | undefined {
+  return dependencies.appMintLeases ??
+    (dependencies.store instanceof InMemoryOpenTofuControlStore
+      ? new InMemoryAppMintLeaseStore(dependencies.store, { now })
+      : undefined);
+}
+
 /** Portable test/dev adapter. Durable deployments must inject SQL or D1. */
 export class InMemoryAppMintLeaseStore implements AppMintLeaseStore {
   readonly #store: InMemoryOpenTofuControlStore;

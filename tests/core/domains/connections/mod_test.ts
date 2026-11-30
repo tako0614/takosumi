@@ -1823,6 +1823,26 @@ test("an owned app can bind its owner's bridged connection across legacy namespa
     managementState: "active", managementEpoch: 0, storageRoot: `apps/${capsule.id}` })).toBe(true);
   expect((await service.resolveProviderBindings(capsule))[0]?.connection.id).toBe(ownedConnection.id);
   expect(await recoveryScope()).toMatchObject({ unavailableRecoveryConnectionIds: [] });
+
+  const wrappedStore = new Proxy(store, {
+    getPrototypeOf: () => null,
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  await expect(new ConnectionsService({ store: wrappedStore }).resolveProviderBindings(capsule))
+    .rejects.toMatchObject({
+      code: "permission_denied",
+      message: `Provider Connection ${ownedConnection.id} belongs to another Workspace`,
+      details: { reason: "provider_connection_setup_required" },
+    });
+  const composed = new ConnectionsService({
+    store: wrappedStore,
+    appOwnership: { getOwnership: async (id) => store.getCapsuleOwnership(id) },
+  });
+  expect((await composed.resolveProviderBindings(capsule))[0]?.connection.id).toBe(ownedConnection.id);
+
   expect(store.setCapsuleOwnership({ capsuleId: capsule.id, ownerAccountId: "someone_else", ownershipEpoch: 1,
     managementState: "active", managementEpoch: 1, storageRoot: `apps/${capsule.id}` })).toBe(true);
   await expect(service.resolveProviderBindings(capsule))
