@@ -34,9 +34,8 @@ import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
 import { hclString } from "../../lib/rootgen/src/mod.ts";
-import type { SpawnedCommand } from "./exec.ts";
 import { RUNNER_REDACTION_MIN_VALUE_LENGTH } from "./redaction.ts";
-import type { GeneratedRoot, RuntimeInputsDispatch } from "./types.ts";
+import type { GeneratedRoot, RuntimeInputsDispatch, SpawnedCommand } from "./types.ts";
 import { isRecord, recordField, stringField } from "./util.ts";
 
 /**

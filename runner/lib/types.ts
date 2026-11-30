@@ -139,6 +139,12 @@ export interface PrivateRunFileRefreshOwner {
   readonly id: string;
 }
 
+/** The live subprocess handle exposed to command observers. */
+export interface SpawnedCommand {
+  readonly pid: number;
+  readonly exited: Promise<number>;
+}
+
 export interface CommandContext {
   readonly env: Record<string, string>;
   /** Cooperative cancellation propagated from the control-plane run fence. */
