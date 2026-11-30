@@ -6,13 +6,14 @@ import type { IdentityMergeOperation, IdentityOperationReceiptRecord } from "./i
 import type { CredentialUnlinkIntent } from "./identity-unlink-state.ts";
 import {
   identityMergeOwnerContext, identityUnlinkOwnerContext, identityRecoveryOwnerContext,
-  type IdentityRecoveryApprovalAuthority, type IdentityExternalOwnerContext, type IdentityExternalOwnerKind,
+  type IdentityRecoveryApprovalAuthority,
 } from "./control-identity-reconciler.ts";
 import {
   OWNER_OPERATION_PROTOCOL, type OwnerOperationAdmission, type OwnerOperationRequest, type OwnerOperationReader,
   type OwnerOperationTarget, type OwnerOperationCurrentState, type OwnerOperationContextEvidence,
   type OwnerOperationReceiptEvidence, type OwnerOperationTerminalEvidence, type OwnerOperationRecoveryEvidenceReader,
   type OwnerOperationRecoveryEvidence,
+  type IdentityExternalOwnerContext, type IdentityExternalOwnerKind,
 } from "./owner-operation-contract.ts";
 import { canonicalOwnerJson, digest, validOwnerTarget, validOwnerContextEvidence, validOwnerReceiptEvidence } from "./owner-operation-evidence.ts";
 import { identityRecordsEqual, identityContextPlanMatches, identityContextReceiptMatches } from "./hosted-identity-records.ts";

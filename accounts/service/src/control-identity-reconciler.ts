@@ -35,6 +35,9 @@ import { identityRecordsEqual } from "./hosted-identity-records.ts";
 import { sha256Text } from "./encoding.ts";
 import type { IdentityMergeContextPlanRecord } from "./identity-context-state.ts";
 import type {
+  IdentityExternalOwnerContext,
+  IdentityExternalOwnerKind,
+  IdentityExternalOwnerReceipt,
   OwnerOperationContextEvidence,
   OwnerOperationRecoveryEvidence,
   OwnerOperationRecoveryEvidenceReader,
@@ -53,6 +56,12 @@ import {
   type ReviewedRecoveryIssuerAvailabilityRequest,
   type ReviewedRecoveryIssuerAvailabilityCheckpoint,
 } from "./reviewed-recovery-issuer-availability.ts";
+
+export type {
+  IdentityExternalOwnerContext,
+  IdentityExternalOwnerKind,
+  IdentityExternalOwnerReceipt,
+} from "./owner-operation-contract.ts";
 
 export interface IdentityReviewedRecoveryApproval {
   operationId: string;
@@ -333,32 +342,6 @@ export function createAccountsIdentityReconciliationAuthority(input: {
   return { readMergeAdmission, readUnlinkAdmission, readRecoveryAdmission };
 }
 
-export type IdentityExternalOwnerKind =
-  | "financial"
-  | "hosted-intents"
-  | "rp-sessions"
-  | "resource-bindings";
-export interface IdentityExternalOwnerContext {
-  operationId: string;
-  kind: "merge" | "unlink" | "abort-before-active" | "restore-after-active";
-  sourceAccountId: string;
-  targetAccountId: string;
-  planDigest: string;
-  authorityVersion: typeof CONTROL_IDENTITY_AUTHORITY_VERSION;
-  /** Immutable original proof/context/intent binding, never a current RP grant. */
-  admissionDigest: string;
-  controlReceiptId?: string;
-  contextPins?: ControlIdentityContextPlan["contexts"];
-  personalWorkspaceId?: string;
-  proofBindingDigest?: string;
-}
-export interface IdentityExternalOwnerReceipt
-  extends IdentityExternalOwnerContext {
-  receiptId: string;
-  ownerId: string;
-  ownerVersion: string;
-  recordedAt: number;
-}
 /** Implementations authenticate their actual owning service, use the original
  * operation key, and read back durable unknown/pending results. Missing ports
  * are an unavailable capability, never a placeholder positive receipt. */
