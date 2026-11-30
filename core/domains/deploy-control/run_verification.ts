@@ -15,6 +15,7 @@ import type { SourceSnapshot } from "takosumi-contract/sources";
 import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 import type { OpenTofuControlStore } from "./store.ts";
 import { OpenTofuControllerError } from "./errors.ts";
+import { assertCompatibilityReportRunnable } from "./provider_policy.ts";
 import type { ArtifactReferenceAllocator } from "../../adapters/storage/artifact-references.ts";
 
 type VerifiedExecutionDispatch = {
@@ -41,10 +42,6 @@ export interface RunVerificationServiceDependencies {
   readonly policyForPlanRun: (
     planRun: PlanRun,
   ) => Promise<PolicyConfig | undefined>;
-  readonly assertCompatibilityReportRunnable: (
-    report: CapsuleCompatibilityReport,
-    policy?: PolicyConfig,
-  ) => void;
 }
 
 /**
@@ -57,17 +54,11 @@ export class RunVerificationService {
   readonly #policyForPlanRun: (
     planRun: PlanRun,
   ) => Promise<PolicyConfig | undefined>;
-  readonly #assertCompatibilityReportRunnable: (
-    report: CapsuleCompatibilityReport,
-    policy?: PolicyConfig,
-  ) => void;
 
   constructor(dependencies: RunVerificationServiceDependencies) {
     this.#store = dependencies.store;
     this.#artifactReferenceAllocator = dependencies.artifactReferenceAllocator;
     this.#policyForPlanRun = dependencies.policyForPlanRun;
-    this.#assertCompatibilityReportRunnable =
-      dependencies.assertCompatibilityReportRunnable;
   }
 
   /**
@@ -172,7 +163,7 @@ export class RunVerificationService {
     }
     this.#assertCompatibilityReportScopedToRun(report, planRun, snapshot);
     const policy = await this.#policyForPlanRun(planRun);
-    this.#assertCompatibilityReportRunnable(report, policy);
+    assertCompatibilityReportRunnable(report, policy);
     return {
       ref: snapshot.archiveRef,
       digest: snapshot.archiveDigest,
@@ -391,7 +382,7 @@ export class RunVerificationService {
       );
     }
     const policy = await this.#policyForPlanRun(planRun);
-    this.#assertCompatibilityReportRunnable(report, policy);
+    assertCompatibilityReportRunnable(report, policy);
   }
 
   #assertCompatibilityReportScopedToRun(

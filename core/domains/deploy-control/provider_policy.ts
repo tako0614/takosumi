@@ -23,6 +23,7 @@ import {
 import { stableStringify } from "../../shared/runtime/digest.ts";
 import { providerMatches } from "./policy.ts";
 import { normalizeProviders } from "./validation.ts";
+import { OpenTofuControllerError } from "./errors.ts";
 import {
   evaluateProviderAllowlist,
   type ProviderAllowlistResult,
@@ -515,6 +516,22 @@ export function evaluateCompatibilityReportAgainstPolicy(
       ...reasons,
     ],
   };
+}
+
+export function assertCompatibilityReportRunnable(
+  report: CapsuleCompatibilityReport,
+  policy?: PolicyConfig,
+): void {
+  const evaluation = evaluateCompatibilityReportAgainstPolicy(report, policy);
+  if (evaluation.runnable) {
+    return;
+  }
+  throw new OpenTofuControllerError(
+    "failed_precondition",
+    evaluation.reasons[0] ??
+      `compatibility_report_not_runnable: report ${report.id} is ${report.level}`,
+    { reason: "compatibility_report_not_runnable" },
+  );
 }
 
 function compatibilityProviderPolicyReasons(

@@ -683,8 +683,6 @@ export class OpenTofuController {
         ? { artifactReferenceAllocator: this.#artifactReferenceAllocator }
         : {}),
       policyForPlanRun: (planRun) => this.#runEngine.policyForPlanRun(planRun),
-      assertCompatibilityReportRunnable: (report, policy) =>
-        this.#runEngine.assertCompatibilityReportRunnable(report, policy),
     });
     // Default to an inline dispatcher: run the consumer immediately so local /
     // node substrates and tests keep the historical synchronous semantics.

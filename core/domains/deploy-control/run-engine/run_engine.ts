@@ -2597,13 +2597,6 @@ export class RunEngine {
     return this.#policyForPlanRun(planRun);
   }
 
-  assertCompatibilityReportRunnable(
-    report: CapsuleCompatibilityReport,
-    policy?: PolicyConfig,
-  ): void {
-    this.#capsulePlanCompatibility.assertCompatibilityReportRunnable(report, policy);
-  }
-
   resolveCapsuleProviderBindingsForRun(
     capsule: Capsule,
     requiredProviders: readonly CapsuleProviderRequirement[],
