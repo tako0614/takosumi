@@ -352,6 +352,10 @@ Provider 5 の Worker module が Plan 時点で `worker_version_name` を確定�
 intent store を指定します。スロットを使う構成には、ホストが設定する InstallConfig と
 private Run file 配送が必要です。
 
+Web の接続フォームでは「Host API v2（Provider 5）」を選び、対象 Host が発行した
+トークンと、運用者が割り当てた接続先、API root、Space、store ID、intent store slot を
+入力します。Runner ローカルの `store_path` を使う構成は API から登録します。
+
 provider cache / mirror があれば `tofu init` はそれを利用し、なければ通常の
 OpenTofu registry 経路を利用します。mirror を必須にする場合は operator policy
 として明示します。この設定は資格情報を使わない互換性チェックにも適用されます。

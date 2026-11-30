@@ -34,6 +34,7 @@ import {
 } from "takosumi-contract";
 import {
   providerSetupOptionsFromCredentialRecipes,
+  type ProviderCredentialField,
   type ProviderConnectionSetupOption,
 } from "../../account/lib/api.ts";
 import { ActionError, createAction } from "../../account/lib/action.tsx";
@@ -115,6 +116,10 @@ function setupOptionMatchesSource(
   );
 }
 
+function credentialFieldKey(field: ProviderCredentialField): string {
+  return field.destination === "env" ? field.name : `config:${field.name}`;
+}
+
 export default function ConnectionCreateForm(props: ConnectionCreateFormProps) {
   const [personalScope, { refetch: refetchScope }] = createResource(() => appOwnershipAvailable());
   const scopeReady = () => !personalScope.loading && !personalScope.error && personalScope() !== undefined;
@@ -189,7 +194,9 @@ export default function ConnectionCreateForm(props: ConnectionCreateFormProps) {
       helper.providerSource === setupOption()?.providerSource ||
       setupOption()?.providerAliases.includes(helper.providerSource)));
   const oauthSetupFields = () => (oauthHelper()?.setupFields ?? []).filter((field) =>
-    fields().some((candidate) => candidate.envName === field.envName && !candidate.secret));
+    fields().some((candidate) =>
+      candidate.destination === "env" && candidate.name === field.envName && !candidate.secret
+    ));
   const [oauthBusy, setOauthBusy] = createSignal(false);
   const [oauthFailure, setOauthFailure] = createSignal(false);
   const [manualCredentials, setManualCredentials] = createSignal(false);
@@ -312,20 +319,26 @@ export default function ConnectionCreateForm(props: ConnectionCreateFormProps) {
     if (!scopeReady()) return;
     const option = setupOption();
     if (!option) throw new Error(t("conn.error.invalidProvider"));
-    const submitValues: Record<string, string> = {};
+    const submitted: Record<
+      ProviderCredentialField["destination"],
+      [string, string][]
+    > = { env: [], providerConfig: [] };
     for (const field of option.fields) {
-      const raw = (values()[field.envName] ?? "").trim();
+      const raw = (values()[credentialFieldKey(field)] ?? "").trim();
       if (field.required && raw.length === 0) {
         throw new Error(t("conn.error.fieldRequired", { field: field.label }));
       }
-      if (raw.length > 0) submitValues[field.envName] = raw;
+      if (raw.length > 0) submitted[field.destination].push([field.name, raw]);
     }
     const connection = await createConnection({
       ...(workspaceId() ? { workspaceId: workspaceId() } : {}),
-      provider: option.providerSource,
+      provider: restrictedProviderSource() ?? option.providerSource,
       credentialRecipe: option.credentialRecipe,
       displayName: displayName().trim() || option.label,
-      values: submitValues,
+      values: Object.fromEntries(submitted.env),
+      ...(submitted.providerConfig.length > 0
+        ? { scopeHints: { providerConfig: Object.fromEntries(submitted.providerConfig) } }
+        : {}),
     });
     await connectionSaved(connection, true);
   });
@@ -454,7 +467,7 @@ export default function ConnectionCreateForm(props: ConnectionCreateFormProps) {
 
           <Show when={!isGenericEnvProvider() && oauthHelper()}>
             <For each={oauthSetupFields()}>{(field) => <FormField
-              label={fields().find((candidate) => candidate.envName === field.envName)?.label ?? field.key}
+              label={fields().find((candidate) => candidate.destination === "env" && candidate.name === field.envName)?.label ?? field.key}
               hint={t("conn.oauth.accountSettingsHint")}>
               <Input value={values()[field.envName] ?? ""} onInput={(event) => setFieldValue(field.envName, event.currentTarget.value)} autocomplete="off" />
             </FormField>}</For>
@@ -515,13 +528,13 @@ export default function ConnectionCreateForm(props: ConnectionCreateFormProps) {
                         required={field().required}
                       >
                         <Input
-                          id={`connection-field-${field().envName}`}
-                          name={`field:${field().envName}`}
+                          id={`connection-field-${credentialFieldKey(field())}`}
+                          name={`field:${credentialFieldKey(field())}`}
                           type={field().secret ? "password" : "text"}
-                          value={values()[field().envName] ?? ""}
+                          value={values()[credentialFieldKey(field())] ?? ""}
                           onInput={(e) =>
                             setFieldValue(
-                              field().envName,
+                              credentialFieldKey(field()),
                               e.currentTarget.value,
                             )
                           }

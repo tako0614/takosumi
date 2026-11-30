@@ -1424,9 +1424,9 @@ export const REFERENCE_CREDENTIAL_RECIPES: readonly CredentialRecipe[] = [
     "displayName": "Takoform Service Form host",
     "secretPartition": "provider-credentials",
     "terraformSource": [
+      "registry.terraform.io/tako0614/takoform",
       "tako0614/takoform",
-      "registry.opentofu.org/tako0614/takoform",
-      "registry.terraform.io/tako0614/takoform"
+      "registry.opentofu.org/tako0614/takoform"
     ],
     "envNames": [
       "TAKOFORM_ENDPOINT",
@@ -1459,6 +1459,13 @@ export const REFERENCE_CREDENTIAL_RECIPES: readonly CredentialRecipe[] = [
           "nonceArgument": "runtime_input_nonce",
           "mapArgument": "runtime_inputs",
           "minimumProviderVersion": "4.0.0"
+        },
+        "presentation": {
+          "showInConnectionSetup": true,
+          "displayName": {
+            "en": "Host API v1",
+            "ja": "Host API v1"
+          }
         }
       },
       "host-v2-worker-token": {
@@ -1476,6 +1483,39 @@ export const REFERENCE_CREDENTIAL_RECIPES: readonly CredentialRecipe[] = [
           "target": {
             "argument": "runtime_input_resource",
             "moduleOutput": "worker_version_name"
+          }
+        },
+        "presentation": {
+          "showInConnectionSetup": true,
+          "displayName": {
+            "en": "Host API v2 (Provider 5)",
+            "ja": "Host API v2（Provider 5）"
+          },
+          "description": {
+            "en": "Use the endpoint, Space and intent store assigned by your operator for this Host. Use a token issued for the same Host and Space.",
+            "ja": "このHost向けに運用者が指定した接続先、Space、操作記録ストアを入力します。同じHostとSpaceのトークンを使ってください。"
+          },
+          "providerConfigFields": {
+            "endpoint": {
+              "en": "Host endpoint",
+              "ja": "Hostの接続先URL"
+            },
+            "host_api_root": {
+              "en": "Host API root URL",
+              "ja": "Host APIのルートURL"
+            },
+            "space": {
+              "en": "Space",
+              "ja": "Space"
+            },
+            "store_id": {
+              "en": "Intent store ID",
+              "ja": "操作記録ストアID"
+            },
+            "intent_store_slot": {
+              "en": "Intent store slot",
+              "ja": "操作記録ストアのスロット"
+            }
           }
         }
       }
@@ -1577,9 +1617,9 @@ export type ReferenceProviderRenewableEnvCapability = Readonly<{
 export const REFERENCE_PROVIDER_RENEWABLE_ENV_CAPABILITIES: readonly ReferenceProviderRenewableEnvCapability[] = [
   {
     "terraformSource": [
+      "registry.terraform.io/tako0614/takoform",
       "tako0614/takoform",
-      "registry.opentofu.org/tako0614/takoform",
-      "registry.terraform.io/tako0614/takoform"
+      "registry.opentofu.org/tako0614/takoform"
     ],
     "renewableEnv": {
       "sourceEnvName": "TAKOFORM_TOKEN",
