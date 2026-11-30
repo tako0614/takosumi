@@ -1,5 +1,8 @@
 import type { AppAccess, AppAccessResolver } from "takosumi-contract/app-access";
-import type { InMemoryOpenTofuControlStore, OpenTofuControlStore } from "../deploy-control/store.ts";
+import type { UsageEvent } from "takosumi-contract/billing";
+import type { Capsule } from "takosumi-contract/capsules";
+import type { ProviderConnection } from "takosumi-contract/connections";
+import type { Workspace, WorkspaceMember } from "takosumi-contract/workspaces";
 import type { SqlClient } from "../../adapters/storage/sql.ts";
 import type { D1Like } from "../../adapters/storage/d1.ts";
 import { appHiddenFromViewer, type AppListViewer } from "./list-visibility.ts";
@@ -63,6 +66,28 @@ export interface AppOwnershipStore extends AppAccessResolver {
   putAccountBillingBinding(record: AccountBillingBinding): Promise<boolean>;
   setConnectionOwnerIfMissing(connectionId: string, ownerAccountId: string): Promise<boolean>;
   setUsagePayerIfMissing(eventId: string, payerAccountId: string): Promise<boolean>;
+}
+
+interface AppOwnershipControlReader {
+  getCapsule(id: string): Promise<Pick<Capsule, "status" | "workspaceId"> | undefined>;
+  listCapsules(): Promise<readonly Pick<Capsule, "id">[]>;
+  getWorkspace(id: string): Promise<Pick<Workspace, "ownerUserId"> | undefined>;
+  getWorkspaceMember(workspaceId: string, accountId: string):
+    Promise<Pick<WorkspaceMember, "roles" | "status"> | undefined>;
+}
+
+interface InMemoryAppOwnershipControl extends AppOwnershipControlReader {
+  getCapsuleOwnership?(capsuleId: string): CapsuleOwnership | undefined;
+  setCapsuleOwnership?(record: CapsuleOwnership, onlyIfMissing?: boolean, expectedOwnershipEpoch?: number): boolean;
+  listCapsuleMembers?(capsuleId: string): readonly CapsuleMember[];
+  putCapsuleMember?(member: CapsuleMember): boolean;
+  deleteCapsuleMember?(capsuleId: string, accountId: string): boolean;
+  getConnection(id: string): Promise<ProviderConnection | undefined>;
+  putConnection(connection: ProviderConnection): Promise<ProviderConnection>;
+  setUsagePayerIfMissing?(eventId: string, payerAccountId: string): boolean;
+  listWorkspaces(): Promise<readonly Pick<Workspace, "id">[]>;
+  listUsageEvents(workspaceId: string): Promise<readonly UsageEvent[]>;
+  putUsageEvent(event: UsageEvent): Promise<UsageEvent>;
 }
 
 type OwnershipRow = {
@@ -186,8 +211,9 @@ function validBilling(row: AccountBillingBinding): void {
   }
 }
 
-abstract class BaseAppOwnershipStore implements AppOwnershipStore {
-  constructor(protected readonly control: OpenTofuControlStore) {}
+abstract class BaseAppOwnershipStore<Control extends AppOwnershipControlReader = AppOwnershipControlReader>
+  implements AppOwnershipStore {
+  constructor(protected readonly control: Control) {}
   abstract getOwnership(capsuleId: string): Promise<CapsuleOwnership | undefined>;
   abstract putOwnership(record: CapsuleOwnership, expectedOwnershipEpoch?: number): Promise<boolean>;
   abstract initializeOwnershipIfMissing(record: CapsuleOwnership): Promise<boolean>;
@@ -265,18 +291,17 @@ abstract class BaseAppOwnershipStore implements AppOwnershipStore {
   }
 }
 
-export class InMemoryAppOwnershipStore extends BaseAppOwnershipStore {
+export class InMemoryAppOwnershipStore extends BaseAppOwnershipStore<InMemoryAppOwnershipControl> {
   readonly #members = new Map<string, CapsuleMember>();
   readonly #billing = new Map<string, AccountBillingBinding>();
-  constructor(control: OpenTofuControlStore) {
+  constructor(control: InMemoryAppOwnershipControl) {
     super(control);
-    const memory = control as InMemoryOpenTofuControlStore;
-    if (typeof memory.getCapsuleOwnership !== "function" || typeof memory.setCapsuleOwnership !== "function") {
+    if (typeof control.getCapsuleOwnership !== "function" || typeof control.setCapsuleOwnership !== "function") {
       throw new TypeError("InMemoryAppOwnershipStore requires in-memory ownership storage");
     }
   }
   async getOwnership(id: string): Promise<CapsuleOwnership | undefined> {
-    const control = this.control as import("../deploy-control/store.ts").InMemoryOpenTofuControlStore;
+    const control = this.control;
     return typeof control.getCapsuleOwnership === "function"
       ? control.getCapsuleOwnership(id)
       : undefined;
@@ -290,7 +315,7 @@ export class InMemoryAppOwnershipStore extends BaseAppOwnershipStore {
     if (!capsule || (current?.ownershipEpoch ?? 0) !== expectedOwnershipEpoch ||
       (current != null && current.ownerAccountId !== record.ownerAccountId &&
         record.ownershipEpoch !== expectedOwnershipEpoch + 1)) return false;
-    const control = this.control as import("../deploy-control/store.ts").InMemoryOpenTofuControlStore;
+    const control = this.control;
     const changed = typeof control.setCapsuleOwnership === "function" &&
       control.setCapsuleOwnership(record, false, expectedOwnershipEpoch);
     if (!changed) return false;
@@ -303,7 +328,7 @@ export class InMemoryAppOwnershipStore extends BaseAppOwnershipStore {
     if (await this.getOwnership(record.capsuleId)) return false;
     const capsule = await this.control.getCapsule(record.capsuleId);
     if (!capsule) return false;
-    const control = this.control as import("../deploy-control/store.ts").InMemoryOpenTofuControlStore;
+    const control = this.control;
     const changed = typeof control.setCapsuleOwnership === "function" &&
       control.setCapsuleOwnership(record, true);
     if (!changed) return false;
@@ -312,7 +337,7 @@ export class InMemoryAppOwnershipStore extends BaseAppOwnershipStore {
     return true;
   }
   async listMembers(id: string): Promise<readonly CapsuleMember[]> {
-    const control = this.control as import("../deploy-control/store.ts").InMemoryOpenTofuControlStore;
+    const control = this.control;
     if (typeof control.listCapsuleMembers === "function") return control.listCapsuleMembers(id);
     return [...this.#members.values()].filter((row) => row.capsuleId === id).map((row) => structuredClone(row));
   }
@@ -320,13 +345,13 @@ export class InMemoryAppOwnershipStore extends BaseAppOwnershipStore {
     validMember(record);
     const owner = await this.getOwnership(record.capsuleId);
     if (!owner || owner.ownerAccountId === record.accountId) return false;
-    const control = this.control as import("../deploy-control/store.ts").InMemoryOpenTofuControlStore;
+    const control = this.control;
     if (typeof control.putCapsuleMember === "function") return control.putCapsuleMember(record);
     this.#members.set(`${record.capsuleId}\0${record.accountId}`, structuredClone(record));
     return true;
   }
   async deleteMember(id: string, accountId: string): Promise<boolean> {
-    const control = this.control as import("../deploy-control/store.ts").InMemoryOpenTofuControlStore;
+    const control = this.control;
     if (typeof control.deleteCapsuleMember === "function") return control.deleteCapsuleMember(id, accountId);
     return this.#members.delete(`${id}\0${accountId}`);
   }
@@ -346,24 +371,23 @@ export class InMemoryAppOwnershipStore extends BaseAppOwnershipStore {
   }
   async setUsagePayerIfMissing(id: string, payer: string): Promise<boolean> {
     if (!id || !payer) return false;
-    const control = this.control as import("../deploy-control/store.ts").InMemoryOpenTofuControlStore;
+    const control = this.control;
     if (typeof control.setUsagePayerIfMissing === "function") return control.setUsagePayerIfMissing(id, payer);
     // Structural test/control adapters can replace a row directly. Read back
     // verifies that the adapter actually persisted the new payer.
     for (const workspace of await this.control.listWorkspaces()) {
-      const current = (await this.control.listUsageEvents(workspace.id)).find((row) => row.id === id) as
-        (import("takosumi-contract/billing").UsageEvent & { payerAccountId?: string }) | undefined;
+      const current = (await this.control.listUsageEvents(workspace.id)).find((row) => row.id === id);
       if (!current || current.payerAccountId) continue;
       await this.control.putUsageEvent({ ...current, payerAccountId: payer });
       return (await this.control.listUsageEvents(workspace.id)).some((row) =>
-        row.id === id && (row as typeof current).payerAccountId === payer);
+        row.id === id && row.payerAccountId === payer);
     }
     return false;
   }
 }
 
 export class SqlAppOwnershipStore extends BaseAppOwnershipStore {
-  constructor(readonly client: SqlClient, control: OpenTofuControlStore) { super(control); }
+  constructor(readonly client: SqlClient, control: AppOwnershipControlReader) { super(control); }
   override async listAccessibleApps(accountId: string, page: { cursor?: string; limit?: number } = {}):
     Promise<{ apps: readonly AppAccess[]; nextCursor?: string }> {
     const limit = appListLimit(page);
@@ -516,7 +540,7 @@ export class D1AppOwnershipStore extends BaseAppOwnershipStore {
   #presentColumns = new Set<string>();
   /** Fence-only negative cache; writes keep the uncached probe. */
   #fenceSchemaAbsentUntil = 0;
-  constructor(readonly db: D1Like, control: OpenTofuControlStore, private readonly now: () => number = Date.now) { super(control); }
+  constructor(readonly db: D1Like, control: AppOwnershipControlReader, private readonly now: () => number = Date.now) { super(control); }
   async #column(table: string, column: string): Promise<boolean> {
     const key = `${table}.${column}`;
     if (this.#presentColumns.has(key)) return true;
