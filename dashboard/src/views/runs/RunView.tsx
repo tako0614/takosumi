@@ -1082,6 +1082,12 @@ function Inner(props: { readonly session: SessionRecord }) {
       current?.id === plan.id && current.capsuleId === plan.capsuleId &&
       current.workspaceId === plan.workspaceId && current.type === plan.type;
   };
+  const leavingReview = new DOMException("The Run review is navigating away.", "AbortError");
+  const guardRunDispatch = () => {
+    // Dispatch runs after authentication. A write that was sent can still
+    // settle while the router waits for the destination.
+    if (isRouting()) throw leavingReview;
+  };
   const heldUninstallApp = (r: Run | undefined): string | undefined =>
     r?.type === "destroy_plan" && isUninstallReviewHeld([
       props.session.subject,
@@ -1093,28 +1099,31 @@ function Inner(props: { readonly session: SessionRecord }) {
 
   const approve = createAction(async (attempt: ApplyAttempt) => {
     const current = runLatest();
-    if (!ownsApply(attempt) || !canApproveCurrentRun(current) || heldUninstallApp(current)) return;
+    if (isRouting() || !ownsApply(attempt) || !canApproveCurrentRun(current) || heldUninstallApp(current)) return;
     try {
-      const approved = await approveRun(attempt.plan, { isCurrent: () => ownsApply(attempt) });
+      const approved = await approveRun(attempt.plan, {
+        isCurrent: () => ownsApply(attempt),
+        beforeDispatch: guardRunDispatch,
+      });
       if (!ownsApply(attempt)) return;
       mutateRun(approved);
       await Promise.all([run.error ? refetchRun() : undefined, refetchLogs()]);
     } catch (cause) {
-      if (ownsApply(attempt)) throw cause;
+      if (cause !== leavingReview && ownsApply(attempt)) throw cause;
     }
   });
   const cancel = createAction(async (attempt: ApplyAttempt) => {
     const current = runLatest();
-    if (!ownsApply(attempt) || !current || !canCancelRun(current)) return;
+    if (isRouting() || !ownsApply(attempt) || !current || !canCancelRun(current)) return;
     const { isCurrent: ownsRead } = readOptions();
     const isCurrent = () => ownsRead() && ownsApply(attempt);
     try {
-      const cancelled = await cancelRun(current, { isCurrent });
+      const cancelled = await cancelRun(current, { isCurrent, beforeDispatch: guardRunDispatch });
       if (!isCurrent()) return;
       mutateRun(cancelled);
       await Promise.all([run.loading || run.error ? refetchRun() : undefined, refetchLogs()]);
     } catch (cause) {
-      if (isCurrent()) throw cause;
+      if (cause !== leavingReview && isCurrent()) throw cause;
     }
   });
 
@@ -1261,16 +1270,11 @@ function Inner(props: { readonly session: SessionRecord }) {
       setNeedsConfirm(true);
       return;
     }
-    const leavingReview = new DOMException("The Run review is navigating away.", "AbortError");
     try {
       envelope = await createApplyRun(currentRun, {
         timeoutMs: APPLY_REQUEST_TIMEOUT_MS,
         isCurrent: () => ownsApply(attempt),
-        // This check runs after authentication. An Apply already sent can
-        // still settle while the router waits for the destination.
-        beforeDispatch: () => {
-          if (isRouting()) throw leavingReview;
-        },
+        beforeDispatch: guardRunDispatch,
       });
     } catch (error) {
       if (error === leavingReview || !ownsApply(attempt)) return;
@@ -1447,7 +1451,7 @@ function Inner(props: { readonly session: SessionRecord }) {
 
   const confirmApprove = async (): Promise<void> => {
     const r = runLatest();
-    if (!r || !canApproveCurrentRun(r) || approve.busy() || heldUninstallApp(r)) return;
+    if (isRouting() || !r || !canApproveCurrentRun(r) || approve.busy() || heldUninstallApp(r)) return;
     const attempt = { plan: r, epoch: runEpoch };
     if (!ownsApply(attempt)) return;
     if (r.type !== "destroy_plan") {
@@ -1469,7 +1473,7 @@ function Inner(props: { readonly session: SessionRecord }) {
   };
   const confirmCancel = async (): Promise<void> => {
     const r = runLatest();
-    if (!r || !canCancelRun(r) || cancel.busy()) return;
+    if (isRouting() || !r || !canCancelRun(r) || cancel.busy()) return;
     const attempt = { plan: r, epoch: runEpoch };
     if (!ownsApply(attempt)) return;
     const operation = operationLabel(r?.type);

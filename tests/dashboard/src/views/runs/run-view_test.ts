@@ -73,8 +73,8 @@ describe("RunView", () => {
   test("a retained Restore Run has a history message and both approval guards apply", () => {
     expect(source).toContain('canApproveRun(r) && reviewState(r) === "ready"');
     expect(source).toContain('<Show when={canApproveCurrentRun(r()) && !heldUninstallApp(r())}>');
-    expect(source).toContain('if (!r || !canApproveCurrentRun(r) || approve.busy() || heldUninstallApp(r)) return;');
-    expect(source).toContain('if (!ownsApply(attempt) || !canApproveCurrentRun(current) || heldUninstallApp(current)) return;');
+    expect(source).toContain('if (isRouting() || !r || !canApproveCurrentRun(r) || approve.busy() || heldUninstallApp(r)) return;');
+    expect(source).toContain('if (isRouting() || !ownsApply(attempt) || !canApproveCurrentRun(current) || heldUninstallApp(current)) return;');
     expect(source).toContain('if (!ok || !ownsApply(attempt) || !canApproveCurrentRun(runLatest()) || approve.busy() || heldUninstallApp(r)) return;');
     expect(source).toContain('if (r.type === "restore" && r.status === "waiting_approval")');
     expect(source).toContain('t("run.summary.restoreApprovalRetired")');
