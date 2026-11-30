@@ -430,9 +430,6 @@ async function stubProviderDestinationFixture(
     });
     if (attempt) return route.fulfill({ status: attempt.status, json: attempt.json });
     if (path === "/api/v1/credential-recipes") return route.fulfill({ json: { recipes: REFERENCE_CREDENTIAL_RECIPES } });
-    if (path === "/api/v1/apps" && url.searchParams.get("projection") === INSTALLED_APP_PROJECTION) {
-      return route.fulfill({ json: { projection: INSTALLED_APP_PROJECTION, installedApps: [], complete: true } });
-    }
     if (path === "/api/v1/apps") return route.fulfill({ json: { apps: [{
       capsuleId: "cap_provider_destination_e2e",
       name: "cloudflare-service",
@@ -588,7 +585,11 @@ async function startReadinessBrowserFixture(
   await stubProviderDestinationFixture(page, [], []);
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
-    const path = new URL(request.url()).pathname;
+    const url = new URL(request.url());
+    const path = url.pathname;
+    if (path === "/api/v1/apps" && url.searchParams.get("projection") === INSTALLED_APP_PROJECTION) {
+      return route.fulfill({ json: { projection: INSTALLED_APP_PROJECTION, installedApps: [], complete: true } });
+    }
     if (
       path === "/api/v1/runs/run_provider_plan_e2e/apply" &&
       request.method() === "POST"
