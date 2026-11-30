@@ -10,9 +10,11 @@ import type {
   CredentialRecipe,
   CredentialRecipePresentationText,
 } from "takosumi-contract";
+import { isOpenTofuIdentifier } from "takosumi-contract/provider-env-rules";
 
 export interface ProviderCredentialField {
-  readonly envName: string;
+  readonly name: string;
+  readonly destination: "env" | "providerConfig";
   readonly label: string;
   readonly required: boolean;
   readonly secret: boolean;
@@ -84,7 +86,7 @@ export function providerSetupOptionsFromCredentialRecipes(
         const presentation = definition.presentation;
         if (presentation?.showInConnectionSetup !== true) return [];
 
-        const fields = Object.entries(definition.env ?? {}).flatMap(
+        const fields: ProviderCredentialField[] = Object.entries(definition.env ?? {}).flatMap(
           ([envName, material]) => {
             const hint = definition.inputHints?.[envName];
             if (
@@ -105,7 +107,8 @@ export function providerSetupOptionsFromCredentialRecipes(
             );
             return [
               {
-                envName,
+                name: envName,
+                destination: "env" as const,
                 label,
                 required: hint?.required ?? true,
                 // A service hint may make a non-secret value private in the
@@ -116,6 +119,16 @@ export function providerSetupOptionsFromCredentialRecipes(
             ];
           },
         );
+        for (const [name, text] of Object.entries(presentation.providerConfigFields ?? {})) {
+          if (!isOpenTofuIdentifier(name)) continue;
+          fields.push({
+            name,
+            destination: "providerConfig",
+            label: credentialRecipePresentationText(text, locale) ?? readableToken(name),
+            required: true,
+            secret: false,
+          });
+        }
         if (fields.length === 0) return [];
 
         const authModeLabel =

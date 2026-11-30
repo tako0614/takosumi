@@ -17,6 +17,9 @@ renewable_env_capability:
   minimum_provider_version: 4.1.0
 auth_modes:
   token:
+    presentation:
+      show_in_connection_setup: true
+      display_name: { en: Host API v1, ja: Host API v1 }
     runtime_inputs:
       contract: takosumi.provider-runtime-inputs/v1
       nonce_argument: runtime_input_nonce
@@ -36,6 +39,18 @@ auth_modes:
         from: value
         name: space
   host-v2-worker-token:
+    presentation:
+      show_in_connection_setup: true
+      display_name: { en: Host API v2 (Provider 5), ja: Host API v2（Provider 5） }
+      description:
+        en: Use the endpoint, Space and intent store assigned by your operator for this Host. Use a token issued for the same Host and Space.
+        ja: このHost向けに運用者が指定した接続先、Space、操作記録ストアを入力します。同じHostとSpaceのトークンを使ってください。
+      provider_config_fields:
+        endpoint: { en: Host endpoint, ja: Hostの接続先URL }
+        host_api_root: { en: Host API root URL, ja: Host APIのルートURL }
+        space: { en: Space, ja: Space }
+        store_id: { en: Intent store ID, ja: 操作記録ストアID }
+        intent_store_slot: { en: Intent store slot, ja: 操作記録ストアのスロット }
     runtime_inputs:
       contract: takosumi.provider-runtime-inputs/v2
       nonce_argument: runtime_input_nonce

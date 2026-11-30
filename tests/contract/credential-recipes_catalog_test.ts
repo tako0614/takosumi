@@ -315,6 +315,7 @@ test("the explicit v2 Worker auth mode uses a direct Host bearer and a v2 target
   const mode = recipe?.authModes["host-v2-worker-token"];
   expect(mode).toEqual({
     env: { TAKOFORM_TOKEN: { from: "secret", name: "token" } },
+    presentation: expect.objectContaining({ showInConnectionSetup: true }),
     runtimeInputs: {
       contract: "takosumi.provider-runtime-inputs/v2",
       nonceArgument: "runtime_input_nonce",

@@ -63,6 +63,7 @@ interface ParsedAuthModePresentation {
   readonly show_in_connection_setup?: boolean;
   readonly display_name?: ParsedPresentationText;
   readonly description?: ParsedPresentationText;
+  readonly provider_config_fields?: Readonly<Record<string, ParsedPresentationText>>;
   readonly setup_guide?: {
     readonly url: string;
     readonly steps?: readonly ParsedPresentationText[];
@@ -207,6 +208,9 @@ for (const name of names) {
                     : {}),
                   ...(mode.presentation.description !== undefined
                     ? { description: mode.presentation.description }
+                    : {}),
+                  ...(mode.presentation.provider_config_fields
+                    ? { providerConfigFields: mode.presentation.provider_config_fields }
                     : {}),
                   ...(mode.presentation.setup_guide
                     ? {
