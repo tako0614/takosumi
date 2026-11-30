@@ -3943,6 +3943,7 @@ export function workspaceProjectAndCapsuleRequestSchemas(): Record<
       type: "object",
       properties: {
         compatibilityReportId: { type: "string" },
+        requireInitialState: { const: true },
         runnerId: { type: "string" },
       },
       additionalProperties: false,

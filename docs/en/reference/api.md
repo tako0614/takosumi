@@ -638,6 +638,12 @@ data and settings.
 | GET | `/api/v1/capsules/{capsuleId}/backups` | List backups taken of the app |
 | POST | `/api/v1/capsules/{capsuleId}/backups` | Create a Capsule Backup |
 
+To retry an initial install, include `requireInitialState: true` in the body of
+`POST /api/v1/capsules/{capsuleId}/plan`. The server checks that the app has
+generation 0 and no current StateVersion before preparation and when saving
+the Plan. If the condition no longer holds, it returns `409` without creating
+a Plan Run.
+
 `GET /api/v1/capsules/{capsuleId}/install-config-re-adoption-context?revisionPlanId={id}`
 requires `change_settings` and the existing designated-delegate owner check.
 It accepts one exact, nonempty `revisionPlanId` of at most 256 characters. Its

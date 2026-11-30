@@ -101,7 +101,11 @@ async function compose(backend: Backend, runner: OpenTofuRunner): Promise<{
 async function ownedAppFixture(
   kind: Backend,
   installRef: string,
-  options: { readonly sourceText?: string; readonly initialApplyFails?: boolean } = {},
+  options: {
+    readonly sourceText?: string;
+    readonly initialApplyFails?: boolean;
+    readonly deferInitialApply?: boolean;
+  } = {},
 ) {
   const branchHeads = new Map<string, string>([["main", MAIN_HEAD]]);
   let applyFails = options.initialApplyFails ?? false;
@@ -258,14 +262,19 @@ async function ownedAppFixture(
     installPlan = (await advanced.json()).installPlan;
   }
   expect(installPlan.planRunId).toBeString();
-  const initialApply = await applyPlanRun(installPlan.planRunId!);
+  const initialApply = options.deferInitialApply ? undefined : await applyPlanRun(installPlan.planRunId!);
   const capsuleId = installPlan.capsuleId!;
   const sourceId = installPlan.sourceId!;
   const capsule = await deployStore.getCapsule(capsuleId);
-  expect(capsule).toMatchObject({
-    status: options.initialApplyFails ? "error" : "active",
-    currentStateGeneration: 1,
-  });
+  if (options.deferInitialApply) {
+    expect(capsule?.currentStateGeneration).toBe(0);
+    expect(capsule?.currentStateVersionId).toBeUndefined();
+  } else {
+    expect(capsule).toMatchObject({
+      status: options.initialApplyFails ? "error" : "active",
+      currentStateGeneration: 1,
+    });
+  }
   expect((await appOwnership.getOwnership(capsuleId))?.ownerAccountId).toBe(OWNER);
   expect(await deployStore.getSource(sourceId)).toMatchObject({
     ownerCapsuleId: capsuleId,
@@ -448,6 +457,55 @@ test("[memory] Review again after an initial persisted Apply failure reviews the
 });
 
 for (const kind of BACKENDS) {
+  test(`[${kind}] a first-install retry cannot publish a Plan after another Apply commits`, async () => {
+    const fixture = await ownedAppFixture(kind, PINNED, { deferInitialApply: true });
+    const path = `/api/v1/capsules/${fixture.capsuleId}/plan`;
+    const capsule = (await fixture.deployStore.getCapsule(fixture.capsuleId))!;
+    expect(capsule.compatibilityReportId).toBeString();
+    const body = { compatibilityReportId: capsule.compatibilityReportId, requireInitialState: true };
+    expect((await fixture.route("POST", path, { ...body, requireInitialState: "true" })).status).toBe(400);
+
+    const accepted = await fixture.route("POST", path, body);
+    expect(accepted.status).toBe(201);
+    const validPlan = await fixture.deployStore.getPlanRun((await accepted.json()).run.id);
+    expect(validPlan).toMatchObject({ operation: "create", baseStateGeneration: 0 });
+
+    const original = fixture.deployStore.preparePlanRun.bind(fixture.deployStore);
+    let racedPlanId: string | undefined;
+    fixture.deployStore.preparePlanRun = async (input) => {
+      racedPlanId = input.run.id;
+      expect(input.expectedCapsulePlanAuthority).toMatchObject({
+        currentStateGeneration: 0, currentStateVersionId: undefined,
+      });
+      const applied = await fixture.applyPlanRun(fixture.initialPlanRunId);
+      expect(applied.run.status).toBe("succeeded");
+      return await original(input);
+    };
+    try {
+      const rejected = await fixture.route("POST", path, body);
+      expect(rejected.status).toBe(409);
+      expect((await rejected.json()).error).toMatchObject({
+        code: "failed_precondition",
+        details: { reason: "capsule_configuration_identity_conflict" },
+      });
+    } finally {
+      fixture.deployStore.preparePlanRun = original;
+    }
+    expect(racedPlanId).toBeString();
+    expect((await fixture.deployStore.getPlanRun(racedPlanId!)) ?? null).toBeNull();
+    expect((await fixture.deployStore.getPlanRunInputs(racedPlanId!)) ?? null).toBeNull();
+    expect(fixture.planJobs).toHaveLength(2);
+    expect(fixture.applyJobs).toHaveLength(1);
+
+    const alreadyApplied = await fixture.route("POST", path, body);
+    expect(alreadyApplied.status).toBe(409);
+    expect((await alreadyApplied.json()).error).toMatchObject({
+      code: "failed_precondition",
+      details: { reason: "state_generation_mismatch" },
+    });
+    expect(fixture.planJobs).toHaveLength(2);
+  });
+
   test(`[${kind}] repeating a rollback start with the same key reviews one Plan`, async () => {
     const fixture = await ownedAppFixture(kind, PINNED);
     const capsule = (await fixture.deployStore.getCapsule(fixture.capsuleId))!;

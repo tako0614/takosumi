@@ -246,7 +246,7 @@ export const ALLOWED_KEYS: Record<
     "configuration",
     "providerBindings",
   ]),
-  capsulePlan: new Set(["runnerId", "compatibilityReportId"]),
+  capsulePlan: new Set(["runnerId", "compatibilityReportId", "requireInitialState"]),
   capsuleDestroyPlan: new Set(["runnerId", "recoverySourceSnapshotId"]),
   runApprove: new Set(["reason"]),
   billingSettingsUpdate: new Set(["billingSettings"]),

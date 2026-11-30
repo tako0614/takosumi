@@ -374,6 +374,9 @@ export async function handleCapsules(
     if (leaf === "plan" && segments.length === 3) {
       if (method !== "POST") return methodNotAllowed("POST");
       const body = await readJsonObject(request.clone()).catch(() => null);
+      if (body?.requireInitialState !== undefined && body.requireInitialState !== true) {
+        return errorJson("invalid_request", "requireInitialState must be true when supplied.", 400);
+      }
       const compatibilityReportId =
         typeof body?.compatibilityReportId === "string" &&
         body.compatibilityReportId.trim()
@@ -391,6 +394,7 @@ export async function handleCapsules(
         {
           actor: ctx.session.subject,
           ...(compatibilityReportId ? { compatibilityReportId } : {}),
+          ...(body?.requireInitialState === true ? { requireInitialState: true } : {}),
           ...(runnerProfileId ? { runnerProfileId } : {}),
         },
       );

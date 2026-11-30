@@ -757,6 +757,11 @@ Run は必ず計画の作成から始まります。
 | GET      | `/api/v1/capsules/{capsuleId}/backups`      | そのアプリのバックアップを一覧する |
 | POST     | `/api/v1/capsules/{capsuleId}/backups`      | Capsule のバックアップを作る |
 
+初回導入を再試行する場合は、`POST /api/v1/capsules/{capsuleId}/plan` の本文に
+`requireInitialState: true` を指定できます。サーバーは、状態世代が 0 で現行の
+StateVersion がないことを、準備前と Plan 保存時に確認します。条件が変わった場合は
+`409` を返し、新しい Plan Run は作られません。
+
 ### Interface links
 
 | メソッド | パス | 説明 |
