@@ -11,6 +11,7 @@ import type {
   JsonRecord,
   RunWorkspace,
   CommandContext,
+  SpawnedCommand,
 } from "./types.ts";
 import {
   isRecord,
@@ -23,6 +24,8 @@ import {
   openTofuCommandContext,
 } from "./credentials.ts";
 import { noteRunDeadlineReached, remainingRunBudgetMs } from "./run_deadline.ts";
+
+export type { SpawnedCommand } from "./types.ts";
 
 /**
  * Upper bound of the window between asking a command the run deadline is
@@ -167,12 +170,6 @@ export async function readOpenTofuOutputsFromStateFile(
     return undefined;
   }
   return outputs;
-}
-
-/** The live child a {@link runCommand} caller may observe, but not write to. */
-export interface SpawnedCommand {
-  readonly pid: number;
-  readonly exited: Promise<number>;
 }
 
 export async function runCommand(
