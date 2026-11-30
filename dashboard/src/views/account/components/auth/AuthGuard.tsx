@@ -50,12 +50,15 @@ type AuthState = Exclude<SessionState["kind"], "loading"> | "loading";
  * product `useAuth()` session.
  */
 export default function AuthGuard(props: Props) {
+  const loc = useLocation();
   // Cache-first: the session is held module-side and survives navigation, so a
   // page change that already has a known session renders instantly instead of
   // re-probing /session/me and flashing a full-screen spinner every time.
   // App-owned screens need only the session. Legacy Workspace screens fetch
   // their own list without making it a prerequisite for signing in.
-  const cached = readSessionState(initialSessionOptions);
+  const cached = readSessionState(initialSessionOptions, {
+    returningHome: props.insideMain === true && loc.pathname === "/",
+  });
   const [session, setSession] = createSignal<SessionRecord | null>(
     cached.kind === "authenticated" ? cached.session : null,
   );
@@ -76,7 +79,6 @@ export default function AuthGuard(props: Props) {
   );
   const [checkingHomeSession, setCheckingHomeSession] = createSignal(false);
   const nav = useNavigate();
-  const loc = useLocation();
   const canSignInAgain = () => isHostedSessionUnavailable(failure()?.cause);
   const withRecoveryLayout = (body: JSX.Element) =>
     hadAuthenticatedSession() && failure()?.status === 0 && props.transportRecoveryLayout
