@@ -15,11 +15,10 @@ import {
   ControlApiError,
   ControlApiIndeterminateError,
   createApplyRun,
+  getCapsule,
   getRun,
   getRunCostInfo,
   getRunLogs,
-  planCapsule,
-  extractRunId,
   listCapsuleActivity,
   listStateVersions,
   openRunStream,
@@ -40,6 +39,7 @@ import CostSummary from "../../components/run/CostSummary.tsx";
 import PlanResourceList from "../../components/run/PlanResourceList.tsx";
 import PolicyReasonList from "../../components/run/PolicyReasonList.tsx";
 import { runFailureHint, runApplyRequiresRecovery } from "../../lib/run-errors.ts";
+import { defaultRetryPlanApi, retryPlanForRun } from "../../lib/run-retry.ts";
 import { isAppRemovalRun } from "../../lib/app-access.ts";
 import { runStatusLabel } from "../../lib/labels.ts";
 import {
@@ -427,6 +427,7 @@ export default function InstallExecution(props: Props) {
   const [approving, setApproving] = createSignal(false);
   const [confirmed, setConfirmed] = createSignal(false);
   const [restarting, setRestarting] = createSignal(false);
+  const retryApi = defaultRetryPlanApi();
   const [error, setError] = createSignal<string | null>(null);
   const [hasSeenApply, setHasSeenApply] = createSignal(false);
   createEffect(on(() => run.error, (error) => {
@@ -757,7 +758,7 @@ export default function InstallExecution(props: Props) {
     setStalePlanId(undefined);
     mutate(undefined); setRunId(id);
   });
-  const retryFailedApply = async () => {
+  const retryFailedInstall = async () => {
     const previous = runLatest();
     const capsuleId = previous?.capsuleId;
     if (!previous || !capsuleId || restarting() || applyRequiresRecovery()) return;
@@ -766,9 +767,10 @@ export default function InstallExecution(props: Props) {
     if (!isCurrent()) return;
     setRestarting(true); setError(null);
     try {
-      const result = await planCapsule(capsuleId, { isCurrent });
+      const capsule = await getCapsule(capsuleId, { cache: "no-store", isCurrent });
       if (!isCurrent()) return;
-      const id = extractRunId(result);
+      const id = await retryPlanForRun(previous, capsule, retryApi, isCurrent);
+      if (!isCurrent()) return;
       if (!id) throw new Error(t("installStore.planMissing"));
       setConfirmed(false); setApplyUnconfirmed(false); mutate(undefined); setRunId(id);
     } catch (cause) {
@@ -858,11 +860,8 @@ export default function InstallExecution(props: Props) {
     props.onState?.(failed() || error() ? "failed" : planReady() ? "ready" : "installing");
   });
 
-  // Only the first install retries by re-planning the app as it stands. An
-  // update, version choice, rollback, settings change or removal was planned
-  // for a specific revision or operation, so its retry goes back through the
-  // request that created it (onRestart, with a fresh key) — or, without one,
-  // the review only closes.
+  // The first install retries against its reviewed source or retained partial
+  // state. Other reviews retry via the request that created them.
   const isInstall = () => (props.purpose ?? "install") === "install";
   const canRetryApply = () => isInstall();
   const canRestart = () => Boolean(props.onRestart) && (!isInstall() || !hasSeenApply());
@@ -1181,7 +1180,7 @@ export default function InstallExecution(props: Props) {
                 <p>{runFailureHint(current().errorCode)}</p>
                 <div class="iv-action-row">
                   <Show when={!applyRequiresRecovery() && isInstall() && isApplyRun(current().type) && canRetryApply()}>
-                    <Button type="button" variant="primary" busy={restarting()} onClick={() => void retryFailedApply()}>{t("installStore.retryInstall")}</Button>
+                    <Button type="button" variant="primary" busy={restarting()} onClick={() => void retryFailedInstall()}>{t("installStore.retryInstall")}</Button>
                   </Show>
                   <Show when={!applyRequiresRecovery() && isInstall() && isReviewRun(current().type)}>
                     <Button
@@ -1189,7 +1188,7 @@ export default function InstallExecution(props: Props) {
                       variant="primary"
                       busy={restarting()}
                       disabled={restarting()}
-                      onClick={() => void (canRestart() ? restartWithLatestSource() : retryFailedApply())}
+                      onClick={() => void (canRestart() ? restartWithLatestSource() : retryFailedInstall())}
                     >
                       {canRestart() ? (props.restartLabel ?? t("installStore.restartWithLatestSource")) : t("installStore.retryInstall")}
                     </Button>

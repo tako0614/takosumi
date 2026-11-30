@@ -18,6 +18,7 @@ const capId = "cap_provider_destination_e2e";
 const sourceId = "src_provider_destination_e2e";
 const planId = "run_provider_plan_e2e";
 const applyId = "run_provider_apply_e2e";
+const compatibilityReportId = "report_inline_fixture";
 const now = "2026-10-27T01:00:00.000Z";
 const sourceCommit = "0123456789abcdef0123456789abcdef01234567";
 const cloudflare = "registry.opentofu.org/cloudflare/cloudflare";
@@ -74,9 +75,17 @@ async function detailFixture(
     { address: "cloudflare_workers_script.app", type: "cloudflare_workers_script", actions: ["create"] },
     { address: "cloudflare_d1_database.data", type: "cloudflare_d1_database", actions: ["create"] },
   ];
-  const plan = () => ({ id: retryCount ? `run_retry_fixture_${retryCount}` : attempts.latest()?.planRunId ?? planId, workspaceId: "ws_alpha", capsuleId: capId, type: "plan", status: retryCount && retryFailed ? "failed" : "succeeded", summary: { add: 2, change: 0, destroy: 0 }, planResources, policyStatus: "pass", createdBy: "portable-e2e", createdAt: retryCount ? new Date(Date.parse(now) + 120000 + retryCount * 1000).toISOString() : now });
-  const apply = () => ({ ...plan(), id: applyId, planRunId: planId, type: "apply", status: applyStatus, errorCode: applyStatus === "failed" ? "runner_apply_failed" : undefined, createdAt: "2026-10-27T01:01:00.000Z" });
-  const capsule = () => ({ id: capId, workspaceId: "ws_alpha", sourceId, name: "cloudflare-service", slug: "cloudflare-service", installConfigId: "cfg-default-opentofu-capsule", environment: "production", status: capsuleStatus, currentStateGeneration: capsuleStatus === "pending" ? 0 : 1, currentStateVersionId: capsuleStatus === "pending" ? undefined : "sv_inline", uninstall: uninstallRecord, createdAt: now, updatedAt: now });
+  const plan = () => ({
+    id: retryCount ? `run_retry_fixture_${retryCount}` : attempts.latest()?.planRunId ?? planId,
+    workspaceId: "ws_alpha", capsuleId: capId, type: "plan",
+    baseStateGeneration: retryCount && capsuleStatus !== "pending" ? 1 : 0,
+    sourceSnapshotId: "snap_inline", compatibilityReportId,
+    status: retryCount && retryFailed ? "failed" : "succeeded",
+    summary: { add: 2, change: 0, destroy: 0 }, planResources, policyStatus: "pass",
+    createdBy: "portable-e2e", createdAt: retryCount ? new Date(Date.parse(now) + 120000 + retryCount * 1000).toISOString() : now,
+  });
+  const apply = () => ({ ...plan(), id: applyId, planRunId: planId, baseStateGeneration: undefined, type: "apply", status: applyStatus, errorCode: applyStatus === "failed" ? "runner_apply_failed" : undefined, createdAt: "2026-10-27T01:01:00.000Z" });
+  const capsule = () => ({ id: capId, workspaceId: "ws_alpha", sourceId, name: "cloudflare-service", slug: "cloudflare-service", installConfigId: "cfg-default-opentofu-capsule", environment: "production", status: capsuleStatus, currentStateGeneration: capsuleStatus === "pending" ? 0 : 1, currentStateVersionId: capsuleStatus === "pending" ? undefined : "sv_inline", compatibilityReportId, uninstall: uninstallRecord, createdAt: now, updatedAt: now });
   // The control plane's view of the app (`GET /capsules/:id/app`), derived
   // from the same fixture state the Capsule read reports.
   const appView = () => {
@@ -198,6 +207,12 @@ async function detailFixture(
       return route.fulfill({ json: { capsule: capsule() } });
     }
     if (path === "/api/v1/state-versions/sv_inline/rollback-plan" && request.method() === "POST") { retryCount += 1; return route.fulfill({ status: 201, json: { run: plan() } }); }
+    if (path === "/api/v1/state-versions/sv_inline" && request.method() === "GET") return route.fulfill({
+      json: { stateVersion: {
+        id: "sv_inline", capsuleId: capId, workspaceId: "ws_alpha", environment: "production",
+        generation: 1, createdByRunId: applyId, createdAt: now,
+      } },
+    });
     if (path === `/api/v1/capsules/${capId}/plan`) { retryCount += 1; return route.fulfill({ json: { run: plan() } }); }
     if (path === "/api/v1/workspaces/ws_alpha/runs" || path === `/api/v1/capsules/${capId}/runs`) return route.fulfill({ json: { runs: applied ? [apply(), plan()] : [plan()] } });
     if (path.startsWith("/api/v1/runs/") && path.endsWith("/cost")) {
@@ -2628,27 +2643,57 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       await expect(issue).toHaveCount(0);
       expect(f.mutations).toEqual(mutations);
     });
-    test("failed Apply offers a new reviewed Plan without abandoning partial state or replaying Apply", async ({ page }) => {
+    for (const scenario of ["partial", "initial", "superseded"] as const) {
+    test({
+      partial: "inline retry reviews the partial state retained by its failed Apply",
+      initial: "inline retry sends the reviewed report and initial-state condition",
+      superseded: "inline retry refuses a failed Apply after another Apply installs the app",
+    }[scenario], async ({ page }) => {
       const f = await detailFixture(page, base);
+      const planPath = `/api/v1/capsules/${capId}/plan`;
+      const rollbackPath = "/api/v1/state-versions/sv_inline/rollback-plan";
+      const retryRequests: { path: string; body: unknown; idempotencyKey?: string }[] = [];
+      page.on("request", (request) => {
+        const path = new URL(request.url()).pathname;
+        if (request.method() !== "POST" || (path !== planPath && path !== rollbackPath)) return;
+        retryRequests.push({ path, body: request.postDataJSON(), idempotencyKey: request.headers()["idempotency-key"] });
+      });
       await page.goto(sourceUrl); await openInstallSheet(page);
       await waitForPlan(page);
       await page.getByRole("button", { name: "Install", exact: true }).click();
       await expect.poll(() => f.mutations.filter((m) => m === applyMutation).length).toBe(1);
-      f.fail(true); f.failRetry(true);
+      f.fail(scenario === "partial");
+      f.failRetry(true);
       const review = planReview(page);
       await expect(review.getByRole("button", { name: "Retry installation", exact: true })).toBeVisible({ timeout: 15_000 });
+      if (scenario === "superseded") f.problem("active");
+      const beforeRetry = [...f.mutations];
       await review.getByRole("button", { name: "Retry installation", exact: true }).click();
-      await expect.poll(() => f.mutations.filter((m) => m.endsWith(`/${capId}/plan`)).length).toBe(1);
+      const details = review.getByRole("link", { name: "Technical details", exact: true });
+      if (scenario === "superseded") {
+        await expect(review.getByRole("alert").filter({ hasText: "Another change was applied first" })).toBeVisible();
+        await expect(details).toHaveAttribute("href", `/runs/${applyId}`);
+        expect(f.mutations).toEqual(beforeRetry);
+        expect(retryRequests).toEqual([]);
+        return;
+      }
+      await expect(details).toHaveAttribute("href", "/runs/run_retry_fixture_1");
+      expect(f.mutations).toEqual([...beforeRetry, `POST ${scenario === "partial" ? rollbackPath : planPath}`]);
+      expect(retryRequests).toHaveLength(1);
+      if (scenario === "partial") {
+        expect(retryRequests[0]?.idempotencyKey).toBeTruthy();
+      } else {
+        expect(retryRequests[0]?.body).toEqual({ compatibilityReportId, requireInitialState: true });
+      }
       expect(f.mutations.filter((m) => m === applyMutation)).toHaveLength(1);
-      expect(f.mutations.some((m) => m.includes("/abandon") || m.startsWith("DELETE "))).toBe(false);
-      await expect(review.getByRole("link", { name: "Technical details", exact: true })).toHaveAttribute("href", "/runs/run_retry_fixture_1");
     });
+    }
     for (const retired of [true, false]) {
     test(retired
       ? "a late install retry 401 cannot redirect a replacement app page"
       : "a current install retry 401 preserves its review as the sign-in destination", async ({ page }) => {
       const f = await detailFixture(page, base);
-      const planPath = `/api/v1/capsules/${capId}/plan`;
+      const planPath = "/api/v1/state-versions/sv_inline/rollback-plan";
       await page.addInitScript((path) => {
         const fetch = window.fetch.bind(window);
         window.fetch = async (...args) => {

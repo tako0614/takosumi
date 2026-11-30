@@ -323,9 +323,9 @@ test("approving a removal asks first; it is never one click", () => {
   expect(approve.indexOf("await confirm(")).toBeLessThan(approve.indexOf("approveRun("));
 });
 
-test("only the first install retries by re-planning the app as it stands", () => {
-  // planCapsule (no snapshot) is reachable only for the install purpose; any
-  // other review retries through the request that created it.
+test("initial install retries use the shared selector and a fresh app read", () => {
+  expect(source).toContain('getCapsule(capsuleId, { cache: "no-store", isCurrent })');
+  expect(source).toContain("retryPlanForRun(previous, capsule, retryApi, isCurrent)");
   expect(source).toContain("const canRetryApply = () => isInstall();");
   expect(source).toContain("const applyRequiresRecovery = () => runApplyRequiresRecovery(runLatest());");
   expect(source).toContain("<Show when={!applyRequiresRecovery() && isInstall() && isApplyRun(current().type) && canRetryApply()}>");
