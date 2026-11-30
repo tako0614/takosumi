@@ -237,7 +237,11 @@ function ModuleChoice(props: { readonly attempt: InstallAttempt; readonly action
                 <strong>{module.path === "." ? t("installStore.rootConfiguration") : module.path}</strong>
                 <Show when={module.recommended}><span class="iv-recommendation">{t("installStore.moduleRecommended")}</span></Show>
                 <Show when={module.providers.length > 0}>
-                  <span class="iv-module-providers">{[...new Set(module.providers.map(readableProviderSourceLabel))].join(", ")}</span>
+                  <span class="iv-module-providers">{[...new Set(module.providers.map((source) => {
+                    const label = readableProviderSourceLabel(source);
+                    const version = module.providerVersions?.[source];
+                    return version ? `${label} ${version}` : label;
+                  }))].join(", ")}</span>
                 </Show>
               </span>
             </button>
