@@ -22,13 +22,32 @@
 
 import type { JsonValue } from "takosumi-contract";
 import type { Capsule } from "@takosumi/internal/deploy-control-api";
+import type { DispatchRuntimeInputs, RunDiagnostic } from "@takosumi/internal/deploy-control-api";
+import { providerVersionMeetsRuntimeInputFloor } from "takosumi-contract/credential-recipes";
 import type { CapsuleProviderRequirement } from "takosumi-contract/capsules";
 import type {
   RootProviderBinding,
   RootProviderRuntimeInputs,
+  RootProviderRequirement,
 } from "takosumi-rootgen";
 import type { ResolvedCapsuleProviderBinding } from "../connections/mod.ts";
-import { OpenTofuControllerError } from "./errors.ts";
+import { stableStringify } from "../../adapters/source/digest.ts";
+import {
+  OpenTofuControllerError,
+  RUNTIME_INPUT_MATERIALIZER_UNAVAILABLE_REASON,
+  RUNTIME_INPUTS_MATERIAL_UNUSABLE_REASON,
+  RUNTIME_INPUTS_PREVIOUS_GENERATION_UNREADABLE_REASON,
+  RUNTIME_INPUTS_PROFILE_MISSING_REASON,
+  RUNTIME_INPUTS_PROVIDER_VERSION_UNPROVEN_REASON,
+} from "./errors.ts";
+import { errorMessage } from "./projection.ts";
+import {
+  RuntimeInputPreviousGenerationError,
+  runtimeInputProviderInstanceForStorage,
+  type RuntimeInputAuthority,
+  type RuntimeInputMaterializer,
+} from "./runtime_input_materializer.ts";
+import type { RuntimeInputProviderInstanceWiring } from "./runtime_input_wiring.ts";
 
 /**
  * Provider context for a Capsule plan. A generated child-module wrapper is
@@ -61,6 +80,7 @@ export interface CapsulePlanContext {
  * path.
  */
 export interface PlanResolutionServiceDependencies {
+  readonly runtimeInputMaterializer?: Pick<RuntimeInputMaterializer, "profile" | "nonce">;
   /**
    * Run-scoped Provider Binding resolution. The controller passes the subset
    * of required providers that need Takosumi-managed credential material; other
@@ -79,14 +99,136 @@ export interface PlanResolutionServiceDependencies {
  * materialization rejection.
  */
 export class PlanResolutionService {
+  readonly #runtimeInputMaterializer?: Pick<RuntimeInputMaterializer, "profile" | "nonce">;
   readonly #resolveCapsuleProviderBindingsForRun: (
     capsule: Capsule,
     requiredProviders: readonly CapsuleProviderRequirement[],
   ) => Promise<readonly ResolvedCapsuleProviderBinding[]>;
 
   constructor(dependencies: PlanResolutionServiceDependencies) {
+    this.#runtimeInputMaterializer = dependencies.runtimeInputMaterializer;
     this.#resolveCapsuleProviderBindingsForRun =
       dependencies.resolveCapsuleProviderBindingsForRun;
+  }
+
+  /** Resolve value-free provider input wiring before root generation. */
+  async prepareRuntimeInputsForPlan(
+    context: PlanRuntimeInputContext,
+    input: {
+      readonly destroy: boolean;
+      readonly rootProviderRequirements: readonly RootProviderRequirement[];
+    },
+  ): Promise<PlanRuntimeInputResolution | undefined> {
+    const wiring = context.runtimeInputWiring;
+    if (!wiring || context.runtimeInputAuthority === undefined) return undefined;
+    const authority = context.runtimeInputAuthority;
+    const scopeRef = context.runtimeInputScopeRef;
+    const pinnedVersion = input.rootProviderRequirements.find(
+      (requirement) =>
+        requirement.moduleLocalName === wiring.moduleLocalName &&
+        requirement.childAlias === undefined,
+    )?.version;
+    if (
+      !providerVersionMeetsRuntimeInputFloor(
+        pinnedVersion,
+        wiring.minimumProviderVersion,
+      )
+    ) {
+      return {
+        diagnostic: {
+          severity: "warning",
+          code: RUNTIME_INPUTS_PROVIDER_VERSION_UNPROVEN_REASON,
+          message:
+            `run-scoped sensitive provider inputs stay inert: provider ` +
+            `${wiring.moduleLocalName} needs an exact supported release for ` +
+            `${wiring.minimumProviderVersion}: the same stable major at or ` +
+            `above that floor, or the exact declared unstable release`,
+          ...(pinnedVersion ? { detail: `pinned version ${pinnedVersion}` } : {}),
+        },
+      };
+    }
+    if (input.destroy) {
+      const stateAuthority = context.destroyRuntimeInputNonceAuthority;
+      if (!stateAuthority) {
+        throw new OpenTofuControllerError(
+          "failed_precondition",
+          "destroy runtime input nonce requires an immutable Capsule state cursor",
+          { reason: "destroy_runtime_input_authority_missing" },
+        );
+      }
+      const nonce = await destroyRuntimeInputNonce({
+        scopeRef,
+        capsuleId: authority.capsuleId,
+        providerInstance: runtimeInputProviderInstanceForStorage(wiring),
+        ...stateAuthority,
+      });
+      return {
+        rootWiring: {
+          moduleLocalName: wiring.moduleLocalName,
+          ...(wiring.rootAlias ? { rootAlias: wiring.rootAlias } : {}),
+          nonce,
+          nonceArgument: wiring.nonceArgument,
+          ...(wiring.target ? { target: wiring.target } : {}),
+        },
+      };
+    }
+    const materializer = this.#runtimeInputMaterializer;
+    if (!materializer) {
+      throw new OpenTofuControllerError(
+        "failed_precondition",
+        "run-scoped sensitive provider inputs are declared but no runtime input materializer is configured",
+        { reason: RUNTIME_INPUT_MATERIALIZER_UNAVAILABLE_REASON },
+      );
+    }
+    let profile;
+    try {
+      profile = await materializer.profile(authority);
+    } catch (error) {
+      throw new OpenTofuControllerError(
+        "failed_precondition",
+        `run-scoped sensitive provider inputs have no manifest-gated runtime binding profile: ${errorMessage(error)}`,
+        { reason: RUNTIME_INPUTS_PROFILE_MISSING_REASON },
+      );
+    }
+    // Every materializer failure is a precondition on Capsule material, not an
+    // internal fault: a raw throw here would surface as an opaque 500.
+    let nonce: string;
+    try {
+      nonce = await materializer.nonce({
+        ...authority,
+        providerInstance: wiring.providerInstance,
+      });
+    } catch (error) {
+      // A previous generation that cannot be carried forward keeps its own
+      // reason: the recovery is an operator decision, not a re-plan.
+      throw new OpenTofuControllerError(
+        "failed_precondition",
+        `run-scoped sensitive provider input material is not usable: ${errorMessage(error)}`,
+        {
+          reason: error instanceof RuntimeInputPreviousGenerationError
+            ? RUNTIME_INPUTS_PREVIOUS_GENERATION_UNREADABLE_REASON
+            : RUNTIME_INPUTS_MATERIAL_UNUSABLE_REASON,
+        },
+      );
+    }
+    return {
+      descriptor: {
+        contract: "takosumi.dispatch-runtime-inputs/v1",
+        variableName: wiring.variableName,
+        providerInstance: runtimeInputProviderInstanceForStorage(wiring),
+        nonce,
+        names: [...profile.names].sort(),
+        profileDigest: profile.profileDigest,
+      },
+      rootWiring: {
+        moduleLocalName: wiring.moduleLocalName,
+        ...(wiring.rootAlias ? { rootAlias: wiring.rootAlias } : {}),
+        nonce,
+        nonceArgument: wiring.nonceArgument,
+        mapArgument: wiring.mapArgument,
+        ...(wiring.target ? { target: wiring.target } : {}),
+      },
+    };
   }
 
   /**
@@ -117,6 +259,62 @@ export class PlanResolutionService {
       providerInputDefaults,
     };
   }
+}
+
+export interface DestroyRuntimeInputNonceAuthority {
+  readonly currentStateVersionId: string | null;
+  readonly currentStateGeneration: number;
+}
+
+/** The frozen scope and authority travel together for destroy nonce derivation. */
+export type PlanRuntimeInputContext =
+  | {
+      readonly runtimeInputWiring?: undefined;
+      readonly runtimeInputAuthority?: undefined;
+      readonly runtimeInputScopeRef?: undefined;
+      readonly destroyRuntimeInputNonceAuthority?: undefined;
+    }
+  | {
+      readonly runtimeInputWiring: RuntimeInputProviderInstanceWiring;
+      readonly runtimeInputAuthority: RuntimeInputAuthority;
+      readonly runtimeInputScopeRef: string;
+      readonly destroyRuntimeInputNonceAuthority?: DestroyRuntimeInputNonceAuthority;
+    };
+
+export interface PlanRuntimeInputResolution {
+  readonly descriptor?: DispatchRuntimeInputs;
+  readonly rootWiring?: ResolvedRootRuntimeInputs;
+  readonly diagnostic?: RunDiagnostic;
+}
+
+const DESTROY_RUNTIME_INPUT_NONCE_DOMAIN =
+  "takosumi.runtime-inputs.destroy-nonce/v1";
+
+/** Destroy-only nonce derived from the captured Capsule StateVersion cursor. */
+export async function destroyRuntimeInputNonce(input: {
+  readonly scopeRef: string;
+  readonly capsuleId: string;
+  readonly providerInstance: string;
+  readonly currentStateVersionId: string | null;
+  readonly currentStateGeneration: number;
+}): Promise<string> {
+  const preimage = stableStringify({
+    domain: DESTROY_RUNTIME_INPUT_NONCE_DOMAIN,
+    workspaceId: input.scopeRef,
+    capsuleId: input.capsuleId,
+    providerInstance: input.providerInstance,
+    currentStateVersionId: input.currentStateVersionId,
+    currentStateGeneration: input.currentStateGeneration,
+  });
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(preimage)),
+  );
+  let binary = "";
+  for (const byte of digest) binary += String.fromCharCode(byte);
+  return btoa(binary)
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/u, "");
 }
 
 /**

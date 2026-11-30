@@ -167,11 +167,6 @@ import {
   PROVIDER_CONNECTION_SETUP_REQUIRED_REASON,
   RENEWABLE_PROVIDER_VERSION_UNPROVEN_REASON,
   RUNNER_INFRASTRUCTURE_REQUEUED_REASON,
-  RUNTIME_INPUT_MATERIALIZER_UNAVAILABLE_REASON,
-  RUNTIME_INPUTS_MATERIAL_UNUSABLE_REASON,
-  RUNTIME_INPUTS_PREVIOUS_GENERATION_UNREADABLE_REASON,
-  RUNTIME_INPUTS_PROFILE_MISSING_REASON,
-  RUNTIME_INPUTS_PROVIDER_VERSION_UNPROVEN_REASON,
   RUNTIME_INPUTS_REQUIRE_GENERATED_ROOT_REASON,
   requireNonEmptyString,
   runErrorCode,
@@ -190,7 +185,8 @@ import {
 import {
   type CapsulePlanContext,
   type PlanResolutionService,
-  type ResolvedRootRuntimeInputs,
+  type PlanRuntimeInputContext,
+  type DestroyRuntimeInputNonceAuthority,
   providerBindingsFromResolved,
 } from "../plan_resolution.ts";
 import { evaluatePolicy } from "../policy.ts";
@@ -300,12 +296,7 @@ import {
   type RuntimeSecretFileBundle,
   type RuntimeSecretFileMaterializer,
 } from "../runtime_secret_file_materializer.ts";
-import {
-  RuntimeInputPreviousGenerationError,
-  runtimeInputProviderInstanceForStorage,
-  type RuntimeInputAuthority,
-  type RuntimeInputMaterializer,
-} from "../runtime_input_materializer.ts";
+import type { RuntimeInputMaterializer } from "../runtime_input_materializer.ts";
 import { runtimeInputWiringFromResolved } from "../runtime_input_wiring.ts";
 import {
   jsonRecordFromPublicOutputs,
@@ -467,43 +458,15 @@ interface CapsulePlanExecutionAuthority {
   readonly currentStateGeneration?: number;
 }
 
-interface DestroyRuntimeInputNonceAuthority {
-  readonly currentStateVersionId: string | null;
-  readonly currentStateGeneration: number;
-}
-
-/**
- * Run-scoped sensitive input authority and the Capsule's frozen derivation
- * scope (`capsuleScopeRef`) travel together: the destroy nonce hashes the
- * scopeRef and must never fall back to the authority's Workspace id, so a
- * context that carries one without the other does not type-check.
- */
-type RunEngineRuntimeInputPlanContext =
-  | {
-      readonly runtimeInputWiring?: undefined;
-      readonly runtimeInputAuthority?: undefined;
-      readonly runtimeInputScopeRef?: undefined;
-      readonly destroyRuntimeInputNonceAuthority?: undefined;
-    }
-  | {
-      readonly runtimeInputWiring: NonNullable<
-        GenericRootPlanContext["runtimeInputWiring"]
-      >;
-      readonly runtimeInputAuthority: RuntimeInputAuthority;
-      readonly runtimeInputScopeRef: string;
-      /** Immutable Capsule cursor captured before the destroy root is compiled. */
-      readonly destroyRuntimeInputNonceAuthority?: DestroyRuntimeInputNonceAuthority;
-    };
-
 type RunEngineGenericRootPlanContext =
   & Omit<
     GenericRootPlanContext,
     "runtimeInputAuthority" | "runtimeInputWiring"
   >
-  & RunEngineRuntimeInputPlanContext;
+  & PlanRuntimeInputContext;
 
 /**
- * The one constructor of {@link RunEngineRuntimeInputPlanContext}. The scope
+ * The one constructor of {@link PlanRuntimeInputContext}. The scope
  * is read from the Capsule here, never from the authority's Workspace id.
  */
 function runtimeInputPlanContext(input: {
@@ -511,7 +474,7 @@ function runtimeInputPlanContext(input: {
   readonly capsule: Pick<Capsule, "id" | "workspaceId" | "scopeRef">;
   readonly installConfigId: string;
   readonly destroyAuthority: DestroyRuntimeInputNonceAuthority | undefined;
-}): RunEngineRuntimeInputPlanContext {
+}): PlanRuntimeInputContext {
   if (!input.wiring) return {};
   return {
     runtimeInputWiring: input.wiring,
@@ -527,38 +490,7 @@ function runtimeInputPlanContext(input: {
   };
 }
 
-const DESTROY_RUNTIME_INPUT_NONCE_DOMAIN =
-  "takosumi.runtime-inputs.destroy-nonce/v1";
-
-/**
- * Destroy-only runtime-input nonce. The scope slot holds the Capsule's frozen
- * `scopeRef`, hashed under the historical `workspaceId` key.
- */
-export async function destroyRuntimeInputNonce(input: {
-  readonly scopeRef: string;
-  readonly capsuleId: string;
-  readonly providerInstance: string;
-  readonly currentStateVersionId: string | null;
-  readonly currentStateGeneration: number;
-}): Promise<string> {
-  const preimage = stableStringify({
-    domain: DESTROY_RUNTIME_INPUT_NONCE_DOMAIN,
-    workspaceId: input.scopeRef,
-    capsuleId: input.capsuleId,
-    providerInstance: input.providerInstance,
-    currentStateVersionId: input.currentStateVersionId,
-    currentStateGeneration: input.currentStateGeneration,
-  });
-  const digest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(preimage)),
-  );
-  let binary = "";
-  for (const byte of digest) binary += String.fromCharCode(byte);
-  return btoa(binary)
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/u, "");
-}
+export { destroyRuntimeInputNonce } from "../plan_resolution.ts";
 
 /**
  * Plan creation options accepted by RunEngine callers. Capsule flows supply
@@ -4895,151 +4827,6 @@ export class RunEngine {
     assertPinnedModuleVariableValues(inputs.variables, current);
   }
 
-  /**
-   * Resolves the Plan-time wiring for run-scoped sensitive provider inputs.
-   *
-   * Value-free throughout: it derives the plan-stable nonce and pins the exact
-   * deliverable name set, and no value leaves the materializer. The nonce
-   * digests the sealed generation, so this is where the materializer first
-   * seals a Capsule's generated values and where it re-seals them (opening the
-   * previous generation to carry its values forward) after a profile change.
-   * The values are delivered only at Apply, by the credential broker.
-   *
-   * Destroy uses separate nonce-only wiring derived from the already-captured
-   * StateVersion cursor. It never asks the materializer for a profile, nonce,
-   * or values and never pins a dispatch descriptor.
-   *
-   * One situation leaves the path inert rather than failing the Run:
-   *   - a Capsule whose pinned provider version does not PROVE the provider
-   *     accepts the arguments, which is reported as a value-free warning so a
-   *     Capsule that does not need run-scoped inputs still plans.
-   */
-  async #runtimeInputsForPlan(
-    context: RunEngineGenericRootPlanContext,
-    input: {
-      readonly destroy: boolean;
-      readonly rootProviderRequirements: readonly RootProviderRequirement[];
-    },
-  ): Promise<
-    | {
-        readonly descriptor?: DispatchRuntimeInputs;
-        readonly rootWiring?: ResolvedRootRuntimeInputs;
-        readonly diagnostic?: RunDiagnostic;
-      }
-    | undefined
-  > {
-    const wiring = context.runtimeInputWiring;
-    if (!wiring || context.runtimeInputAuthority === undefined) return undefined;
-    const authority = context.runtimeInputAuthority;
-    const scopeRef = context.runtimeInputScopeRef;
-    const pinnedVersion = input.rootProviderRequirements.find(
-      (requirement) =>
-        requirement.moduleLocalName === wiring.moduleLocalName &&
-        requirement.childAlias === undefined,
-    )?.version;
-    if (
-      !providerVersionMeetsRuntimeInputFloor(
-        pinnedVersion,
-        wiring.minimumProviderVersion,
-      )
-    ) {
-      return {
-        diagnostic: {
-          severity: "warning",
-          code: RUNTIME_INPUTS_PROVIDER_VERSION_UNPROVEN_REASON,
-          message:
-            `run-scoped sensitive provider inputs stay inert: provider ` +
-            `${wiring.moduleLocalName} needs an exact supported release for ` +
-            `${wiring.minimumProviderVersion}: the same stable major at or ` +
-            `above that floor, or the exact declared unstable release`,
-          ...(pinnedVersion ? { detail: `pinned version ${pinnedVersion}` } : {}),
-        },
-      };
-    }
-    if (input.destroy) {
-      const stateAuthority = context.destroyRuntimeInputNonceAuthority;
-      if (!stateAuthority) {
-        throw new OpenTofuControllerError(
-          "failed_precondition",
-          "destroy runtime input nonce requires an immutable Capsule state cursor",
-          { reason: "destroy_runtime_input_authority_missing" },
-        );
-      }
-      const nonce = await destroyRuntimeInputNonce({
-        scopeRef,
-        capsuleId: authority.capsuleId,
-        providerInstance: runtimeInputProviderInstanceForStorage(wiring),
-        ...stateAuthority,
-      });
-      return {
-        rootWiring: {
-          moduleLocalName: wiring.moduleLocalName,
-          ...(wiring.rootAlias ? { rootAlias: wiring.rootAlias } : {}),
-          nonce,
-          nonceArgument: wiring.nonceArgument,
-          ...(wiring.target ? { target: wiring.target } : {}),
-        },
-      };
-    }
-    const materializer = this.#runtimeInputMaterializer;
-    if (!materializer) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        "run-scoped sensitive provider inputs are declared but no runtime input materializer is configured",
-        { reason: RUNTIME_INPUT_MATERIALIZER_UNAVAILABLE_REASON },
-      );
-    }
-    let profile;
-    try {
-      profile = await materializer.profile(authority);
-    } catch (error) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        `run-scoped sensitive provider inputs have no manifest-gated runtime binding profile: ${errorMessage(error)}`,
-        { reason: RUNTIME_INPUTS_PROFILE_MISSING_REASON },
-      );
-    }
-    // Every materializer failure is a precondition on Capsule material, not an
-    // internal fault: a raw throw here would surface as an opaque 500.
-    let nonce: string;
-    try {
-      nonce = await materializer.nonce({
-        ...authority,
-        providerInstance: wiring.providerInstance,
-      });
-    } catch (error) {
-      // A previous generation that cannot be carried forward keeps its own
-      // reason: the recovery is an operator decision, not a re-plan.
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        `run-scoped sensitive provider input material is not usable: ${errorMessage(error)}`,
-        {
-          reason: error instanceof RuntimeInputPreviousGenerationError
-            ? RUNTIME_INPUTS_PREVIOUS_GENERATION_UNREADABLE_REASON
-            : RUNTIME_INPUTS_MATERIAL_UNUSABLE_REASON,
-        },
-      );
-    }
-    return {
-      descriptor: {
-        contract: "takosumi.dispatch-runtime-inputs/v1",
-        variableName: wiring.variableName,
-        providerInstance: runtimeInputProviderInstanceForStorage(wiring),
-        nonce,
-        names: [...profile.names].sort(),
-        profileDigest: profile.profileDigest,
-      },
-      rootWiring: {
-        moduleLocalName: wiring.moduleLocalName,
-        ...(wiring.rootAlias ? { rootAlias: wiring.rootAlias } : {}),
-        nonce,
-        nonceArgument: wiring.nonceArgument,
-        mapArgument: wiring.mapArgument,
-        ...(wiring.target ? { target: wiring.target } : {}),
-      },
-    };
-  }
-
   async #genericRootDispatchForRequest(
     request: CreatePlanRunRequest,
     context: RunEngineGenericRootPlanContext,
@@ -5079,7 +4866,7 @@ export class RunEngine {
       rootProviderRequirementsForGeneratedRoot(
         request.requiredProviderRequirements ?? [],
       );
-    const runtimeInputs = await this.#runtimeInputsForPlan(context, {
+    const runtimeInputs = await this.#planResolution.prepareRuntimeInputsForPlan(context, {
       destroy,
       rootProviderRequirements,
     });
