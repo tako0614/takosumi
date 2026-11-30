@@ -1,7 +1,7 @@
 /** Host-only receipt capability. No public request field or execution fallback. */
 import type { DispatchStateScope } from "@takosumi/internal/deploy-control-api";
 import type { RunExecutionAuthority } from "takosumi-contract/runs";
-import type { OpenTofuApplyResult, OpenTofuRunner } from "./mod.ts";
+import type { OpenTofuApplyResult, OpenTofuRunner } from "./runner_contract.ts";
 
 declare const receiptCommand: unique symbol;
 export interface CommittedApplyReceiptCommand { readonly [receiptCommand]: true }
