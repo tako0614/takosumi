@@ -1,6 +1,6 @@
 import { D1AccountsStore, type D1Database } from "../../../../accounts/service/src/d1-store.ts";
-import { passkeyChallengeKey } from "../../../../accounts/service/src/passkey-challenge-store.ts";
-import { passkeyChallengeAdmissionPolicy, PASSKEY_CHALLENGE_TTL_MS } from "../../../../accounts/service/src/passkey-challenge-policy.ts";
+import { passkeyChallengeKey } from "../../../../accounts/service/src/passkeys/passkey-challenge-store.ts";
+import { passkeyChallengeAdmissionPolicy, PASSKEY_CHALLENGE_TTL_MS } from "../../../../accounts/service/src/passkeys/passkey-challenge-policy.ts";
 
 export default {
   async fetch(_request: Request, env: { FIXTURE_DB: D1Database }) {

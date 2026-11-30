@@ -6,7 +6,7 @@ import {
   type PasskeyChallengeAdmissionInput,
   type PasskeyChallengeSweepInput,
   type PasskeyChallengeSweepResult,
-} from "./passkey-challenge-policy.ts";
+} from "./passkeys/passkey-challenge-policy.ts";
 
 const DOCUMENTS = "takosumi_accounts_documents";
 const BUCKET = "passkey_challenges";

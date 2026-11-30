@@ -5,7 +5,7 @@ import {
   createPasskeyRegistrationOptions,
   verifyPasskeyAssertion,
   verifyPasskeyAttestationFormat,
-} from "../../../../accounts/service/src/passkey.ts";
+} from "../../../../accounts/service/src/passkeys/passkey.ts";
 
 const textEncoder = new TextEncoder();
 

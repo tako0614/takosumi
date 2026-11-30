@@ -6,7 +6,7 @@ import {
 } from "../../../../accounts/service/src/mod.ts";
 import { ACCOUNT_SESSION_COOKIE_NAME } from "../../../../accounts/service/src/account-session.ts";
 import { ACCOUNTS_JSON_BODY_MAX_BYTES } from "../../../../accounts/service/src/http-helpers.ts";
-import { passkeyChallengeKey } from "../../../../accounts/service/src/passkey-challenge-store.ts";
+import { passkeyChallengeKey } from "../../../../accounts/service/src/passkeys/passkey-challenge-store.ts";
 import { InMemoryAccountsStore } from "../../../../accounts/service/src/store.ts";
 
 const issuer = "https://accounts.example.test";

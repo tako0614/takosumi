@@ -14,7 +14,7 @@ import type {
   PasskeyChallengeAdmissionInput,
   PasskeyChallengeSweepInput,
   PasskeyChallengeSweepResult,
-} from "./passkey-challenge-policy.ts";
+} from "./passkeys/passkey-challenge-policy.ts";
 import type {
   PersonalAccessTokenAppAttenuation,
   PersonalAccessTokenInventoryPageInput,
