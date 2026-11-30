@@ -54,6 +54,7 @@ import {
   versionLabel,
   withInstallAttempt,
   withoutInstallContext,
+  hasGitInstallEntry,
 } from "./install-attempt.ts";
 import {
   useInstallAttempt,
@@ -77,8 +78,11 @@ function storeBase(value: string | undefined): string | undefined {
 /** A Store hand-off (`tcsBase` + `tcsListing`), read-only presentation input. */
 function storeHandoff(search: string): { readonly base: string; readonly listingId: string } | undefined {
   const params = new URLSearchParams(search);
-  const base = storeBase(params.get("tcsBase") ?? undefined);
-  const listingId = params.get("tcsListing")?.trim();
+  const bases = params.getAll("tcsBase");
+  const listings = params.getAll("tcsListing");
+  if (bases.length !== 1 || listings.length !== 1) return undefined;
+  const base = storeBase(bases[0]);
+  const listingId = listings[0]?.trim();
   if (!base || !listingId || !/^[A-Za-z0-9_.:@/-]{1,256}$/u.test(listingId)) return undefined;
   return { base, listingId };
 }
@@ -158,7 +162,7 @@ function InstallRoute(props: { readonly principalId: string; readonly accountId:
   const namesApp = () =>
     Boolean(
       installAttemptId(location.search) ||
-        storeHandoff(location.search) ||
+        (!hasGitInstallEntry(new URLSearchParams(location.search)) && storeHandoff(location.search)) ||
         parseInstallPrefill(withoutInstallContext(location.search)),
     );
   const pageIdentity = () => {
@@ -289,10 +293,14 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
   const attemptId = createMemo(() => installAttemptId(location.search));
   const handoff = createMemo(() => appHandoffFromSearch(location.search));
   const prefill = createMemo(() => parseInstallPrefill(withoutInstallContext(location.search)));
-  const store = createMemo(() => storeHandoff(location.search), undefined, {
-    equals: (a, b) => a?.base === b?.base && a?.listingId === b?.listingId,
-  });
+  const gitInstallEntry = createMemo(() => hasGitInstallEntry(new URLSearchParams(location.search)));
+  const store = createMemo(
+    () => gitInstallEntry() && !prefill() ? undefined : storeHandoff(location.search),
+    undefined,
+    { equals: (a, b) => a?.base === b?.base && a?.listingId === b?.listingId },
+  );
   const storeGit = createMemo(() => prefill()?.git);
+  const fromStore = () => Boolean(store()) && !gitInstallEntry();
   // The listing is presentation only (name, icon, description, its module).
   const [listing] = createResource(
     () => {
@@ -343,12 +351,9 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
     onStarted: (attemptId) =>
       navigate(`${location.pathname}${withInstallAttempt(location.search, attemptId)}`, { replace: true }),
     onLeft: (plan) => navigate(`${location.pathname}${leaveSearch(plan)}`, { replace: true }),
-    // The page's own link says whether this app came from a Store listing,
-    // also when the attempt is opened again.
-    fromStore: () => Boolean(store()),
+    fromStore,
   });
   const plan = () => attempt.response()?.installPlan;
-  const fromStore = () => Boolean(store());
   // `.latest` throws once a read failed; the listing is optional presentation.
   const resolvedListing = () => {
     const source = store();
@@ -368,7 +373,7 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
     return fetched === null || !source ? undefined : fetched?.listing ?? cachedListing(source, storeGit());
   };
   const listingFailed = (): boolean => Boolean(listing.error || (store() && listing.state === "ready" && listing.latest === null));
-  const selectedGitUrl = () => listed()?.source.url ?? prefill()?.git;
+  const selectedGitUrl = () => fromStore() ? listed()?.source.url ?? storeGit() : storeGit();
   const sourceMismatch = createMemo(() => {
     const selected = selectedGitUrl();
     const current = plan();
@@ -384,7 +389,7 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
   const gitUrl = () => (sourceMismatch() ? selectedGitUrl() : plan()?.source.url ?? selectedGitUrl()) ?? "";
   const candidateSourcePath = () => prefill()?.sourcePath ?? ".";
   const defaultModulePath = () => prefill()?.path ||
-    (candidateSourcePath() === "." ? listed()?.source.path : undefined);
+    (!gitInstallEntry() && candidateSourcePath() === "." ? listed()?.source.path : undefined);
   // An explicit choice requests the same pinned source without a module hint.
   // The normal coordinator then selects a sole root or asks about scanned roots.
   const choosingStoreConfiguration = () => {
