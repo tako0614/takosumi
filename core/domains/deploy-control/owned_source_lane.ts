@@ -1,12 +1,18 @@
 import type { Capsule } from "takosumi-contract/capsules";
-import type { OpenTofuControlStore, StoredSource } from "./store.ts";
-import { getCapsuleAdoptedSourceSnapshot } from "./capsule_source_revision.ts";
+import type { SourceConfigurationWriteInput, SourceConfigurationWriteResult, StoredSource } from "../sources/stored_source.ts";
+import { getCapsuleAdoptedSourceSnapshot, type CapsuleSourceRevisionReader } from "./capsule_source_revision.ts";
 import { OpenTofuControllerError } from "./errors.ts";
 import { MAX_SOURCE_RECONCILIATION_CAPSULES } from "./source_sync_settlement.ts";
 
+type OwnedSourceLaneStore = CapsuleSourceRevisionReader & {
+  getCapsule(id: string): Promise<Capsule | undefined>;
+  listCapsulesForSource(workspaceId: string, sourceId: string): Promise<readonly Capsule[]>;
+  writeSourceConfiguration(input: SourceConfigurationWriteInput): Promise<SourceConfigurationWriteResult>;
+};
+
 /** Converge from applied provenance, fencing both the Source and its owner. */
 export async function convergeOwnedSourceLane(
-  store: OpenTofuControlStore,
+  store: OwnedSourceLaneStore,
   sourceId: string,
   now: () => Date = () => new Date(),
 ): Promise<StoredSource | undefined> {
@@ -33,7 +39,7 @@ export async function convergeOwnedSourceLane(
 }
 
 async function soleLiveReferencingCapsule(
-  store: OpenTofuControlStore,
+  store: OwnedSourceLaneStore,
   source: StoredSource,
 ): Promise<Capsule | undefined> {
   const capsules = await store.listCapsulesForSource(source.workspaceId, source.id);

@@ -1,4 +1,6 @@
+import type { Capsule } from "takosumi-contract/capsules";
 import type { Source } from "takosumi-contract/sources";
+import type { WorkspaceManagementAuthority } from "../workspaces/management_admission.ts";
 
 /**
  * Persisted Source record. Extends the public {@link Source} with internal fields
@@ -26,3 +28,16 @@ export interface StoredSource extends Source {
   readonly retirementSnapshotCount?: number;
   readonly retirementSourceSyncRunCount?: number;
 }
+
+/** Create-only when expectedSource is absent; otherwise an exact-record configuration CAS. */
+export interface SourceConfigurationWriteInput {
+  /** Internal lane convergence: the owner and applied state must still match. */
+  readonly expectedOwnerCapsule?: Capsule;
+  readonly source: StoredSource;
+  readonly expectedSource?: StoredSource;
+  readonly expectedWorkspaceManagementAuthority?: WorkspaceManagementAuthority;
+}
+
+export type SourceConfigurationWriteResult =
+  | { readonly status: "created" | "updated" | "replayed"; readonly source: StoredSource }
+  | { readonly status: "conflict" };
