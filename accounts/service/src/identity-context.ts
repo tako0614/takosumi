@@ -1,6 +1,7 @@
 import type { ControlIdentityContextPlan } from "../../../contract/identity-reconciliation.ts";
 import { CONTROL_IDENTITY_AUTHORITY_VERSION } from "../../../contract/identity-reconciliation.ts";
-import type { AccountsStore, AccountSessionRecord } from "./store.ts";
+import type { AccountSessionRecord } from "./account-identity-records.ts";
+import type { AccountsStore } from "./store-contract.ts";
 import type { IdentityMergeOperation } from "./identity-state.ts";
 import type {
   IdentityMergeContextPlanRecord,

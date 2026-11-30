@@ -1,4 +1,4 @@
-import type { RefreshChainPruneResult } from "./store.ts";
+import type { RefreshChainPruneResult } from "./store-contract.ts";
 
 export const REFRESH_CHAIN_RETENTION_PHASES = [
   "chain_links",

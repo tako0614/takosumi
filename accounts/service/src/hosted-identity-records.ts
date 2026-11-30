@@ -13,7 +13,7 @@ import type {
   CredentialUnlinkMutation,
 } from "./identity-unlink-state.ts";
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
-import type { AccountsStore } from "./store.ts";
+import type { AccountsStore } from "./store-contract.ts";
 import type {
   AccountSessionRecord,
   TakosumiAccountRecord,

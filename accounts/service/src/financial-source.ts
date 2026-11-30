@@ -2,7 +2,8 @@
  * is created here. The owning composition supplies the actual challenge owner,
  * Control facade and receiver capabilities; absent capabilities fail closed. */
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
-import type { AccountsStore, TokenRecord } from "./store.ts";
+import type { TokenRecord } from "./account-identity-records.ts";
+import type { AccountsStore } from "./store-contract.ts";
 import type { OidcClientRegistration } from "./auth-options.ts";
 import type {
   FinancialSourceProtectedMutation, FinancialSourcePrecommitCheckpoint,

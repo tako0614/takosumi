@@ -1,4 +1,4 @@
-import type { OidcClientAuthMethod } from "./store.ts";
+import type { OidcClientAuthMethod } from "./store-contract.ts";
 import type { UpstreamOAuthProvider } from "./upstream.ts";
 
 export interface OidcAuthorizationCodeFlow {

@@ -1,5 +1,5 @@
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
-import type { AccountsStore } from "./store.ts";
+import type { AccountsStore } from "./store-contract.ts";
 import type { AccountEmailProofRecord, IdentityMergeOperation, IdentityOperationReceiptRecord } from "./identity-state.ts";
 import { normalizeMergeEmail } from "./identity-state.ts";
 

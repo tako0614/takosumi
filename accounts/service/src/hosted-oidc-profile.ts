@@ -1,6 +1,13 @@
 import type { OidcClientRegistration } from "./auth-options.ts";
-import type { AccountsStore, AuthorizationCodeRecord, HostedOidcGrantRecord, TokenRecord } from "./store.ts";
-import type { HostedGrantAuthoritySnapshot } from "./identity-state.ts";
+import type {
+  AuthorizationCodeRecord,
+  TokenRecord,
+} from "./account-identity-records.ts";
+import type { AccountsStore } from "./store-contract.ts";
+import type {
+  HostedGrantAuthoritySnapshot,
+  HostedOidcGrantRecord,
+} from "./identity-state.ts";
 import { base64UrlEncodeBytes, sha256Text } from "./encoding.ts";
 
 export const HOSTED_OIDC_SCOPES = ["openid", "email", "profile", "offline_access"] as const;

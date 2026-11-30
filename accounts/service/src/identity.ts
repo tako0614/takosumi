@@ -1,12 +1,12 @@
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
 
 import { verifyPasskeyAssertion } from "./passkey.ts";
+import type { TakosumiAccountRecord } from "./account-identity-records.ts";
+import type { AccountEmailProofRecord } from "./identity-state.ts";
 import type {
   AccountsStore,
-  AccountEmailProofRecord,
   PasskeyCredentialRecord,
-  TakosumiAccountRecord,
-} from "./store.ts";
+} from "./store-contract.ts";
 import { deriveTakosumiSubject } from "./subject.ts";
 import { normalizeMergeEmail } from "./identity-state.ts";
 
