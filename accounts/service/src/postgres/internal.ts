@@ -5,16 +5,18 @@
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
 import { drizzle, type PgRemoteDatabase } from "drizzle-orm/pg-proxy";
 import type {
-  AccountSessionRecord,
-  AuthorizationCodeRecord,
   OidcClientRecord,
   PasskeyCredentialRecord,
   PersonalAccessTokenRecord,
   PrivacyRequestRecord,
+} from "../store.ts";
+import type {
+  AccountSessionRecord,
+  AuthorizationCodeRecord,
   TakosumiAccountRecord,
   TokenRecord,
   UpstreamIdentityRecord,
-} from "../store.ts";
+} from "../account-identity-records.ts";
 
 export interface PostgresQueryResult<T> {
   rows: T[];

@@ -1,5 +1,5 @@
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
-import type { TakosumiAccountRecord } from "./store.ts";
+import type { TakosumiAccountRecord } from "./account-identity-records.ts";
 import { hostedIssuerSessionId } from "./hosted-oidc-profile.ts";
 
 /** Private verifier; never include it in account projections. */

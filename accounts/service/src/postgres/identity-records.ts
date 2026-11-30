@@ -33,7 +33,7 @@ import {
 import type {
   TakosumiAccountRecord,
   UpstreamIdentityRecord,
-} from "../store.ts";
+} from "../account-identity-records.ts";
 import {
   accountFromRow,
   upstreamIdentityFromRow,

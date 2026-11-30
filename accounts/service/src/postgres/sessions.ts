@@ -22,7 +22,7 @@
 //   address sessions by the raw session_id, this module just hashes
 //   before persisting / looking up.
 
-import type { AccountSessionRecord } from "../store.ts";
+import type { AccountSessionRecord } from "../account-identity-records.ts";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import { pgSchema, text, timestamp } from "drizzle-orm/pg-core";

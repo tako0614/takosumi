@@ -26,18 +26,20 @@ import {
 // package (previously re-implemented locally). Aliased to keep call sites.
 import { sha256Text as hashSecret } from "./encoding.ts";
 import type {
-  AccountSessionRecord,
   AccountsBearerCredentialCandidates,
   AccountsStore,
-  AuthorizationCodeRecord,
   OidcClientRecord,
   PasskeyCredentialRecord,
   PersonalAccessTokenInventoryPage,
   PrivacyRequestRecord,
+} from "./store.ts";
+import type {
+  AccountSessionRecord,
+  AuthorizationCodeRecord,
   TakosumiAccountRecord,
   TokenRecord,
   UpstreamIdentityRecord,
-} from "./store.ts";
+} from "./account-identity-records.ts";
 import {
   assertPersonalAccessTokenAppAttenuation,
   assertPersonalAccessTokenInventoryPageInput,
