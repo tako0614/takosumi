@@ -1562,10 +1562,18 @@ export async function reconcileGitInstallPlan(
 ): Promise<GitInstallPlanResponse> {
   const path = `${BASE}/install-plans/${encodeURIComponent(installPlanId)}/reconcile`;
   const request = { method: "POST", signal: options.signal, isCurrent: options.isCurrent };
-  if (options.boundResponse) return await submitBoundedControlWrite<GitInstallPlanResponse>("Install progress", path, request);
-  throwIfAborted(options.signal);
-  throwIfReadRetired(options);
-  return await controlFetch<GitInstallPlanResponse>(path, request);
+  if (!options.boundResponse) {
+    throwIfAborted(options.signal);
+    throwIfReadRetired(options);
+  }
+  const response = options.boundResponse
+    ? await submitBoundedControlWrite<GitInstallPlanResponse>("Install progress", path, request)
+    : await controlFetch<GitInstallPlanResponse>(path, request);
+  // A success status alone cannot confirm the command when its body was lost.
+  if (!response?.installPlan || !response.userAction) {
+    throw new ControlApiError(502, "invalid_install_reconcile_response", "Install progress returned no readable attempt.");
+  }
+  return response;
 }
 
 /** Read one acknowledged coordinator without advancing or claiming it. */

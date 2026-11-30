@@ -3,6 +3,7 @@ import { setImmediate as realSetImmediate } from "node:timers";
 import {
   advanceGitRevisionPlan,
   createReviewableGitRevisionPlan,
+  reconcileGitInstallPlan,
   type GitPlanPollCadence,
 } from "../../../../dashboard/src/lib/control-api.ts";
 
@@ -63,6 +64,19 @@ function response(kind: "revision", nextAction: "reconcile" | "review_run") {
     nextAction,
   }), { headers: { "content-type": "application/json" } });
 }
+
+test("a successful install reconcile status without a readable attempt is unconfirmed", async () => {
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push(`${init?.method ?? "GET"} ${String(input)}`);
+    return new Response('{"installPlan":', { headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  await expect(reconcileGitInstallPlan("install_1", { boundResponse: true }))
+    .rejects.toMatchObject({ status: 502, code: "invalid_install_reconcile_response" });
+  expect(calls).toEqual(["POST /api/v1/install-plans/install_1/reconcile"]);
+  expect(jest.getTimerCount()).toBe(0);
+});
 
 test("a stalled revision command reads the same saved Plan before the overall deadline", async () => {
   const paths: string[] = [];
