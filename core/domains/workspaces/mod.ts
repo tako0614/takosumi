@@ -1,4 +1,4 @@
-import { WorkspaceFinancialSourceService } from "./financial-source.ts";
+import { WorkspaceFinancialSourceService, type WorkspaceFinancialSourceStore } from "./financial-source.ts";
 /**
  * Workspaces domain service (Core Specification §4).
  *
@@ -27,7 +27,13 @@ import {
   OpenTofuControllerError,
   requireNonEmptyString,
 } from "../deploy-control/errors.ts";
-import type { OpenTofuControlStore } from "../deploy-control/store.ts";
+import type { Capsule } from "@takosumi/internal/deploy-control-api";
+import type { BackupRecord } from "takosumi-contract/backups";
+import type { UsageEvent } from "takosumi-contract/billing";
+import type { StoredRunRecord } from "../deploy-control/stored_run_record.ts";
+import type { StoredSource } from "../sources/stored_source.ts";
+import type { WorkspaceBillingBindingPersistence } from "../workspace-billing-bindings/store.ts";
+import type { WorkspacePersistenceStore } from "./store.ts";
 import {
   assertWorkspaceManagementAdmission,
   assertWorkspaceManagementAuthorityInput,
@@ -55,8 +61,26 @@ export interface WorkspaceMetadataPatch {
   readonly archived?: boolean;
 }
 
+/** Reads for the deletion precheck. The store rechecks blockers during the atomic delete. */
+interface WorkspaceDeletionReader {
+  listCapsules(workspaceId?: string): Promise<readonly Capsule[]>;
+  listSources(workspaceId?: string): Promise<readonly StoredSource[]>;
+  listRunsByWorkspace(
+    workspaceId: string,
+    options?: { readonly limit?: number },
+  ): Promise<readonly StoredRunRecord[]>;
+  listUsageEvents(workspaceId: string): Promise<readonly UsageEvent[]>;
+  listBackupRecords(workspaceId: string): Promise<readonly BackupRecord[]>;
+}
+
+type WorkspaceStore =
+  & WorkspacePersistenceStore
+  & WorkspaceDeletionReader
+  & WorkspaceBillingBindingPersistence
+  & WorkspaceFinancialSourceStore;
+
 export interface WorkspacesServiceDependencies {
-  readonly store: OpenTofuControlStore;
+  readonly store: WorkspaceStore;
   /**
    * Composition-owned hook that establishes the canonical per-Workspace
    * default Project. It is idempotent and keeps Workspace creation from
@@ -82,7 +106,7 @@ export interface UpsertWorkspaceMemberRequest {
 export class WorkspacesService {
   readonly billingBindings: WorkspaceBillingBindingsService;
   readonly financialSource: WorkspaceFinancialSourceService;
-  readonly #store: OpenTofuControlStore;
+  readonly #store: WorkspaceStore;
   readonly #ensureDefaultProject?: (workspaceId: string) => Promise<unknown>;
   readonly #newId: (prefix: string) => string;
   readonly #now: () => Date;
