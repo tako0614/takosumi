@@ -1231,6 +1231,7 @@ function Inner(props: { readonly session: SessionRecord }) {
     setNeedsConfirm(false);
     setApplied(true);
     clearWorkspaceProjectionCaches(attempt.plan.workspaceId);
+    if (isRouting()) return;
     const applyRunId = extractRunId(envelope);
     if (applyRunId && applyRunId !== attempt.plan.id) {
       navigate(applyRunHref(applyRunId));
@@ -1251,6 +1252,7 @@ function Inner(props: { readonly session: SessionRecord }) {
       !currentRun.workspaceId || !isReviewRun(currentRun) || unconfirmedApply() || stalePlan() || heldUninstallApp(currentRun)) return;
     if (reviewState(currentRun) !== "ready" || !canApplyWithCost()) return;
     const attempt = { plan: currentRun, epoch: runEpoch };
+    if (isRouting() || !ownsApply(attempt)) return;
     if (
       currentRun &&
       requiresDestructiveConfirmation(currentRun) &&
@@ -1259,13 +1261,19 @@ function Inner(props: { readonly session: SessionRecord }) {
       setNeedsConfirm(true);
       return;
     }
+    const leavingReview = new DOMException("The Run review is navigating away.", "AbortError");
     try {
       envelope = await createApplyRun(currentRun, {
         timeoutMs: APPLY_REQUEST_TIMEOUT_MS,
         isCurrent: () => ownsApply(attempt),
+        // This check runs after authentication. An Apply already sent can
+        // still settle while the router waits for the destination.
+        beforeDispatch: () => {
+          if (isRouting()) throw leavingReview;
+        },
       });
     } catch (error) {
-      if (!ownsApply(attempt)) return;
+      if (error === leavingReview || !ownsApply(attempt)) return;
       if (currentRun.type === "plan" && error instanceof ControlApiError && error.isApplyStateConflict) {
         setNeedsConfirm(false);
         setStalePlanId(currentRun.id);
