@@ -3488,6 +3488,7 @@ test("install attempt asks for connections when no single candidate exists and v
 });
 
 test("install attempt asks to choose among scanned modules and restarts analysis for the choice", async () => {
+  const takoform = "registry.opentofu.org/tako0614/takoform";
   const fixture = attemptFixture({
     repositoryManifest: repositoryManifest(["apps/a", "apps/a-unscanned"], "apps/a"),
     repositoryModules: {
@@ -3496,12 +3497,15 @@ test("install attempt asks to choose among scanned modules and restarts analysis
       modules: [
         {
           path: "apps/a",
-          providerPackages: [{ source: CLOUDFLARE }],
+          providerPackages: [
+            { source: CLOUDFLARE },
+            { source: takoform, version: "4.1.0" },
+          ],
           rootProviderRequirements: [],
         },
         {
           path: "apps/b",
-          providerPackages: [],
+          providerPackages: [{ source: takoform, version: "5.0.0" }],
           rootProviderRequirements: [],
         },
       ],
@@ -3516,8 +3520,17 @@ test("install attempt asks to choose among scanned modules and restarts analysis
   expect(paused.userAction).toEqual({
     kind: "choose_module",
     modules: [
-      { path: "apps/a", providers: [CLOUDFLARE], recommended: true },
-      { path: "apps/b", providers: [] },
+      {
+        path: "apps/a",
+        providers: [CLOUDFLARE, takoform],
+        providerVersions: { [takoform]: "4.1.0" },
+        recommended: true,
+      },
+      {
+        path: "apps/b",
+        providers: [takoform],
+        providerVersions: { [takoform]: "5.0.0" },
+      },
     ],
   });
   expect(fixture.compatibilityMutationCount).toBe(0);

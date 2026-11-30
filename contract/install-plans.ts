@@ -327,6 +327,8 @@ export interface GitInstallPlanModuleCandidate {
   readonly path: string;
   /** Canonical provider source addresses the module uses. */
   readonly providers: readonly string[];
+  /** Exact versions observed in the pinned Git tree, keyed by provider source. */
+  readonly providerVersions?: Readonly<Record<string, string>>;
   /** Optional publisher recommendation for an exact scanned candidate. */
   readonly recommended?: true;
 }

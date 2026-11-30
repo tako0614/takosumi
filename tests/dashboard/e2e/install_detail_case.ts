@@ -2101,10 +2101,20 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       await expectNothingStored(page, "renamed-app");
     });
     test("Tab reaches a third configuration without submitting until Enter", async ({ page }) => {
+      const takoform = "registry.opentofu.org/tako0614/takoform";
       const f = await detailFixture(page, base, false, false, "not_applicable", {
         modules: [
-          { path: "apps/web", providers: [cloudflare], recommended: true },
-          { path: "apps/api", providers: [] },
+          {
+            path: "apps/web",
+            providers: [cloudflare, takoform],
+            providerVersions: { [takoform]: "4.1.0" },
+            recommended: true,
+          },
+          {
+            path: "apps/api",
+            providers: [takoform],
+            providerVersions: { [takoform]: "5.0.0" },
+          },
           { path: "apps/worker", providers: [] },
         ],
       });
@@ -2115,12 +2125,13 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       await expect(chooser.getByRole("heading", { name: "Choose a configuration" })).toBeVisible();
       await expect(page.getByTestId("install-apply-reason")).toHaveText("Choose a configuration to continue");
       const recommended = chooser.getByRole("button", { name: /apps\/web.*Publisher recommendation/u });
+      await expect(recommended).toContainText("Cloudflare, Takoform 4.1.0");
       await expect(chooser.getByRole("button", { name: "Use this configuration" })).toHaveCount(0);
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await recommended.focus();
       await expect(recommended).toBeFocused();
       await page.keyboard.press("Tab");
-      await expect(chooser.getByRole("button", { name: "apps/api", exact: true })).toBeFocused();
+      await expect(chooser.getByRole("button", { name: "apps/api Takoform 5.0.0", exact: true })).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(chooser.getByRole("button", { name: "apps/worker", exact: true })).toBeFocused();
       expect(f.attempts.log.answers).toHaveLength(0);
