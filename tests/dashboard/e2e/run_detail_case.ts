@@ -42,11 +42,20 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         operation: "cancel", status: "queued", button: "Cancel this run", pendingButton: "Cancel this run",
         title: "a Run cancellation does not send a write while primary Home navigation is pending",
       },
+      {
+        operation: "abandon", status: "failed", button: "Start over with the latest source", pendingButton: "Start over with the latest source",
+        title: "starting an install over does not abandon its draft while primary Home navigation is pending",
+      },
+      {
+        operation: "abandon", status: "failed", button: "Start over with the latest source", pendingButton: "Start over with the latest source", sent: true,
+        title: "an acknowledged install abandonment does not override pending Home navigation",
+      },
     ] as const;
     for (const scenario of pendingHomeCases) {
       test(scenario.title, async ({ page }) => {
         const retry = scenario.operation === "retry";
-        const holdApplyResponse = "sent" in scenario;
+        const holdWriteResponse = "sent" in scenario;
+        const startOver = scenario.operation === "abandon";
         const approve = scenario.operation === "approve";
         const cancel = scenario.operation === "cancel";
         await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
@@ -56,16 +65,18 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         const reportId = "compat_pending_home_retry";
         const capsulePath = `/api/v1/capsules/${capsuleId}`;
         const runPath = `/api/v1/runs/${runId}`;
-        const writePath = retry ? `${capsulePath}/plan` : `${runPath}/${scenario.operation}`;
+        const writePath = retry || startOver ? `${capsulePath}/${retry ? "plan" : "abandon"}` : `${runPath}/${scenario.operation}`;
         const health = "/auth/oidc/session";
         const now = "2026-11-29T00:00:00Z";
+        const sourceId = "src_pending_home";
+        const configId = "cfg_pending_home_retry";
         const capability = { extensions: [TAKOSUMI_SHARED_DASHBOARD_SESSION_CAPABILITY] };
         const session = { subject: "portable-e2e" };
         const run = {
           id: runId, capsuleId, workspaceId, type: "plan", status: scenario.status, baseStateGeneration: 0,
           sourceSnapshotId: "snap_pending_home_retry", compatibilityReportId: reportId,
           createdBy: session.subject, createdAt: now,
-          ...(retry ? { errorCode: "plan_failed" } : {
+          ...(scenario.status === "failed" ? { errorCode: "plan_failed" } : {
             policyStatus: "pass", summary: { add: 1, change: 0, destroy: 0 },
             planDigest: `sha256:${"a".repeat(64)}`,
           }),
@@ -74,6 +85,12 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           ? { ...run, id: "plan_new_review", status: "queued" }
           : approve || cancel ? { ...run, status: approve ? "succeeded" : "cancelled" }
             : { ...run, id: "apply_pending_home_action", type: "apply", status: "queued", planRunId: runId };
+        const capsule = {
+          id: capsuleId, workspaceId, name: "Pending Home retry fixture", slug: "pending-home-retry",
+          installConfigId: configId, status: scenario.status === "failed" ? "error" : "active", environment: "integration",
+          currentStateGeneration: 0, compatibilityReportId: reportId, createdAt: now, updatedAt: now,
+          ...(startOver ? { sourceId } : {}),
+        };
         const writePreflight = Promise.withResolvers<void>();
         const releaseWritePreflight = Promise.withResolvers<void>();
         const homeChunk = Promise.withResolvers<void>();
@@ -92,7 +109,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           json: { session },
         }));
         await page.route(`**${health}`, async (route) => {
-          if (holdApplyResponse || !actionClicked || !readyForWritePreflight || heldPreflight) {
+          if (holdWriteResponse || !actionClicked || !readyForWritePreflight || heldPreflight) {
             return route.fulfill({ json: { authenticated: true } });
           }
           heldPreflight = true;
@@ -115,7 +132,10 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
             writes.push(`${request.method()} ${path}`);
             if (request.method() === "POST" && path === writePath) {
               writeDispatched.resolve("sent");
-              if (holdApplyResponse) await releaseApplyResponse.promise;
+              if (holdWriteResponse) await releaseApplyResponse.promise;
+              if (startOver) return route.fulfill({
+                status: 202, json: { abandoned: true, capsule: { ...capsule, status: "destroyed" } },
+              });
               return route.fulfill({ status: approve || cancel ? 200 : 201, json: { run: replacement } });
             }
             return route.fulfill({ status: 405, json: { error: "method_not_allowed" } });
@@ -137,13 +157,16 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
             runId, billingMode: "disabled", estimatedUsdMicros: 0, ratingStatus: "not_applicable", blocked: false, reasons: [],
           } } });
           if (path === `${capsulePath}/runs`) return route.fulfill({ headers, json: { runs: [] } });
+          if (startOver && path === `/api/v1/sources/${sourceId}`) return route.fulfill({ headers, json: { source: {
+            id: sourceId, workspaceId, name: capsule.name, url: "https://github.com/example/restart-unapplied.git",
+            defaultRef: "main", defaultPath: ".", status: "active", autoSync: false, createdAt: now, updatedAt: now,
+          } } });
+          if (startOver && path === `/api/v1/capsule-configs/${configId}`) {
+            return route.fulfill({ headers, json: { installConfig: { id: configId, modulePath: "deploy/cloudflare" } } });
+          }
           if (path === capsulePath) {
             if (actionClicked) readyForWritePreflight = true;
-            return route.fulfill({ headers, json: { capsule: {
-              id: capsuleId, workspaceId, name: "Pending Home retry fixture", slug: "pending-home-retry",
-              installConfigId: "cfg_pending_home_retry", status: retry ? "error" : "active", environment: "integration",
-              currentStateGeneration: 0, compatibilityReportId: reportId, createdAt: now, updatedAt: now,
-            } } });
+            return route.fulfill({ headers, json: { capsule } });
           }
           return route.fallback();
         });
@@ -153,9 +176,11 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           const pendingButton = page.getByRole("button", { name: scenario.pendingButton, exact: true });
           await expect(button).toBeEnabled();
           await page.evaluate(() => { document.documentElement.dataset.runFixture = "original"; });
-          if (cancel) {
+          if (cancel || startOver) {
             await button.click();
-            const confirmation = page.getByRole("dialog").getByRole("button", { name: "Cancel run", exact: true });
+            const confirmation = page.getByRole("dialog").getByRole("button", {
+              name: cancel ? "Cancel run" : scenario.button, exact: true,
+            });
             await expect(confirmation).toBeEnabled();
             actionClicked = true;
             await confirmation.click();
@@ -163,7 +188,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
             actionClicked = true;
             await button.click();
           }
-          await (holdApplyResponse ? writeDispatched.promise : writePreflight.promise);
+          await (holdWriteResponse ? writeDispatched.promise : writePreflight.promise);
           await expect(pendingButton).toBeDisabled();
 
           await page.locator(".sidebar-nav").getByRole("link", { name: "Home", exact: true }).click();
@@ -172,11 +197,15 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           await expect(pendingButton).toBeVisible();
           await expect(page.locator("html")).toHaveAttribute("data-run-fixture", "original");
 
-          const expectedWrites = holdApplyResponse ? [`POST ${writePath}`] : [];
-          if (holdApplyResponse) {
+          const expectedWrites = holdWriteResponse ? [`POST ${writePath}`] : [];
+          if (holdWriteResponse) {
             releaseApplyResponse.resolve();
-            await expect(page.locator(".av-run-summary")).toContainText("Applying started.");
-            await expect(button).toHaveCount(0);
+            if (startOver) {
+              await expect(button).toBeEnabled();
+            } else {
+              await expect(page.locator(".av-run-summary")).toContainText("Applying started.");
+              await expect(button).toHaveCount(0);
+            }
           } else {
             const response = page.waitForResponse((reply) =>
               new URL(reply.url()).pathname === health && reply.headers()["x-fixture-write-preflight"] === "1");

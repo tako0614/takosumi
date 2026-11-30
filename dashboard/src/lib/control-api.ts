@@ -2083,7 +2083,7 @@ export function capsuleAbandonmentCompleted(
  */
 export async function abandonUnappliedCapsule(
   expected: CapsuleAbandonmentExpectation,
-  options: Pick<RequestOpts, "isCurrent"> = {},
+  { beforeDispatch, ...options }: Pick<RequestOpts, "isCurrent" | "beforeDispatch"> = {},
 ): Promise<boolean> {
   let responseStatus: number | undefined;
   let receipt: unknown;
@@ -2093,6 +2093,7 @@ export async function abandonUnappliedCapsule(
       controlFetch(`${BASE}/capsules/${encodeURIComponent(expected.id)}/abandon`, {
         ...scope,
         method: "POST",
+        beforeDispatch,
         onResponseStatus: (status) => { responseStatus = status; },
       }),
     );
