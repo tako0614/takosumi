@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { passkeyAdapter } from "../fixtures/passkey-challenge-adapters.ts";
-import { passkeyChallengeKey } from "../../../../accounts/service/src/passkey-challenge-store.ts";
-import { PASSKEY_CHALLENGE_TTL_MS, passkeyChallengeAdmissionPolicy } from "../../../../accounts/service/src/passkey-challenge-policy.ts";
+import { passkeyChallengeKey } from "../../../../accounts/service/src/passkeys/passkey-challenge-store.ts";
+import { PASSKEY_CHALLENGE_TTL_MS, passkeyChallengeAdmissionPolicy } from "../../../../accounts/service/src/passkeys/passkey-challenge-policy.ts";
 import { D1AccountsStore, type D1PreparedStatement } from "../../../../accounts/service/src/d1-store.ts";
 import { SqliteFakeD1 } from "../../../helpers/deploy-control/sqlite_fake_d1.ts";
 

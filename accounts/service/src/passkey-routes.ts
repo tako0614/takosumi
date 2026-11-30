@@ -4,7 +4,7 @@ import {
   createPasskeyRegistrationOptions,
   verifyPasskeyAttestationFormat,
   verifyPasskeyRegistrationClientData,
-} from "./passkey.ts";
+} from "./passkeys/passkey.ts";
 import type { AccountsStore } from "./store.ts";
 import type { PasskeyHttpOptions } from "./auth-options.ts";
 import {
@@ -33,14 +33,14 @@ import {
   type PasskeyChallengeIntent,
   passkeyChallengeKey,
   legacyPasskeyChallengeKey,
-} from "./passkey-challenge-store.ts";
+} from "./passkeys/passkey-challenge-store.ts";
 import { consoleErrorRedacted } from "./redacted-log.ts";
 import {
   PASSKEY_CHALLENGE_TTL_MS,
   PASSKEY_SUBJECT_MAX_BYTES,
   PASSKEY_SESSION_MAX_BYTES,
   passkeyComponentWithinBytes,
-} from "./passkey-challenge-policy.ts";
+} from "./passkeys/passkey-challenge-policy.ts";
 
 /**
  * Server-minted passkey challenge handling. Browsers must NOT pick their own

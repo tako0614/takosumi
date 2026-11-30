@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { createAccountsHandler } from "../../../../accounts/service/src/mod.ts";
 import { InMemoryAccountsStore } from "../../../../accounts/service/src/store.ts";
-import type { PasskeyChallengeAdmissionInput, PasskeyChallengeSweepInput } from "../../../../accounts/service/src/passkey-challenge-policy.ts";
-import { legacyPasskeyChallengeKey, passkeyChallengeKey } from "../../../../accounts/service/src/passkey-challenge-store.ts";
+import type { PasskeyChallengeAdmissionInput, PasskeyChallengeSweepInput } from "../../../../accounts/service/src/passkeys/passkey-challenge-policy.ts";
+import { legacyPasskeyChallengeKey, passkeyChallengeKey } from "../../../../accounts/service/src/passkeys/passkey-challenge-store.ts";
 
 const issuer = "https://passkey.example.test";
 const passkeys = { rpId: "passkey.example.test", rpName: "Fixture", origin: issuer };

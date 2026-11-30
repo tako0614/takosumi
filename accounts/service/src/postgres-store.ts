@@ -6,7 +6,7 @@ import type {
   PasskeyChallengeAdmissionInput,
   PasskeyChallengeSweepInput,
   PasskeyChallengeSweepResult,
-} from "./passkey-challenge-policy.ts";
+} from "./passkeys/passkey-challenge-policy.ts";
 import { HostedIdentityRecords } from "./hosted-identity-records.ts";
 import type { IdentityOperationReceiptRecord, AccountEmailProofRecord, HostedOidcGrantRecord, IdentityMergeMutation, IdentityMergeOperation, UnlinkUpstreamIdentityInput, UpstreamIdentityStatusRecord, UpstreamLoginTransactionRecord } from "./identity-state.ts";
 import { PostgresIdentityRecordRepository } from "./postgres/identity-records.ts";

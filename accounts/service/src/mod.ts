@@ -210,7 +210,7 @@ export type {
 } from "./access-token-activity.ts";
 export * from "./upstream.ts";
 export * from "./upstream-config.ts";
-export * from "./passkey.ts";
+export * from "./passkeys/passkey.ts";
 export * from "./identity.ts";
 export * from "./mobile-oidc-client.ts";
 export {
@@ -256,7 +256,7 @@ export {
   resolveSessionHashSalt,
   type SessionHashSaltConfig,
 } from "./session-hash-salt.ts";
-export type { PasskeyChallengeIntent } from "./passkey-challenge-store.ts";
+export type { PasskeyChallengeIntent } from "./passkeys/passkey-challenge-store.ts";
 
 export type AccountsHandler = (request: Request) => Promise<Response>;
 

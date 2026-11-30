@@ -5,7 +5,7 @@ import type { ConnectionOAuthAttemptRecord, ConnectionOAuthAttemptSweepInput, Co
 import { prepareInterfaceInvocationAccessRecord } from "../../../contract/internal-interface-invocation-source.ts";
 import { HostedIdentityRecords } from "./hosted-identity-records.ts";
 import { admitD1PasskeyChallenge, pruneD1PasskeyChallenges } from "./passkey-challenge-d1.ts";
-import type { PasskeyChallengeAdmissionInput, PasskeyChallengeSweepInput, PasskeyChallengeSweepResult } from "./passkey-challenge-policy.ts";
+import type { PasskeyChallengeAdmissionInput, PasskeyChallengeSweepInput, PasskeyChallengeSweepResult } from "./passkeys/passkey-challenge-policy.ts";
 import type { IdentityOperationReceiptRecord, AccountEmailProofRecord, HostedGrantAuthorityInput, HostedGrantAuthoritySnapshot, HostedOidcGrantRecord, IdentityMergeMutation, IdentityMergeOperation, UnlinkUpstreamIdentityInput, UpstreamIdentityStatusRecord, UpstreamLoginTransactionRecord } from "./identity-state.ts";
 import { D1IdentityRecordRepository } from "./d1-identity-records.ts";
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";

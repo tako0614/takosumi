@@ -1,6 +1,6 @@
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
 
-import { verifyPasskeyAssertion } from "./passkey.ts";
+import { verifyPasskeyAssertion } from "./passkeys/passkey.ts";
 import type { TakosumiAccountRecord } from "./account-identity-records.ts";
 import type { AccountEmailProofRecord } from "./identity-state.ts";
 import type {

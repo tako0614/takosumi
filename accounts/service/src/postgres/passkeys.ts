@@ -14,7 +14,7 @@ import {
   type PasskeyChallengeAdmissionInput,
   type PasskeyChallengeSweepInput,
   type PasskeyChallengeSweepResult,
-} from "../passkey-challenge-policy.ts";
+} from "../passkeys/passkey-challenge-policy.ts";
 import {
   millis,
   passkeyCredentialFromRow,
