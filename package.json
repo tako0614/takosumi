@@ -97,7 +97,6 @@
     "@cfworker/json-schema": "4.1.1",
     "@cloudflare/containers": "^0.3.6",
     "age-encryption": "^0.3.0",
-    "commander": "^12.1.0",
     "drizzle-orm": "^0.45.2",
     "hono": "^4.13.5",
     "pg": "^8.11.0",
