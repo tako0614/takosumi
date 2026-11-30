@@ -912,15 +912,14 @@ describe("install attempt controller", () => {
     page.dispose();
   });
 
-  test("a lost reconcile response waits out a peer lease on reads of the same attempt", async () => {
+  test("a peer reconcile lease is followed on reads of the same attempt", async () => {
     let writes = 0;
     let reads = 0;
     reset({
       createGitInstallAttempt: async () => respond({ kind: "wait", phase: "syncing_source" }, 0),
       reconcileGitInstallPlan: async () => {
         writes += 1;
-        if (writes === 1) throw new api.ControlApiError(502, undefined, "upstream closed");
-        if (writes === 2) throw new api.ControlApiError(409, "reconcile_in_progress", "lease held", {
+        if (writes === 1) throw new api.ControlApiError(409, "reconcile_in_progress", "lease held", {
           error: { details: { retryAfterMs: 30_000 } },
         });
         expect(reads).toBe(7);
@@ -937,13 +936,45 @@ describe("install attempt controller", () => {
     await page.attempt.start(candidate, { fromStore: false });
     await until(() => !page.attempt.driving(), "finishing the attempt follow");
     expect(page.attempt.view().stage).toBe("provide_inputs");
-    expect(writes).toBe(3);
+    expect(writes).toBe(2);
     expect(reads).toBe(7);
     expect(calls.filter(({ name }) => name === "createGitInstallAttempt")).toHaveLength(1);
     expect(calls.filter(({ name }) => name === "reconcileGitInstallPlan").map(({ args }) => args[0]))
-      .toEqual([ID, ID, ID]);
+      .toEqual([ID, ID]);
     expect(page.attempt.error()).toBeUndefined();
     page.dispose();
+  });
+
+  test("a gateway failure recovers the saved review through read errors without resending reconcile", async () => {
+    let reads = 0;
+    reset({
+      createGitInstallAttempt: async () => respond({ kind: "wait", phase: "planning" }, 4),
+      reconcileGitInstallPlan: async () => {
+        throw new api.ControlApiError(502, undefined, "upstream closed");
+      },
+      getGitInstallPlan: async () => {
+        reads += 1;
+        if (reads <= 3) throw new api.ControlApiError(502, undefined, "upstream closed");
+        if (reads <= 5) return respond({ kind: "wait", phase: "planning" }, 5);
+        return respond({ kind: "review_run", planRunId: "run_saved", capsuleId: "cap_office" }, 5);
+      },
+    });
+    const page = mount();
+    try {
+      await page.attempt.start(candidate, { fromStore: false });
+      await until(() => !page.attempt.driving(), "finishing the attempt follow");
+      expect(calls.map(({ name }) => name)).toEqual([
+        "createGitInstallAttempt",
+        "reconcileGitInstallPlan",
+        ...Array.from({ length: 6 }, () => "getGitInstallPlan"),
+      ]);
+      expect(new Set(calls.slice(1).map(({ args }) => args[0]))).toEqual(new Set([ID]));
+      expect(page.attempt.view().stage).toBe("review");
+      expect(page.attempt.response()?.userAction).toMatchObject({ kind: "review_run", planRunId: "run_saved" });
+      expect(page.attempt.error()).toBeUndefined();
+    } finally {
+      page.dispose();
+    }
   });
 
   test("a reconcile timeout reads the existing attempt without resending an unconfirmed command", async () => {
