@@ -1020,7 +1020,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       expect(f.mutations).toEqual([]);
     });
 
-    test("Store badge respects the requested module in a direct install link", async ({ page }) => {
+    test("a Store install link keeps its explicit module and shows matching setup hints", async ({ page }) => {
       const f = await detailFixture(page, base);
       const store = "https://store.example.test";
       const id = "tako/takos";
@@ -1030,22 +1030,65 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       const detailPath = `${store}/tcs/v2/listings/${id}`;
       await page.route(`${detailPath}/reviews**`, (route) => route.fulfill({ json: { items: [] } }));
       await page.route(detailPath, (route) => route.fulfill({ json: {
-        id, source: { git, path: modulePath }, suggestedName: "takos",
+        id, source: { git, path: modulePath }, suggestedName: "takos", provider: "cloudflare",
         name: { en: "Takos on the Store" }, description: { en: "A Store app" },
         badge: { en: badgeText }, createdAt: now, updatedAt: now,
       } }));
+      const installedId = "cap_store_cloudflare_fixture";
+      await page.route((url) => url.pathname === "/api/v1/apps" &&
+        url.searchParams.get("projection") === "installed", (route) => route.fulfill({ json: {
+          projection: "installed", complete: true,
+          installedApps: [{ capsuleId: installedId, name: "takos", state: "installed", installedFrom: { url: git, path: modulePath } }],
+        } }));
       const header = page.getByTestId("install-app-header");
       const badge = header.getByText(badgeText, { exact: true });
-      for (const [path, visible] of [
-        ["deploy/other/mismatch", false], [".", false], [modulePath, true], [undefined, true],
+      const provenance = page.getByTestId("install-provenance");
+      const existing = page.getByTestId("install-existing-apps");
+      const alternateModule = "deploy/other/mismatch";
+      for (const [path, sourcePath, expectedModule, matchesListing] of [
+        [alternateModule, undefined, alternateModule, false],
+        [".", undefined, ".", false],
+        [modulePath, undefined, modulePath, true],
+        [undefined, undefined, modulePath, true],
+        [undefined, "apps/service", undefined, false],
       ] as const) {
-        const search = new URLSearchParams({ tcsBase: store, tcsListing: id, git });
+        const search = new URLSearchParams({ tcsBase: store, tcsListing: id, git, ref: sourceCommit });
         if (path !== undefined) search.set("path", path);
+        if (sourcePath !== undefined) search.set("sourcePath", sourcePath);
         await page.goto(`/new?${search}`);
         await expect(header.getByRole("heading", { name: "Takos on the Store", exact: true })).toBeVisible();
-        await expect(badge).toHaveCount(visible ? 1 : 0);
+        await expect(page.getByTestId("install-start").getByRole("button", {
+          name: matchesListing ? "Install another" : "Install", exact: true,
+        })).toBeEnabled();
+        await expect(badge).toHaveCount(matchesListing ? 1 : 0);
+        await page.getByText("Source and version", { exact: true }).click();
+        if (expectedModule && expectedModule !== ".") {
+          await expect(provenance).toContainText(`Module path ${expectedModule}`);
+        } else {
+          await expect(provenance).not.toContainText(modulePath);
+        }
+        if (matchesListing) {
+          await expect(provenance).toContainText("Store connection hint Cloudflare");
+          await expect(existing.getByRole("link", { name: /^Open:/ })).toHaveAttribute("href", `/apps/${installedId}`);
+        } else {
+          await expect(provenance).not.toContainText("Store connection hint");
+          await expect(existing).toHaveCount(0);
+        }
       }
       expect(f.mutations).toEqual([]);
+
+      await page.route("**/api/v1/install-plans", (route) => route.fulfill({ status: 503, json: { error: { code: "unavailable" } } }));
+      const explicit = new URLSearchParams({
+        tcsBase: store, tcsListing: id, git, ref: sourceCommit,
+        sourcePath: "apps/service", path: alternateModule,
+      });
+      await page.goto(`/new?${explicit}`);
+      await expect(header.getByRole("heading", { name: "Takos on the Store", exact: true })).toBeVisible();
+      const request = page.waitForRequest((entry) => entry.method() === "POST" && new URL(entry.url()).pathname === "/api/v1/install-plans");
+      await page.getByTestId("install-start").getByRole("button", { name: "Install", exact: true }).click();
+      expect((await request).postDataJSON()).toMatchObject({
+        source: { path: "apps/service" }, options: { modulePath: alternateModule },
+      });
     });
 
     test("a late install response cannot take over a different app's page", async ({ page }) => {

@@ -374,6 +374,9 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
     }
   }));
   const gitUrl = () => (sourceMismatch() ? selectedGitUrl() : plan()?.source.url ?? selectedGitUrl()) ?? "";
+  const candidateSourcePath = () => prefill()?.sourcePath ?? ".";
+  const candidateModulePath = () => prefill()?.path ||
+    (candidateSourcePath() === "." ? listed()?.source.path : undefined);
   const [installedApps, { refetch: refetchInstalledApps }] = createResource(
     () => ({ workspaceId: currentWorkspaceId() || undefined }),
     (scope) => listInstalledApps(scope.workspaceId),
@@ -382,7 +385,7 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
     !installedApps.loading && !installedApps.error ? installedApps()?.installedApps ?? [] : [],
     {
       url: gitUrl(),
-      path: listed()?.source.path || [prefill()?.sourcePath, prefill()?.path]
+      path: [candidateSourcePath(), candidateModulePath()]
         .filter((part) => part && part !== ".").join("/") || ".",
     },
   ));
@@ -462,29 +465,25 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
     return publisher?.displayName?.trim() || publisher?.handle?.trim();
   };
   const provenancePlan = () => sourceMismatch() ? undefined : plan();
+  const listingMatchesCandidate = () => candidateSourcePath() === "." &&
+    (candidateModulePath() ?? ".") === (listed()?.source.path ?? ".");
   const provenanceSourcePath = () => {
     const path = provenancePlan()?.source.path ?? prefill()?.sourcePath;
     return path === "." ? undefined : path;
   };
   const provenanceModulePath = () => {
     const current = provenancePlan();
-    return current ? current.options.modulePath : listed()?.source.path ?? prefill()?.path;
+    return current ? current.options.modulePath : candidateModulePath();
   };
   const isListingCandidate = () => !attemptId() && attempt.view().stage === "candidate";
   const listingProvider = () => {
-    const provider = isListingCandidate() ? listed()?.provider : undefined;
+    const provider = isListingCandidate() && listingMatchesCandidate() ? listed()?.provider : undefined;
     return typeof provider === "string" && provider.trim() ? tcsProviderLabel(provider) : undefined;
   };
   const listingBadge = () => {
-    const requested = prefill();
-    if (!isListingCandidate() || listing.loading || (requested?.sourcePath ?? ".") !== ".") return undefined;
+    if (!isListingCandidate() || listing.loading || !listingMatchesCandidate()) return undefined;
     const detail = resolvedListing();
     if (!detail) return undefined;
-    const listingModule = detail.listing.source.path ?? ".";
-    // The provenance display prefers the listing, so check the link's own
-    // module before attributing the listing badge to this candidate.
-    if (requested?.path && requested.path !== listingModule) return undefined;
-    if (listingModule !== (provenanceModulePath() || ".")) return undefined;
     const value = detail.detailBadge?.[locale()];
     if (typeof value !== "string") return undefined;
     const text = value.trim();
@@ -507,8 +506,8 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
       {
         url: gitUrl(),
         ref: ref(),
-        sourcePath: prefill()?.sourcePath ?? ".",
-        modulePath: listed()?.source.path ?? prefill()?.path ?? "",
+        sourcePath: candidateSourcePath(),
+        modulePath: candidateModulePath() ?? "",
         ...(selected ? { authConnectionId: selected.id } : {}),
       },
       {
@@ -764,7 +763,7 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
                 attempt={attempt}
                 workspaceId={plan()?.workspaceId || currentWorkspaceId() || undefined}
                 fromStore={fromStore()}
-                storeModulePath={listed()?.source.path}
+                storeModulePath={(plan()?.source.path ?? candidateSourcePath()) === "." ? listed()?.source.path : undefined}
                 onDone={(capsuleId) => void finish(capsuleId)}
               />
             </Match>
