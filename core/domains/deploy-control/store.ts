@@ -72,9 +72,20 @@ import {
   IDENTITY_INVENTORY_LIMIT, identityInventoryMatches, normalizeIdentityInventory, validateIdentityCommit,
 } from "../identity-reconciliation/store.ts";
 import {
-  type WorkspaceBillingBinding, type WorkspaceBillingBindingIntent,
+  type WorkspaceBillingBinding,
   workspaceBillingBindingMatches, workspaceBillingIntentMatches,
 } from "takosumi-contract";
+import type {
+  StoredWorkspaceBillingBindingIntent,
+  WorkspaceBillingBindingClaimInput,
+  WorkspaceBillingBindingMutationResult,
+  WorkspaceBillingBindingPersistence,
+} from "../workspace-billing-bindings/store.ts";
+export type {
+  StoredWorkspaceBillingBindingIntent,
+  WorkspaceBillingBindingClaimInput,
+  WorkspaceBillingBindingMutationResult,
+} from "../workspace-billing-bindings/store.ts";
 import { planRunAwaitsApproval } from "./projection_run.ts";
 import { appApplyAdmission, appClaimAdmission, appPlanAdmission, appRunAuthority, planApprovalBaseMatches } from "./app_run_admission.ts";
 import {
@@ -771,24 +782,6 @@ export function validatePersonalWorkspaceBootstrapOwnerMember(
     throw new TypeError("Personal bootstrap member must match the new owner candidate");
   }
   validateWorkspaceInitialOwner(candidate, member);
-}
-
-/** Private source snapshots are never forwarded to a billing owner. */
-export interface StoredWorkspaceBillingBindingIntent extends WorkspaceBillingBindingIntent {
-  readonly originalWorkspace: Workspace;
-  readonly originalActor: WorkspaceMember;
-  readonly originalAuthority: WorkspaceManagementAuthority;
-}
-
-export type WorkspaceBillingBindingMutationResult<T> =
-  | { readonly status: "created"; readonly record: T }
-  | { readonly status: "existing"; readonly record: T }
-  | { readonly status: "conflict" }
-  | { readonly status: "refused" };
-
-export interface WorkspaceBillingBindingClaimInput {
-  readonly expectedIntent: StoredWorkspaceBillingBindingIntent;
-  readonly binding: WorkspaceBillingBinding;
 }
 
 export function assertWorkspaceBillingBindingRecord(binding: WorkspaceBillingBinding): void {
@@ -3875,7 +3868,11 @@ export type CapsuleRuntimeSafety =
     };
 
 export interface OpenTofuControlStore
-  extends ControlIdentityReconciliationStore, WorkspaceFinancialSourceStore, ActivityServiceStore {
+  extends
+    ControlIdentityReconciliationStore,
+    WorkspaceFinancialSourceStore,
+    ActivityServiceStore,
+    WorkspaceBillingBindingPersistence {
   /** Declares whether ledger writes survive process restart. */
   readonly persistence: "durable" | "ephemeral";
   putRunnerProfile(profile: RunnerProfile): Promise<RunnerProfile>;
@@ -4109,16 +4106,6 @@ export interface OpenTofuControlStore
   mutateWorkspaceMember(input: WorkspaceMemberMutationInput): Promise<boolean>;
   /** Derived namespace-owner repair only; never a stopped-Workspace bypass. */
   repairWorkspaceOwnerMember(input: WorkspaceOwnerMemberRepairInput): Promise<boolean>;
-  /** Immutable retained rows have no delete/relink API or Workspace-cascade ownership. */
-  getWorkspaceBillingBindingIntent(workspaceId: string): Promise<StoredWorkspaceBillingBindingIntent | undefined>;
-  getWorkspaceBillingBinding(workspaceId: string): Promise<WorkspaceBillingBinding | undefined>;
-  /** Co-read the retained intent and acknowledgement in one storage snapshot. */
-  readWorkspaceBillingBindingRecords?(workspaceId: string): Promise<{
-    readonly intent?: StoredWorkspaceBillingBindingIntent;
-    readonly binding?: WorkspaceBillingBinding;
-  }>;
-  prepareWorkspaceBillingBinding(intent: StoredWorkspaceBillingBindingIntent): Promise<WorkspaceBillingBindingMutationResult<StoredWorkspaceBillingBindingIntent>>;
-  claimWorkspaceBillingBinding(input: WorkspaceBillingBindingClaimInput): Promise<WorkspaceBillingBindingMutationResult<WorkspaceBillingBinding>>;
   getWorkspaceMember(
     workspaceId: string,
     accountId: string,

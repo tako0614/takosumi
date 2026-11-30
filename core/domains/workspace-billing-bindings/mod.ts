@@ -1,28 +1,24 @@
 /** Workspace owner enrollment authority over the existing Control ledger. */
 import { type WorkspaceBillingBinding, type WorkspaceBillingBindingIntent, type WorkspaceBillingBindingState, workspaceBillingIntentMatches } from "takosumi-contract";
+import type { Workspace, WorkspaceMember } from "takosumi-contract/workspaces";
 import type {
-  OpenTofuControlStore,
   StoredWorkspaceBillingBindingIntent,
-} from "../deploy-control/store.ts";
+  WorkspaceBillingBindingPersistence,
+} from "./store.ts";
 import {
   assertWorkspaceManagementAdmission,
   assertWorkspaceManagementAuthorityInput,
+  type WorkspaceManagement,
   type WorkspaceManagementAuthority,
 } from "../workspaces/management_admission.ts";
 import { OpenTofuControllerError, requireNonEmptyString } from "../deploy-control/errors.ts";
 
 /** Same Control primary, limited to enrollment and retained-reference reads. */
-type WorkspaceBillingBindingsStore = Pick<
-  OpenTofuControlStore,
-  | "getWorkspace"
-  | "getWorkspaceMember"
-  | "getWorkspaceManagement"
-  | "getWorkspaceBillingBindingIntent"
-  | "getWorkspaceBillingBinding"
-  | "readWorkspaceBillingBindingRecords"
-  | "prepareWorkspaceBillingBinding"
-  | "claimWorkspaceBillingBinding"
->;
+interface WorkspaceBillingBindingsStore extends WorkspaceBillingBindingPersistence {
+  getWorkspace(id: string): Promise<Workspace | undefined>;
+  getWorkspaceMember(workspaceId: string, accountId: string): Promise<WorkspaceMember | undefined>;
+  getWorkspaceManagement(workspaceId: string): Promise<WorkspaceManagement | undefined>;
+}
 
 function publicIntent(intent: StoredWorkspaceBillingBindingIntent): WorkspaceBillingBindingIntent {
   return {
