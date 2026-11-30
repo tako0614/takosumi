@@ -55,7 +55,12 @@ export type RetryChange =
    * `recorded` is false when the failed plan recorded no origin, so this is
    * not a retry of that change.
    */
-  | { readonly kind: "installed"; readonly stateVersionId: string; readonly recorded: boolean };
+  | {
+      readonly kind: "installed";
+      readonly stateVersionId: string;
+      readonly recorded: boolean;
+      readonly requireCurrentState?: true;
+    };
 
 export interface RetryPlanApi {
   readonly getRun: typeof getRun;
@@ -71,6 +76,7 @@ export interface RetryPlanApi {
     stateVersionId: string,
     isCurrent?: () => boolean,
     currentStateVersionId?: string,
+    requireCurrentState?: true,
   ) => Promise<unknown>;
   /** Plans the app's tracked ref as configured. */
   readonly planTracked: (capsuleId: string, isCurrent?: () => boolean) => Promise<unknown>;
@@ -121,7 +127,7 @@ export function retryChangeForRun(input: {
       currentState.createdByRunId === run.id && currentState.capsuleId === capsule.id &&
       currentState.workspaceId === capsule.workspaceId && currentState.environment === capsule.environment
     ) {
-      return { kind: "installed", stateVersionId: currentState.id, recorded: false };
+      return { kind: "installed", stateVersionId: currentState.id, recorded: false, requireCurrentState: true };
     }
     throw new ControlApiError(409, "retry_plan_review_mismatch", t("runError.stateGenerationMismatch"));
   }
@@ -198,7 +204,12 @@ export async function retryPlanForRun(
       return extractRunId(await api.planTracked(capsuleId, isCurrent));
     case "rollback":
     case "installed":
-      return extractRunId(await api.planRollback(change.stateVersionId, isCurrent, capsule.currentStateVersionId));
+      return extractRunId(await api.planRollback(
+        change.stateVersionId,
+        isCurrent,
+        capsule.currentStateVersionId,
+        change.kind === "installed" ? change.requireCurrentState : undefined,
+      ));
   }
 }
 
@@ -223,13 +234,14 @@ export function defaultRetryPlanApi(
 ): RetryPlanApi {
   return {
     ...STANDARD_REQUESTS,
-    planRollback: async (stateVersionId, isCurrent, currentStateVersionId) => {
+    planRollback: async (stateVersionId, isCurrent, currentStateVersionId, requireCurrentState) => {
       if (isCurrent && !isCurrent()) return;
       const viewScope = rollbackViewScope?.();
+      const target = requireCurrentState ? `current:${stateVersionId}` : stateVersionId;
       const scope = viewScope && currentStateVersionId
-        ? `takosumi.rollback-attempt:${JSON.stringify([...viewScope, currentStateVersionId, stateVersionId])}`
+        ? `takosumi.rollback-attempt:${JSON.stringify([...viewScope, currentStateVersionId, target])}`
         : undefined;
-      const attemptId = scope ?? stateVersionId;
+      const attemptId = scope ?? target;
       const storage = rollbackAttemptStorage(scope);
       let idempotencyKey = rollbackAttempts.get(attemptId);
       if (idempotencyKey === undefined && scope && storage) {
@@ -259,7 +271,7 @@ export function defaultRetryPlanApi(
         }
       };
       try {
-        const result = await createStateVersionRollbackPlan(stateVersionId, { idempotencyKey, isCurrent });
+        const result = await createStateVersionRollbackPlan(stateVersionId, { idempotencyKey, requireCurrentState, isCurrent });
         if (isCurrent && !isCurrent()) return;
         if (extractRunId(result)) release();
         return result;

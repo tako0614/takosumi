@@ -412,7 +412,7 @@ well-known, health/metrics, and operator-only `/internal/v1` remain separate
 protocol and authority surfaces.
 
 The authoritative session-route inventory is
-`accounts/service/src/control-route-inventory.ts`; it currently contains 116
+`accounts/service/src/control-route-inventory.ts`; it currently contains 117
 public route descriptors, listed below. Accounts compositions include the same routes in `/openapi.json` and publish their count as `x-takos-public-session-endpoint-count`. Core-only processes omit the unmounted Accounts routes. The descriptions follow the inventory's summaries,
 lightly edited for readers.
 
@@ -1009,6 +1009,7 @@ management is temporary and stays retryable with
 | POST | `/api/v1/run-groups/{runGroupId}/approve` | Retired: answers `410` `run_group_retired` |
 | GET | `/api/v1/state-versions/{stateVersionId}` | Read a StateVersion projection |
 | POST | `/api/v1/state-versions/{stateVersionId}/rollback-plan` | Create a StateVersion rollback plan |
+| POST | `/api/v1/state-versions/{stateVersionId}/rollback-plan-if-current` | Create a recovery plan only while the selected state is current |
 
 A rollback Plan takes the saved Snapshot and module path from the selected
 StateVersion. When repository settings have changed, it uses the verified
@@ -1016,6 +1017,13 @@ historical non-secret inputs with the app's current connections and policies.
 Unverifiable inputs or incompatible runtime declarations return 409 before
 dispatch. Creating the Plan still requires a separate review and Apply.
 Newer unapplied repository settings continue to require their own review.
+
+To retry a failed first Apply that saved partial state, use the Accounts
+`rollback-plan-if-current` route. If that StateVersion has been replaced,
+the request returns 409 without creating a Plan. Replaying the same
+already-started request with its `Idempotency-Key` returns its original Plan.
+A control service without this recovery condition returns 501. Use
+`rollback-plan` to select a StateVersion from history.
 
 A plan Run that policy blocked or that requires approval carries
 `policyReasons`: `{ code, layer, provider?, resourceType? }` items whose `code`

@@ -1211,6 +1211,8 @@ export interface CreateCapsulePlanInternal {
   readonly sourceSyncPlan?: SourceSyncPlanAdmission;
   /** Build and admit this Plan only while the Capsule has no applied state. */
   readonly requireInitialState?: true;
+  /** Build and admit recovery only while this retained StateVersion is current. */
+  readonly requiredCurrentState?: Pick<StateVersion, "id" | "generation">;
   /** Explicit selection for new destroy Plans only; never modifies app bindings. */
   readonly destroyProviderConnectionReplacements?: readonly import("takosumi-contract/connections").DestroyProviderConnectionReplacement[];
   /** Private management authority retained from outer configuration preparation. */
@@ -2016,9 +2018,12 @@ export class OpenTofuController {
 
   async createStateVersionRollbackPlan(
     stateVersionId: string,
-    context: DeployControlActorContext & { readonly idempotencyKey?: string } = {},
+    context: DeployControlActorContext & {
+      readonly idempotencyKey?: string;
+      readonly requireCurrentState?: true;
+    } = {},
   ): Promise<PlanRunResponse> {
-    const { idempotencyKey, ...actorContext } = context;
+    const { idempotencyKey, requireCurrentState, ...actorContext } = context;
     const { stateVersion } = await this.getStateVersion(stateVersionId);
     const sourceSnapshotId = await this.#sourceSnapshotIdForStateVersion(
       stateVersion,
@@ -2044,6 +2049,7 @@ export class OpenTofuController {
         workspaceId: stateVersion.workspaceId,
         capsuleId: stateVersion.capsuleId,
         stateVersionId: stateVersion.id,
+        ...(requireCurrentState ? { requireCurrentState } : {}),
         idempotencyKey,
       });
       planRunId = `plan_${digest.slice("sha256:".length)}`;
@@ -2062,6 +2068,9 @@ export class OpenTofuController {
       return await this.#runEngine.createCapsulePlanRun(stateVersion.capsuleId, false, actorContext, {
         sourceSnapshotId,
         origin: { kind: "rollback", stateVersionId: stateVersion.id },
+        ...(requireCurrentState
+          ? { requiredCurrentState: { id: stateVersion.id, generation: stateVersion.generation } }
+          : {}),
         ...(planRunId === undefined ? {} : { planRunId }),
       });
     } catch (error) {

@@ -172,6 +172,7 @@ async function fixture(options: { readonly owned?: boolean; readonly legacy?: bo
     createCapsulePlan: async () => reached(),
     createCapsuleDestroyPlan: async () => reached(),
     createStateVersionRollbackPlan: async () => reached(),
+    createCurrentStateVersionRollbackPlan: async () => reached(),
     approveRun: async () => reached(),
     cancelRun: async () => reached(),
     patchSource: async () => reached(),
@@ -345,6 +346,8 @@ describe("per-app authorization after the ownership row exists", () => {
         const outcome = await ACTION_REQUESTS[action](h, principal.credential(h));
         assertOutcome(outcome, principal.expect(action), action);
       }
+      const recovery = await h.call("POST", "/state-versions/sv_authz/rollback-plan-if-current", principal.credential(h));
+      assertOutcome(recovery, principal.expect("rollback"), "current state recovery");
     }, 180_000);
   }
 

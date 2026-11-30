@@ -362,7 +362,7 @@ Takosumi の公開 JSON API はすべて `/api/v1` の下にあります。旧 `
 health/metrics、operator-only `/internal/v1` はそれぞれ独立した protocol/authority です。
 
 正本 (正とする情報) は `accounts/service/src/control-route-inventory.ts` で、公開されているのは
-次の 116 件です。 Accountsを組み込んだ構成は同じ一覧を `/openapi.json` に含め、`x-takos-public-session-endpoint-count` に件数を示します。Coreだけのプロセスには未mountのAccounts routeを載せません。
+次の 117 件です。 Accountsを組み込んだ構成は同じ一覧を `/openapi.json` に含め、`x-takos-public-session-endpoint-count` に件数を示します。Coreだけのプロセスには未mountのAccounts routeを載せません。
 
 ### アプリの所有と個人の接続・使用量
 
@@ -1195,11 +1195,18 @@ Apply が新しい InstallConfig を認可することはありません。
 | POST     | `/api/v1/run-groups/{runGroupId}/approve`               | 廃止済み。`410` `run_group_retired` を返す |
 | GET      | `/api/v1/state-versions/{stateVersionId}`               | StateVersion を読む             |
 | POST     | `/api/v1/state-versions/{stateVersionId}/rollback-plan` | 以前の状態に戻す計画を作る      |
+| POST     | `/api/v1/state-versions/{stateVersionId}/rollback-plan-if-current` | 指定した状態が現行の場合だけ復旧計画を作る |
 
 切り戻しPlanは、選んだStateVersionに対応するSourceSnapshotとモジュールを使います。
 リポジトリ設定が変わっている場合は、照合できた当時の非秘密入力と、現在の接続・ポリシーを使います。
 入力の来歴を確認できない場合や、実行時の宣言に互換性がない場合はRunnerへの送信前に409を返します。
 反映には別途レビューとApplyが必要です。未適用の新しいリポジトリ設定は引き続きレビューが必要です。
+
+失敗した初回Applyが保存した部分状態から再試行するときは、Accountsの
+`rollback-plan-if-current` を使います。指定した状態が現行でなくなった場合は、Planを
+作成せず409を返します。同じ `Idempotency-Key` で開始済みの同じ要求を再送すると、
+元のPlanが返ります。この条件に対応するコントロールサービスがない場合は501を返します。
+履歴から状態を選ぶ場合は `rollback-plan` を使います。
 
 ポリシーで止まった計画と承認が必要な計画の Run には `policyReasons` が付きます。各要素は
 `{ code, layer, provider?, resourceType? }` で、`code` と `layer` は決まった値だけを取ります

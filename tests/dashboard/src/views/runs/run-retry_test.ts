@@ -33,7 +33,10 @@ function recorder(runs: Readonly<Record<string, Run>> = {}, state?: PublicStateV
     destroyPlanCapsule: async (id) => { calls.push(`destroy ${id}`); return { run: { id: "run_destroy" } }; },
     planCapsule: async (id, options) => { calls.push(`plan ${id} ${options.compatibilityReportId}`); return { run: { id: "run_plan" } }; },
     planRevision: async (id, ref) => { calls.push(`revision ${id} ${ref}`); return "run_revision"; },
-    planRollback: async (stateVersionId) => { calls.push(`rollback ${stateVersionId}`); return { run: { id: "run_rollback" } }; },
+    planRollback: async (stateVersionId, _isCurrent, _currentStateVersionId, requireCurrentState) => {
+      calls.push(`rollback${requireCurrentState ? " current" : ""} ${stateVersionId}`);
+      return { run: { id: "run_rollback" } };
+    },
     planTracked: async (id) => { calls.push(`tracked ${id}`); return { run: { id: "run_tracked" } }; },
   };
   return { api, calls };
@@ -406,7 +409,7 @@ describe("retryPlanForRun", () => {
   test("preserves recovery from the exact partial state retained by the failed Apply", async () => {
     const { api, calls } = recorder({ [firstInstallPlan.id]: firstInstallPlan }, firstApplyState);
     await expect(retryPlanForRun(failedFirstApply, firstInstallWithPartialState, api)).resolves.toBe("run_rollback");
-    expect(calls).toEqual(["read plan_first_install", "read state sv_partial", "rollback sv_partial"]);
+    expect(calls).toEqual(["read plan_first_install", "read state sv_partial", "rollback current sv_partial"]);
   });
 
   test("refuses a failed initial Apply when the current partial state belongs to another Run", async () => {
