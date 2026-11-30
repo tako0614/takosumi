@@ -96,6 +96,7 @@ interface StoreListingRead {
   readonly listing: TcsListing;
   readonly detailBadge?: TcsListing["badge"];
   readonly verifiedModulePath?: string;
+  readonly detailReadFailed?: true;
 }
 
 function matchesStoreRepository(listing: TcsListing, expectedGit?: string): boolean {
@@ -133,7 +134,7 @@ async function readListing(handoff: StoreHandoff, expectedGit?: string): Promise
       verifiedModulePath: sameModule ? listing.source.path : undefined,
     };
   } catch (error) {
-    if (picked) return { listing: picked };
+    if (picked) return { listing: picked, detailReadFailed: true };
     throw error;
   }
 }
@@ -302,7 +303,7 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
   const storeGit = createMemo(() => prefill()?.git);
   const fromStore = () => Boolean(store()) && !gitInstallEntry();
   // The listing is presentation only (name, icon, description, its module).
-  const [listing] = createResource(
+  const [listing, { refetch: refetchListing }] = createResource(
     () => {
       const source = store();
       return source ? { ...source, expectedGit: storeGit() } : false;
@@ -372,7 +373,8 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
     // Null means the Store removed or repointed the listing.
     return fetched === null || !source ? undefined : fetched?.listing ?? cachedListing(source, storeGit());
   };
-  const listingFailed = (): boolean => Boolean(listing.error || (store() && listing.state === "ready" && listing.latest === null));
+  const listingReadFailed = () => Boolean(store() && (listing.error || resolvedListing()?.detailReadFailed));
+  const listingUnavailable = () => store() && listing.state === "ready" && listing.latest === null;
   const selectedGitUrl = () => fromStore() ? listed()?.source.url ?? storeGit() : storeGit();
   const sourceMismatch = createMemo(() => {
     const selected = selectedGitUrl();
@@ -672,8 +674,16 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
           )}
         </Show>
 
-        <Show when={listingFailed()}>
+        <Show when={listingUnavailable()}>
           <div class="iv-error" role="alert">{t("installStore.listingUnavailable")}</div>
+        </Show>
+        <Show when={isListingCandidate() && listingReadFailed()}>
+          <div class="iv-action-row">
+            <p class="iv-error" role="alert">{t("installStore.listingReadFailed")}</p>
+            <Button type="button" variant="secondary" busy={listing.loading} onClick={() => void refetchListing()}>
+              {t("installStore.retryListing")}
+            </Button>
+          </div>
         </Show>
 
         <Show when={sourceMismatch() ? undefined : completed()} fallback={
