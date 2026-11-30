@@ -43,7 +43,7 @@ import {
 const OPT_IN = "TAKOSUMI_TEST_PRIVATE_RUN_FILE_PROVIDER_RUNNER";
 const PROVIDER_SOURCE = "registry.terraform.io/tako0614/takoform";
 const PROVIDER_VERSION = "5.0.0";
-const PROVIDER_COMMIT = "31233dad14c2eed5a0a169a6fbe7749bbaa99111";
+const PROVIDER_COMMIT = "8a8f3cd2384084dfe13d29b294040143302dad4a";
 const PRIVATE_SLOT = "host-v2-intent";
 const STORE_ID = "local-runner-native-proof";
 const FORM = "https://edge.forms.takoform.com/forms/ModuleWorker/0.3.0/";
@@ -153,6 +153,9 @@ async function directPrivateRead(endpoint: string, grant: string): Promise<numbe
 test.skipIf(!enabled)(
   "real local Runner processes recover the Provider intent snapshot through Core PostgreSQL and encrypted blobs",
   async () => {
+    if (process.env.TAKOSUMI_TEST_NATIVE_POSTGRES_RESTART !== "1") {
+      throw new Error("TAKOSUMI_TEST_NATIVE_POSTGRES_RESTART=1 is required for the isolated PostgreSQL fixture");
+    }
     const providerRoot = process.env.TAKOSUMI_TEST_PROVIDER_SOURCE_ROOT;
     if (!providerRoot) throw new Error("TAKOSUMI_TEST_PROVIDER_SOURCE_ROOT is required when opted in");
     const proof = await proveLocalRunnerPrivateFiles(providerRoot);
@@ -179,7 +182,8 @@ test.skipIf(!enabled)(
     expect(proof.destroyReceivedSameSlot).toBe(true);
     console.info(JSON.stringify(proof));
   },
-  // A framework timeout must not kill an owner during uncertain drain.
+  // When opted in, select --timeout=180000 for the native build and restart.
+  // Native steps also have their own operation and cleanup deadlines.
   0,
 );
 
