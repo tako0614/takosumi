@@ -15,8 +15,12 @@ import type { SourceSnapshot } from "takosumi-contract/sources";
 import { stableJsonDigest } from "../../adapters/source/digest.ts";
 import type { OpenTofuControlStore } from "./store.ts";
 import { OpenTofuControllerError } from "./errors.ts";
-import type { RunExecutionDispatch } from "./mod.ts";
 import type { ArtifactReferenceAllocator } from "../../adapters/storage/artifact-references.ts";
+
+type VerifiedExecutionDispatch = {
+  readonly stateScope?: DispatchStateScope;
+  readonly sourceArchive?: DispatchSourceArchive;
+};
 
 /** Shared ledger and policy seams used for run verification. */
 export interface RunVerificationServiceDependencies {
@@ -69,7 +73,7 @@ export class RunVerificationService {
     generation: number,
     stateAdoption?: DispatchStateAdoption,
     priorStateDescriptor?: DispatchPriorState,
-  ): Promise<RunExecutionDispatch> {
+  ): Promise<VerifiedExecutionDispatch> {
     const priorState = await this.#canonicalPriorState(
       planRun,
       stateAdoption,
