@@ -106,7 +106,10 @@ export interface RuntimeSecretFileMaterializer {
 
 /** Capture the sealed, value-free fence before provider destroy is dispatched. */
 export async function runtimeSecretFileRetirementProfileDigest(input: {
-  readonly store: OpenTofuControlStore;
+  readonly store: Pick<
+    OpenTofuControlStore,
+    "getCapsule" | "getInstallConfig" | "getSecretBlob"
+  >;
   readonly workspaceId: string;
   readonly capsuleId: string;
   readonly installConfigId: string;
@@ -270,7 +273,7 @@ async function retirementAuthority(
 }
 
 async function currentAuthority(
-  store: OpenTofuControlStore,
+  store: Pick<OpenTofuControlStore, "getCapsule" | "getInstallConfig">,
   request: {
     readonly workspaceId: string;
     readonly capsuleId: string;
