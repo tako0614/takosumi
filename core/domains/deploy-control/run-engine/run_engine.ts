@@ -3088,11 +3088,14 @@ export class RunEngine {
     );
     assertCapsuleAcceptsOperation(capsule, destroy ? "destroy" : "update");
     let expectedCapsulePlanAuthority = internal.expectedCapsulePlanAuthority;
-    if (internal.requireInitialState) {
-      if (capsule.currentStateVersionId || capsule.currentStateGeneration !== 0) {
+    const requiredState = internal.requiredCurrentState;
+    const requiresStateCheck = internal.requireInitialState || requiredState !== undefined;
+    if (requiresStateCheck) {
+      if (capsule.currentStateVersionId !== requiredState?.id ||
+          capsule.currentStateGeneration !== (requiredState?.generation ?? 0)) {
         throw new OpenTofuControllerError(
           "failed_precondition",
-          "The app already has a StateVersion.",
+          requiredState ? "The recovery StateVersion is no longer current." : "The app already has a StateVersion.",
           { reason: "state_generation_mismatch" },
         );
       }
@@ -3102,11 +3105,11 @@ export class RunEngine {
       expectedCapsulePlanAuthority ??= {
         installConfigId: capsule.installConfigId,
         executionAuthorityEpoch: compatibilityExecutionAuthorityEpoch,
-        currentStateGeneration: 0,
-        currentStateVersionId: undefined,
+        currentStateGeneration: capsule.currentStateGeneration,
+        currentStateVersionId: capsule.currentStateVersionId,
       };
     }
-    if ((internal.autoApplyRequested || internal.requireInitialState) && expectedCapsulePlanAuthority) {
+    if ((internal.autoApplyRequested || requiresStateCheck) && expectedCapsulePlanAuthority) {
       // Compatibility preparation can update the Capsule's current report.
       // Refuse stale automatic work before preparation as well as at Plan save.
       assertCapsulePlanCreationFence(

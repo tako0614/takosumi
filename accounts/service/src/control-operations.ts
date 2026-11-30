@@ -818,6 +818,11 @@ export interface ControlPlaneOperations {
     stateVersionId: string,
     options?: { readonly actor?: string; readonly idempotencyKey?: string },
   ): Promise<PlanRunResponse>;
+  /** Creates a recovery Plan only while the specified StateVersion is current. */
+  createCurrentStateVersionRollbackPlan?(
+    stateVersionId: string,
+    options?: { readonly actor?: string; readonly idempotencyKey?: string },
+  ): Promise<PlanRunResponse>;
   getRun(id: string): Promise<Run>;
   approveRun(
     id: string,

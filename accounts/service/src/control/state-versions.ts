@@ -161,7 +161,8 @@ export async function handleStateVersions(
       if (method !== "GET") return methodNotAllowed("GET");
       return json({ stateVersion: publicStateVersion(stateVersion) });
     }
-    if (segments[2] === "rollback-plan" && segments.length === 3) {
+    const requireCurrentState = segments[2] === "rollback-plan-if-current";
+    if ((segments[2] === "rollback-plan" || requireCurrentState) && segments.length === 3) {
       if (method !== "POST") return methodNotAllowed("POST");
       // A rollback plans an earlier snapshot: for a designated delegate app
       // that changes what it deploys, which only its owner may do.
@@ -179,11 +180,16 @@ export async function handleStateVersions(
         /[\u0000-\u001f\u007f]/u.test(idempotencyKey) || new TextEncoder().encode(idempotencyKey).byteLength > 256)) {
         return errorJson("invalid_argument", "Idempotency-Key must be 1-256 bytes without control characters.", 400);
       }
-      const response =
-        await operations.createStateVersionRollbackPlan(stateVersionId, {
-          actor: ctx.session.subject,
-          ...(idempotencyKey === null ? {} : { idempotencyKey }),
-        });
+      const createPlan = requireCurrentState
+        ? operations.createCurrentStateVersionRollbackPlan
+        : operations.createStateVersionRollbackPlan;
+      if (!createPlan) {
+        return errorJson("not_implemented", "Current-state recovery is unavailable in this control service.", 501);
+      }
+      const response = await createPlan.call(operations, stateVersionId, {
+        actor: ctx.session.subject,
+        ...(idempotencyKey === null ? {} : { idempotencyKey }),
+      });
       return jsonStatus(
         await publicPlanActionResponse(operations, response),
         201,
