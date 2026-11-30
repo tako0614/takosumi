@@ -26,7 +26,7 @@ import {
   resolveCapsuleInterfaceBlueprintInstallingPrincipal,
 } from "takosumi-contract/interfaces";
 
-import { stableJsonDigest } from "../../../../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../../../../core/shared/runtime/digest.ts";
 import { OpenTofuControllerError } from "../../../../core/domains/deploy-control/errors.ts";
 import { evaluateCompatibilityReportAgainstPolicy } from "../../../../core/domains/deploy-control/provider_policy.ts";
 import { activeGitRevisionPreparation } from "../../../../core/domains/install-plans/store.ts";

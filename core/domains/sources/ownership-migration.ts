@@ -19,7 +19,7 @@ import {
 import { classifyStoredCapsuleCompatibilityProviderColumn, type StoredInstallConfig, type StoredSource }
   from "../deploy-control/store.ts";
 import { sha256HexOfStringAsync } from "../../shared/runtime/hash.ts";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 import type { StoredGitInstallPlan } from "../install-plans/store.ts";
 import { sourceCreatorPlanAllowsRetirement } from "./retirement_policy.ts";
 

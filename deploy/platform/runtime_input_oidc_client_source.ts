@@ -36,7 +36,7 @@ import type {
   RuntimeOidcClientBindings,
 } from "../../contract/install-configs.ts";
 import { installExperienceOidcClient } from "../../contract/install-experience.ts";
-import { stableJsonDigest } from "../../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../../core/shared/runtime/digest.ts";
 import type {
   RuntimeInputOidcClientSource,
   RuntimeInputOidcRequest,

@@ -42,7 +42,7 @@ import {
   type PrivateRunFileRefreshFile,
   type PrivateRunFileRefreshOwner,
 } from "../../../core/shared/private_run_file_refresh.ts";
-import { stableJsonDigest } from "../../../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../../../core/shared/runtime/digest.ts";
 import { executionEvidenceAuthoritiesEqual } from "../../../core/domains/deploy-control/runner_profiles.ts";
 import {
   recoveryPlanForStateVersion,

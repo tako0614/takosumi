@@ -12,7 +12,7 @@ import type { RepositoryManifestDocument } from "takosumi-contract/repository-ma
 import type { Source, SourceSnapshot } from "takosumi-contract/sources";
 import { capsuleScopeRef } from "takosumi-contract/capsules";
 
-import { stableJsonDigest } from "../../../../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../../../../core/shared/runtime/digest.ts";
 import {
   containsSecretLikeString,
   isSecretKey,

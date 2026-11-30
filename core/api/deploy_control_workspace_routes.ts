@@ -22,7 +22,7 @@ import {
   TAKOSUMI_WORKSPACE_ROUTE,
   TAKOSUMI_WORKSPACES_ROUTE,
 } from "./deploy_control_route_paths.ts";
-import { stableJsonDigest } from "../adapters/source/digest.ts";
+import { stableJsonDigest } from "../shared/runtime/digest.ts";
 
 const WORKSPACE_ID_PARAM = {
   param: "workspaceId",

@@ -1,6 +1,6 @@
 /** Operator-only PostgreSQL backfill. No archive custody or schema mutation. */
 import { ObjectKeyArtifactReferenceAllocator } from "../../../core/adapters/storage/artifact-references.ts";
-import { stableJsonDigest, stableStringify } from "../../../core/adapters/source/digest.ts";
+import { stableJsonDigest, stableStringify } from "../../../core/shared/runtime/digest.ts";
 import {
   inventorySourceOwnershipGroup,
   prepareSourceOwnershipMigration,

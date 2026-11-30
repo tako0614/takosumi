@@ -5,7 +5,7 @@ import { isInstallPlanSourceReservation } from "../../core/domains/install-plans
 import type { BackupArtifactWriteControl } from "../../core/domains/backups/mod.ts";
 import type { Run } from "takosumi-contract/runs";
 import { publicStoredRun, runManagementAuthority } from "../../core/domains/deploy-control/store.ts";
-import { stableStringify } from "../../core/adapters/source/digest.ts";
+import { stableStringify } from "../../core/shared/runtime/digest.ts";
 import { verifyD1BackupOwnerIndexesPredeployed } from "./d1_opentofu_store.ts";
 import type { D1Database, R2Bucket } from "./bindings.ts";
 import { sourceArchiveOwnerLedger, storedOwnerDatabase, storedOwnerForKey, storedOwnerRecord, storedOwnerRows } from "./stored-object-owner-resolver.ts";

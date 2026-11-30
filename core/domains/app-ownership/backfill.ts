@@ -1,6 +1,6 @@
 import type { OpenTofuControlStore } from "../deploy-control/store.ts";
 import type { AccountBillingBinding, AppOwnershipStore, CapsuleMember, CapsuleOwnership } from "./store.ts";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 import { capsuleScopeRef } from "takosumi-contract/capsules";
 
 export interface OwnershipBackfillContext {

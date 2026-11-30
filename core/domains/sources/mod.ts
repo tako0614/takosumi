@@ -77,7 +77,7 @@ import {
   type ArtifactOwnerRoot,
   type ArtifactReferenceAllocator,
 } from "../../adapters/storage/artifact-references.ts";
-import { stableStringify } from "../../adapters/source/digest.ts";
+import { stableStringify } from "../../shared/runtime/digest.ts";
 import { CAPSULE_SOURCE_REVISION_LINEAGE_MISMATCH_REASON, getCapsuleAdoptedSourceSnapshot } from "../deploy-control/capsule_source_revision.ts";
 import { MAX_SOURCE_RECONCILIATION_CAPSULES } from "../deploy-control/source_sync_settlement.ts";
 import { convergeOwnedSourceLane, isLiveSourceLaneCapsule } from "../deploy-control/owned_source_lane.ts";

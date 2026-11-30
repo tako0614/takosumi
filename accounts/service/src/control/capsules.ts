@@ -135,7 +135,7 @@ import {
 } from "../../../../core/domains/capsules/default_install_config.ts";
 import { OpenTofuControllerError } from "../../../../core/domains/deploy-control/errors.ts";
 import { capsuleDeleteIsImmediate } from "../../../../core/domains/capsules/delete_request.ts";
-import { stableJsonDigest } from "../../../../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../../../../core/shared/runtime/digest.ts";
 import { decodeCursor, pageSorted } from "takosumi-contract/pagination";
 import { base64UrlEncodeBytes } from "../encoding.ts";
 import { handleCapsuleRevisionPlans } from "./revision-plans.ts";

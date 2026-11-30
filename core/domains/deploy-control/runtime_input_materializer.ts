@@ -85,7 +85,7 @@ import type { SecretPartition } from "../../adapters/secret-store/types.ts";
 import {
   stableJsonDigest,
   stableStringify,
-} from "../../adapters/source/digest.ts";
+} from "../../shared/runtime/digest.ts";
 import { log, type TakosumiLogger } from "../../shared/log.ts";
 import type { OpenTofuControlStore, StoredSecretBlob } from "./store.ts";
 

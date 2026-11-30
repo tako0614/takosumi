@@ -18,7 +18,7 @@ import type {
 } from "@takosumi/internal/deploy-control-api";
 import type { InstallContextVariableMapping } from "takosumi-contract/install-configs";
 import type { Source, SourceSnapshot } from "takosumi-contract/sources";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 import {
   isRecord,
   OpenTofuControllerError,

@@ -1,7 +1,7 @@
 import type { Workspace, WorkspaceMember } from "takosumi-contract/workspaces";
 import type { WorkspaceBillingBinding } from "takosumi-contract";
 import type { ControlIdentityContextPlan, ControlIdentityReceipt } from "../../../contract/identity-reconciliation.ts";
-import { stableStringify } from "../../adapters/source/digest.ts";
+import { stableStringify } from "../../shared/runtime/digest.ts";
 
 export interface IdentityWorkspaceSnapshot {
   readonly workspace: Workspace;

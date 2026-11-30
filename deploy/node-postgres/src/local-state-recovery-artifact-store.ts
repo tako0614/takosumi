@@ -7,7 +7,7 @@ import {
   type RecoveryArtifactVerifier,
   type VerifiedRecoveryArtifact,
 } from "../../../core/domains/deploy-control/operator_state_recovery.ts";
-import { sha256Digest, stableJsonDigest } from "../../../core/adapters/source/digest.ts";
+import { sha256Digest, stableJsonDigest } from "../../../core/shared/runtime/digest.ts";
 import type {
   LocalOpenTofuRecoveryCommitStore,
 } from "./local-opentofu-runner.ts";

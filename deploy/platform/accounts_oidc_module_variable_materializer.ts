@@ -4,7 +4,7 @@ import { oidcClientActivationDigest } from "../../accounts/service/src/oidc-acti
 import { capsuleScopeRef, type Capsule } from "../../contract/capsules.ts";
 import type { InstallConfig } from "../../contract/install-configs.ts";
 import { installExperienceOidcClient } from "../../contract/install-experience.ts";
-import { stableJsonDigest } from "../../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../../core/shared/runtime/digest.ts";
 import type {
   CapsuleModuleVariableMaterialization,
   CapsuleModuleVariableMaterializer,

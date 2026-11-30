@@ -4,7 +4,7 @@ import {
   type ControlIdentityReconciliationPort, type ControlMergeAdmission,
 } from "../../../contract/identity-reconciliation.ts";
 import type { WorkspaceMember } from "takosumi-contract/workspaces";
-import { stableJsonDigest, stableStringify } from "../../adapters/source/digest.ts";
+import { stableJsonDigest, stableStringify } from "../../shared/runtime/digest.ts";
 import { OpenTofuControllerError } from "../deploy-control/errors.ts";
 import { isCanonicalActiveWorkspaceOwner } from "../deploy-control/store.ts";
 import {

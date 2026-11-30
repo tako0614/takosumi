@@ -1,5 +1,5 @@
 /** Purpose-specific operator signatures, independent of Accounts and sessions. */
-import { sha256Digest, stableStringify, toArrayBuffer } from "../../core/adapters/source/digest.ts";
+import { sha256Digest, stableStringify, toArrayBuffer } from "../../core/shared/runtime/digest.ts";
 import {
   PRIVATE_STATE_STAGE_PURPOSE as STAGE, PRIVATE_STATE_COMMIT_PURPOSE as COMMIT,
   assertPrivateStateRecoveryApproval, PrivateStateRecoveryRefusal,

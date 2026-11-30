@@ -16,7 +16,7 @@ import type { StoredGitInstallPlan } from "../../core/domains/install-plans/stor
 import { getCapsuleAdoptedSourceSnapshot } from "../../core/domains/deploy-control/capsule_source_revision.ts";
 import { normalizeSourceSnapshotRecord } from "../../core/domains/deploy-control/store_row_mappers.ts";
 import { sha256HexOfStringAsync } from "../../core/shared/runtime/hash.ts";
-import { stableStringify } from "../../core/adapters/source/digest.ts";
+import { stableStringify } from "../../core/shared/runtime/digest.ts";
 import type {
   SourceOwnershipMigrationGroup,
   SourceOwnershipMigrationMutation,

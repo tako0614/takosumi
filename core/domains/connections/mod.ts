@@ -36,7 +36,7 @@ import {
   normalizeProviderSourceAddress,
   sameProviderSource,
 } from "takosumi-contract/provider-env-rules";
-import { stableJsonDigest, stableStringify } from "../../adapters/source/digest.ts";
+import { stableJsonDigest, stableStringify } from "../../shared/runtime/digest.ts";
 import {
   OpenTofuControllerError,
   PROVIDER_CONNECTION_NOT_READY_REASON,

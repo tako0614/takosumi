@@ -4,7 +4,7 @@ import type { CapsulesService } from "../domains/capsules/mod.ts";
 import type { Capsule, InstallConfig } from "takosumi-contract/install-configs";
 import type { JsonValue } from "takosumi-contract";
 import { normalizeCompatibilityReportModulePath } from "takosumi-contract/capsules";
-import { stableJsonDigest } from "../adapters/source/digest.ts";
+import { stableJsonDigest } from "../shared/runtime/digest.ts";
 import { OpenTofuControllerError } from "../domains/deploy-control/errors.ts";
 import { defaultProjectId } from "../domains/projects/mod.ts";
 import {

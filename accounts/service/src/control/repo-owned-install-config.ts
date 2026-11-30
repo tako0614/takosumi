@@ -24,7 +24,7 @@ import {
 import {
   stableJsonDigest,
   stableStringify,
-} from "../../../../core/adapters/source/digest.ts";
+} from "../../../../core/shared/runtime/digest.ts";
 import { OpenTofuControllerError } from "../../../../core/domains/deploy-control/errors.ts";
 import {
   installConfigStoreValue,

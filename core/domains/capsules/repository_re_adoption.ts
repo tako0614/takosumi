@@ -1,6 +1,6 @@
 import { capsuleScopeRef } from "takosumi-contract/capsules";
 import type { Capsule, InstallConfig } from "takosumi-contract/install-configs";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 
 /** Digest of an immutable successor, excluding the seal stored inside it. */
 export function installConfigSuccessorDigest(target: InstallConfig): Promise<string> {
