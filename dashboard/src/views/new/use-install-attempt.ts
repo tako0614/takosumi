@@ -460,6 +460,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
         readonly name: string;
         readonly refText?: string;
         readonly latest?: ResolvedStoreVersion;
+        readonly keepAutomaticConnections: boolean;
       }
     | undefined;
 
@@ -1409,12 +1410,17 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
           ? await resolveStoreVersion(planWorkspaceId, plan.source.url)
           : refText === undefined ? resolvedVersion() : undefined;
         if (!isCurrent()) return false;
+        const ref = selectedLatest?.commit ?? refText ?? plan.source.ref;
+        const keepAutomaticConnections = (ref || "HEAD") === plan.source.ref;
         const request = replanRequest(plan, {
           name,
-          ref: selectedLatest?.commit ?? refText ?? plan.source.ref,
+          ref,
           ...(retained ? { modulePath: retained.modulePath } : {}),
-          providerBindings: reviewed ? reviewed.connections.map(({ displayName: _label, autoSelected: _automatic, ...binding }) => binding)
-            : retained ? retainedBindings(rows) : (plan.options.providerBindings ?? []),
+          providerBindings: reviewed
+            ? reviewed.connections
+              .filter(({ autoSelected }) => keepAutomaticConnections || autoSelected !== true)
+              .map(({ displayName: _label, autoSelected: _automatic, ...binding }) => binding)
+            : retained ? retainedBindings(rows, keepAutomaticConnections) : (plan.options.providerBindings ?? []),
           ...(reviewed || linkedRows.length > 0 || plan.options.interfaceLinks !== undefined
             ? { interfaceLinks: reviewed ? reviewed.interfaces.map(({ requirementKey, choice }) => ({ requirementKey, choice }))
               : retained ? retainedInterfaceLinks(linkedRows, plan.options.interfaceLinks) : plan.options.interfaceLinks }
@@ -1425,7 +1431,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
           if (!discarded || !isCurrent()) return false;
           replanDiscarded = plan.id;
         }
-        replacement = { workspaceId: planWorkspaceId, request, name, refText, latest: selectedLatest };
+        replacement = { workspaceId: planWorkspaceId, request, name, refText, latest: selectedLatest, keepAutomaticConnections };
       }
       if (legacyWorkspaceContext && currentWorkspaceId() !== legacyWorkspaceSelection) return false;
       clearCaches(replacement.workspaceId);
@@ -1439,7 +1445,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
       // A start sent again as it was may carry older connections than the
       // person chose meanwhile: the new sheet receives the current ones.
       if (retained && !reviewed) {
-        const chosen = retainedBindings(rows);
+        const chosen = retainedBindings(rows, replacement.keepAutomaticConnections);
         if (!sameBindings(chosen, replacement.request.options?.providerBindings ?? [])) {
           setBindingsToSend(chosen);
         }

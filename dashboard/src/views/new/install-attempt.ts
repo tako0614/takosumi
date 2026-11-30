@@ -464,14 +464,14 @@ export function withConnectionOverrides(
 
 /**
  * Every connection answer a new attempt starts with when the install is
- * prepared again: each row's chosen connection, whether the person or the
- * coordinator chose it.
+ * prepared again. A different source ref gets its own automatic choices.
  */
 export function retainedBindings(
   connections: readonly GitInstallPlanConnectionRequirement[],
+  keepAutomatic = true,
 ): GitInstallPlanProviderBindingRequest[] {
   return connections.flatMap((requirement) =>
-    requirement.selectedConnectionId
+    requirement.selectedConnectionId && (keepAutomatic || !requirement.autoSelected)
       ? [bindingFor(requirement, requirement.selectedConnectionId)]
       : []
   );
