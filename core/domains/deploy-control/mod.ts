@@ -1271,6 +1271,39 @@ export class OpenTofuController {
     }
   }
 
+  async createInitialCapsuleRetryPlan(
+    capsuleId: string,
+    request: { readonly actor: string; readonly compatibilityReportId: string; readonly idempotencyKey: string },
+  ): Promise<PlanRunResponse> {
+    const { actor, compatibilityReportId, idempotencyKey } = request;
+    const { capsule } = await this.#capsules.getCapsule(capsuleId);
+    const digest = await stableJsonDigest({
+      kind: "takosumi.initial-capsule-retry@v1",
+      actor, workspaceId: capsule.workspaceId, capsuleId, idempotencyKey,
+    });
+    const planRunId = `plan_${digest.slice("sha256:".length)}`;
+    const conflict = () => new OpenTofuControllerError(
+      "failed_precondition",
+      "The saved retry does not match this installation review.",
+      { reason: "initial_retry_preparation_conflict" },
+    );
+    const existing = await this.#store.getPlanRun(planRunId);
+    if (existing) {
+      if (existing.workspaceId !== capsule.workspaceId || existing.capsuleId !== capsuleId ||
+          existing.createdBy !== actor || existing.operation !== "create" || existing.baseStateGeneration !== 0 ||
+          existing.compatibilityReportId !== compatibilityReportId) throw conflict();
+      if (existing.status !== "queued") return { planRun: publicPlanRun(existing) };
+    }
+    try {
+      return await this.createCapsulePlan(capsuleId, { actor }, {
+        planRunId, compatibilityReportId, requireInitialState: true, requireCurrentCompatibilityReport: true,
+      });
+    } catch (error) {
+      if (error instanceof PlanRunPreparationConflictError) throw conflict();
+      throw error;
+    }
+  }
+
   async #sourceSnapshotIdForStateVersion(
     stateVersion: StateVersion,
     seen: Set<string>,

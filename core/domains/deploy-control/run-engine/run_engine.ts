@@ -1813,6 +1813,8 @@ export interface CreateCapsulePlanInternal {
   readonly sourceSyncPlan?: SourceSyncPlanAdmission;
   /** Build and admit this Plan only while the Capsule has no applied state. */
   readonly requireInitialState?: true;
+  /** The hinted report must still be the Capsule's current review. */
+  readonly requireCurrentCompatibilityReport?: true;
   /** Build and admit recovery only while this retained StateVersion is current. */
   readonly requiredCurrentState?: Pick<StateVersion, "id" | "generation">;
   /** Explicit selection for new destroy Plans only; never modifies app bindings. */
@@ -3374,12 +3376,22 @@ export class RunEngine {
       this.#requireCapsule(capsuleId),
     );
     assertCapsuleAcceptsOperation(capsule, destroy ? "destroy" : "update");
+    const requiredReportId = internal.requireCurrentCompatibilityReport ? internal.compatibilityReportId : undefined;
+    if (internal.requireCurrentCompatibilityReport &&
+        (!requiredReportId || capsule.compatibilityReportId !== requiredReportId)) {
+      throw new OpenTofuControllerError(
+        "failed_precondition",
+        "The installation review has changed.",
+        { reason: "compatibility_report_current_mismatch" },
+      );
+    }
     let expectedCapsulePlanAuthority = internal.expectedCapsulePlanAuthority;
     const requiredState = internal.requiredCurrentState;
     const requiresStateCheck = internal.requireInitialState || requiredState !== undefined;
-    if (requiresStateCheck) {
-      if (capsule.currentStateVersionId !== requiredState?.id ||
-          capsule.currentStateGeneration !== (requiredState?.generation ?? 0)) {
+    const requiresPlanFence = requiresStateCheck || requiredReportId !== undefined;
+    if (requiresPlanFence) {
+      if (requiresStateCheck && (capsule.currentStateVersionId !== requiredState?.id ||
+          capsule.currentStateGeneration !== (requiredState?.generation ?? 0))) {
         throw new OpenTofuControllerError(
           "failed_precondition",
           requiredState ? "The recovery StateVersion is no longer current." : "The app already has a StateVersion.",
@@ -3395,8 +3407,11 @@ export class RunEngine {
         currentStateGeneration: capsule.currentStateGeneration,
         currentStateVersionId: capsule.currentStateVersionId,
       };
+      if (requiredReportId !== undefined) {
+        expectedCapsulePlanAuthority = { ...expectedCapsulePlanAuthority, compatibilityReportId: requiredReportId };
+      }
     }
-    if ((internal.autoApplyRequested || requiresStateCheck) && expectedCapsulePlanAuthority) {
+    if ((internal.autoApplyRequested || requiresPlanFence) && expectedCapsulePlanAuthority) {
       // Compatibility preparation can update the Capsule's current report.
       // Refuse stale automatic work before preparation as well as at Plan save.
       assertCapsulePlanCreationFence(

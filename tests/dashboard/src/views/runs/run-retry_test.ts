@@ -233,7 +233,7 @@ describe("retryPlanForRun", () => {
     ["removal", run({ type: "destroy_plan" }), capsule(), "destroy-plan", undefined],
     ["first install", run({ type: "plan", baseStateGeneration: 0, sourceSnapshotId: "snap_initial", compatibilityReportId: "rep_initial" }),
       capsule({ currentStateGeneration: 0, currentStateVersionId: undefined, status: "pending", compatibilityReportId: "rep_initial" }),
-      "plan", '{"compatibilityReportId":"rep_initial","requireInitialState":true}'],
+      "retry-initial-plan", '{"compatibilityReportId":"rep_initial"}'],
     ["tracked update", run({ type: "plan", origin: { kind: "update" } }), capsule(), "plan", "{}"],
   ] as const)(
     "a %s retry checks its view after the Hosted session probe",
@@ -253,6 +253,9 @@ describe("retryPlanForRun", () => {
         }
         expect(path).toBe(planPath);
         expect(init?.body).toBe(body);
+        if (action === "retry-initial-plan") {
+          expect(new Headers(init?.headers).get("idempotency-key")).toBe(`install-retry:${prior.id}`);
+        }
         return Response.json({ run: { id: "plan_new" } }, { status: 201 });
       }) as typeof fetch;
       try {

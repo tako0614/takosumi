@@ -3208,10 +3208,13 @@ export async function planCapsule(
   options: {
     readonly compatibilityReportId?: string;
     readonly requireInitialState?: true;
+    readonly initialRetryKey?: string;
     readonly timeoutMs?: number;
     readonly isCurrent?: () => boolean;
   } = {},
 ): Promise<unknown> {
+  const { initialRetryKey } = options;
+  const retry = initialRetryKey !== undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const controller =
     options.timeoutMs && options.timeoutMs > 0
@@ -3222,14 +3225,15 @@ export async function planCapsule(
   }
   try {
     return await controlFetch<unknown>(
-      `${BASE}/capsules/${encodeURIComponent(capsuleId)}/plan`,
+      `${BASE}/capsules/${encodeURIComponent(capsuleId)}/${retry ? "retry-initial-plan" : "plan"}`,
       {
         method: "POST",
         signal: controller?.signal,
         isCurrent: options.isCurrent,
+        ...(retry ? { headers: { "idempotency-key": initialRetryKey } } : {}),
         body: {
           ...(options.compatibilityReportId ? { compatibilityReportId: options.compatibilityReportId } : {}),
-          ...(options.requireInitialState ? { requireInitialState: true } : {}),
+          ...(!retry && options.requireInitialState ? { requireInitialState: true } : {}),
         },
       },
     );

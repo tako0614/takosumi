@@ -824,6 +824,10 @@ export interface TakosumiOperations {
       readonly origin?: RunPlanOrigin;
     },
   ): Promise<PlanRunResponse>;
+  createInitialCapsuleRetryPlan(
+    capsuleId: string,
+    request: { readonly actor: string; readonly compatibilityReportId: string; readonly idempotencyKey: string },
+  ): Promise<PlanRunResponse>;
   validateCapsuleConfigurationProviderBindings(input: {
     readonly capsule: Capsule;
     readonly installConfig: InstallConfig;
@@ -1966,6 +1970,8 @@ export async function createTakosumiService(
             }
           : {},
       ),
+    createInitialCapsuleRetryPlan: (capsuleId, request) =>
+      opentofuController.createInitialCapsuleRetryPlan(capsuleId, request),
     validateCapsuleConfigurationProviderBindings: (input) =>
       opentofuController.validateCapsuleConfigurationProviderBindings(input),
     createCapsuleDestroyPlan: (capsuleId, options) =>

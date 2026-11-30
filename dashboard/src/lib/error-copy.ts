@@ -139,6 +139,7 @@ const REASON_MESSAGES: Readonly<Record<string, MessageKey>> = {
   source_snapshot_missing: "controlError.sourceChanged",
   compatibility_report_missing: "controlError.compatibilityStale",
   compatibility_report_capsule_mismatch: "controlError.compatibilityStale",
+  compatibility_report_current_mismatch: "controlError.compatibilityStale",
   compatibility_report_snapshot_mismatch: "controlError.compatibilityStale",
   compatibility_report_source_mismatch: "controlError.compatibilityStale",
   compatibility_report_not_runnable: "controlError.compatibilityStale",

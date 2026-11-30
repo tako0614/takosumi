@@ -328,6 +328,12 @@ export const PUBLIC_SESSION_CONTROL_ENDPOINTS: readonly PublicSessionControlEndp
     },
     {
       method: "POST",
+      path: "/api/v1/capsules/{capsuleId}/retry-initial-plan",
+      summary: "Create or recover a Plan for a failed first installation",
+      auth: "account-session",
+    },
+    {
+      method: "POST",
       path: "/api/v1/capsules/{capsuleId}/configuration-plans",
       summary:
         "Atomically adopt an immutable desired config/provider-binding successor and return a review-only OpenTofu Plan",

@@ -213,7 +213,7 @@ async function detailFixture(
         generation: 1, createdByRunId: applyId, createdAt: now,
       } },
     });
-    if (path === `/api/v1/capsules/${capId}/plan`) { retryCount += 1; return route.fulfill({ json: { run: plan() } }); }
+    if (path === `/api/v1/capsules/${capId}/plan` || path === `/api/v1/capsules/${capId}/retry-initial-plan`) { retryCount += 1; return route.fulfill({ json: { run: plan() } }); }
     if (path === "/api/v1/workspaces/ws_alpha/runs" || path === `/api/v1/capsules/${capId}/runs`) return route.fulfill({ json: { runs: applied ? [apply(), plan()] : [plan()] } });
     if (path.startsWith("/api/v1/runs/") && path.endsWith("/cost")) {
       if (cost === "unavailable") return route.fulfill({ status: 503, json: { error: "fixture_cost_unavailable" } });
@@ -2646,18 +2646,19 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
     for (const scenario of ["partial", "initial", "superseded", "concurrent"] as const) {
     test({
       partial: "inline retry reviews the partial state retained by its failed Apply",
-      initial: "inline retry sends the reviewed report and initial-state condition",
+      initial: "inline retry sends the reviewed report to the guarded initial retry route",
       superseded: "inline retry refuses a failed Apply after another Apply installs the app",
       concurrent: "inline retry stays on the failed Apply when the server rejects changed partial state",
     }[scenario], async ({ page }) => {
       const f = await detailFixture(page, base);
-      const planPath = `/api/v1/capsules/${capId}/plan`;
+      const planPath = `/api/v1/capsules/${capId}/retry-initial-plan`;
+      const ordinaryPlanPath = `/api/v1/capsules/${capId}/plan`;
       const rollbackPath = "/api/v1/state-versions/sv_inline/rollback-plan-if-current";
       const historicalRollbackPath = "/api/v1/state-versions/sv_inline/rollback-plan";
       const retryRequests: { path: string; body: unknown; idempotencyKey?: string }[] = [];
       page.on("request", (request) => {
         const path = new URL(request.url()).pathname;
-        if (request.method() !== "POST" || ![planPath, rollbackPath, historicalRollbackPath].includes(path)) return;
+        if (request.method() !== "POST" || ![planPath, ordinaryPlanPath, rollbackPath, historicalRollbackPath].includes(path)) return;
         retryRequests.push({ path, body: request.postDataJSON(), idempotencyKey: request.headers()["idempotency-key"] });
       });
       if (scenario === "concurrent") {
@@ -2698,7 +2699,8 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       if (scenario === "partial") {
         expect(retryRequests[0]?.idempotencyKey).toBeTruthy();
       } else {
-        expect(retryRequests[0]?.body).toEqual({ compatibilityReportId, requireInitialState: true });
+        expect(retryRequests[0]?.body).toEqual({ compatibilityReportId });
+        expect(retryRequests[0]?.idempotencyKey).toBe(`install-retry:${applyId}`);
       }
       expect(f.mutations.filter((m) => m === applyMutation)).toHaveLength(1);
     });

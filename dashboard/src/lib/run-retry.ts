@@ -68,7 +68,11 @@ export interface RetryPlanApi {
   readonly destroyPlanCapsule: typeof destroyPlanCapsule;
   readonly planCapsule: (
     capsuleId: string,
-    options: { readonly compatibilityReportId: string; readonly requireInitialState?: true; readonly isCurrent?: () => boolean },
+    options: {
+      readonly compatibilityReportId: string;
+      readonly initialRetryKey: string;
+      readonly isCurrent?: () => boolean;
+    },
   ) => Promise<unknown>;
   /** Plans a version change to `ref`; resolves to the new Plan's id. */
   readonly planRevision: (capsuleId: string, ref: string, isCurrent?: () => boolean) => Promise<string | undefined>;
@@ -196,7 +200,8 @@ export async function retryPlanForRun(
       return extractRunId(await api.destroyPlanCapsule(capsuleId, { isCurrent }));
     case "initial":
       return extractRunId(await api.planCapsule(capsuleId, {
-        compatibilityReportId: change.compatibilityReportId, requireInitialState: true, isCurrent,
+        compatibilityReportId: change.compatibilityReportId,
+        initialRetryKey: `install-retry:${run.id}`, isCurrent,
       }));
     case "revision":
       return await api.planRevision(capsuleId, change.ref, isCurrent);

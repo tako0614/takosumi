@@ -391,20 +391,24 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
       });
     }
 
-    for (const kind of ["version", "rollback"] as const) {
+    for (const kind of ["version", "rollback", "initial"] as const) {
       test(`a lost ${kind} retry response returns to the original review from Run details`, async ({ page }) => {
         await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
         const capsuleId = "cap_revision_retry";
         const capsulePath = `/api/v1/capsules/${capsuleId}`;
         const stateVersionId = "state_rollback_target";
+        const initial = kind === "initial";
+        const compatibilityReportId = "caprep_initial_retry";
         const requestPath = kind === "rollback"
           ? `/api/v1/state-versions/${stateVersionId}/rollback-plan`
-          : capsulePath + "/revision-plans";
-        const expectedRequest = kind === "version" ? { ref: "v2.0.0" } : null;
+          : capsulePath + (initial ? "/retry-initial-plan" : "/revision-plans");
+        const expectedRequest = initial ? { compatibilityReportId } : kind === "version" ? { ref: "v2.0.0" } : null;
         const original = {
           id: "plan_original_version_retry", capsuleId, workspaceId: "ws_alpha",
-          type: "plan", status: "succeeded", origin: kind === "rollback" ? { kind: "rollback", stateVersionId } : { kind: "revision", ref: "v2.0.0" },
-          baseStateGeneration: 1, createdBy: "portable-e2e", createdAt: "2026-11-18T00:00:00Z",
+          type: "plan", status: "succeeded", origin: initial ? undefined :
+            kind === "rollback" ? { kind: "rollback", stateVersionId } : { kind: "revision", ref: "v2.0.0" },
+          baseStateGeneration: initial ? 0 : 1, createdBy: "portable-e2e", createdAt: "2026-11-18T00:00:00Z",
+          ...(initial ? { compatibilityReportId, sourceSnapshotId: "snap_initial_retry" } : {}),
         };
         const failed = { ...original, id: "apply_failed_version_retry", type: "apply", status: "failed",
           origin: undefined, planRunId: original.id, errorCode: "apply_failed" };
@@ -425,7 +429,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
             if (!key || key !== attempts[0]?.key) return route.fulfill({ status: 409, json: {
               error: { code: "failed_precondition", message: "Another version change is being prepared." },
             } });
-            if (kind === "rollback") return route.fulfill({ status: 201, json: { run: review } });
+            if (kind !== "version") return route.fulfill({ status: 201, json: { run: review } });
             return route.fulfill({ json: {
               revisionPlan: { id: "grp_original_version_retry", capsuleId, revision: { targetRef: "v2.0.0" },
                 phase: "reviewable", generation: 1, planRunId: review.id },
@@ -435,8 +439,9 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           if (path === capsulePath) return route.fulfill({ json: { capsule: {
             id: capsuleId, workspaceId: "ws_alpha", name: "Revision retry fixture",
             slug: "revision-retry-fixture", installConfigId: "config_revision_retry",
-            status: "active", environment: "production", currentStateGeneration: 1,
-            currentStateVersionId: "state_revision_retry", createdAt: failed.createdAt, updatedAt: failed.createdAt,
+            status: initial ? "error" : "active", environment: "production", currentStateGeneration: initial ? 0 : 1,
+            ...(initial ? { compatibilityReportId } : { currentStateVersionId: "state_revision_retry" }),
+            createdAt: failed.createdAt, updatedAt: failed.createdAt,
           } } });
           if (path === capsulePath + "/runs") return route.fulfill({ json: { runs: [] } });
           if (path === `/api/v1/runs/${original.id}`) {
@@ -468,6 +473,11 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         await retry.click();
         await expect.poll(() => attempts.length).toBe(1);
         await expect(retry).toBeEnabled();
+        if (initial) {
+          await page.reload();
+          await expect(retry).toBeEnabled();
+          expect(writes).toEqual([`POST ${requestPath}`]);
+        }
         await retry.click();
         await expect(page).toHaveURL(new RegExp(`/runs/${review.id}$`));
         expect(attempts[0]?.key).toBeTruthy();

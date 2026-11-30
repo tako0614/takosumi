@@ -412,7 +412,7 @@ well-known, health/metrics, and operator-only `/internal/v1` remain separate
 protocol and authority surfaces.
 
 The authoritative session-route inventory is
-`accounts/service/src/control-route-inventory.ts`; it currently contains 117
+`accounts/service/src/control-route-inventory.ts`; it currently contains 118
 public route descriptors, listed below. Accounts compositions include the same routes in `/openapi.json` and publish their count as `x-takos-public-session-endpoint-count`. Core-only processes omit the unmounted Accounts routes. The descriptions follow the inventory's summaries,
 lightly edited for readers.
 
@@ -643,6 +643,14 @@ To retry an initial install, include `requireInitialState: true` in the body of
 generation 0 and no current StateVersion before preparation and when saving
 the Plan. If the condition no longer holds, it returns `409` without creating
 a Plan Run.
+
+To recover an initial install retry whose response was lost, send the reviewed
+`compatibilityReportId` and an `Idempotency-Key` to the Accounts route
+`POST /api/v1/capsules/{capsuleId}/retry-initial-plan`. The same caller, app,
+key and report recover the saved Plan. Reusing the key with a different report
+returns 409. The server checks both the initial state and current report
+before preparing and when saving a new Plan. A control service without this
+operation returns 501. Apply requires a separate explicit action.
 
 `GET /api/v1/capsules/{capsuleId}/install-config-re-adoption-context?revisionPlanId={id}`
 requires `change_settings` and the existing designated-delegate owner check.

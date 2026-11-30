@@ -458,6 +458,80 @@ test("[memory] Review again after an initial persisted Apply failure reviews the
 });
 
 for (const kind of BACKENDS) {
+  test(`[${kind}] resending an initial retry after losing its response recovers the saved Plan`, async () => {
+    const fixture = await ownedAppFixture(kind, PINNED, { deferInitialApply: true });
+    const capsule = (await fixture.deployStore.getCapsule(fixture.capsuleId))!;
+    const path = `/api/v1/capsules/${capsule.id}/retry-initial-plan`;
+    const body = { compatibilityReportId: capsule.compatibilityReportId };
+    expect((await fixture.route("POST", path, body)).status).toBe(400);
+    expect((await fixture.route("POST", path, {}, "lost-response")).status).toBe(400);
+    expect((await fixture.route("POST", path, body, "a".repeat(257))).status).toBe(400);
+    const [first, replay] = await Promise.all([
+      fixture.route("POST", path, body, "lost-response"),
+      fixture.route("POST", path, body, "lost-response"),
+    ]);
+    expect(first.status).toBe(201);
+    expect(replay.status).toBe(201);
+    const original = (await first.json()).run;
+    expect((await replay.json()).run.id).toBe(original.id);
+    expect((await fixture.deployStore.getPlanRun(original.id))?.compatibilityReportId).toBe(body.compatibilityReportId);
+    const changed = await fixture.route("POST", path, { compatibilityReportId: "caprep_other" }, "lost-response");
+    expect(changed.status).toBe(409);
+    expect((await changed.json()).error?.details?.reason).toBe("initial_retry_preparation_conflict");
+    const apply = await fixture.applyPlanRun(original.id);
+    expect(apply.run.status).toBe("succeeded");
+    const late = await fixture.route("POST", path, body, "lost-response");
+    expect(late.status).toBe(201);
+    expect((await late.json()).run.id).toBe(original.id);
+    const newRetry = await fixture.route("POST", path, body, "another-retry");
+    expect(newRetry.status).toBe(409);
+    expect((await newRetry.json()).error?.details?.reason).toBe("state_generation_mismatch");
+    expect(fixture.planJobs).toHaveLength(2);
+    expect(fixture.applyJobs).toHaveLength(1);
+  });
+
+  test(`[${kind}] an initial retry refuses a replaced compatibility review`, async () => {
+    const fixture = await ownedAppFixture(kind, PINNED, { deferInitialApply: true });
+    const capsule = (await fixture.deployStore.getCapsule(fixture.capsuleId))!;
+    const report = (await fixture.deployStore.getCapsuleCompatibilityReport(capsule.compatibilityReportId!))!;
+    const latestReport = { ...report, id: "caprep_replacement" };
+    await fixture.deployStore.putCapsuleCompatibilityReport(latestReport);
+    const app = `/api/v1/capsules/${capsule.id}`;
+    const path = app + "/retry-initial-plan";
+    const oldReview = { compatibilityReportId: report.id };
+    const saved = await fixture.route("POST", path, oldReview, "saved-retry");
+    expect(saved.status).toBe(201);
+    const savedId = (await saved.json()).run.id;
+    const prepare = fixture.deployStore.preparePlanRun.bind(fixture.deployStore);
+    let racedPlanId: string | undefined;
+    fixture.deployStore.preparePlanRun = async (input) => {
+      racedPlanId = input.run.id;
+      fixture.deployStore.preparePlanRun = prepare;
+      const changed = await fixture.route("POST", app + "/plan", { compatibilityReportId: latestReport.id });
+      expect(changed.status).toBe(201);
+      return await prepare(input);
+    };
+    try {
+      const refused = await fixture.route("POST", path, oldReview, "racing-retry");
+      expect(refused.status).toBe(409);
+      expect((await refused.json()).error?.details?.reason).toBe("capsule_configuration_identity_conflict");
+    } finally {
+      fixture.deployStore.preparePlanRun = prepare;
+    }
+    expect(racedPlanId).toBeString();
+    expect(await fixture.deployStore.getPlanRun(racedPlanId!) ?? null).toBeNull();
+    expect(await fixture.deployStore.getPlanRunInputs(racedPlanId!) ?? null).toBeNull();
+    const stale = await fixture.route("POST", path, oldReview, "new-retry");
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).error?.details?.reason).toBe("compatibility_report_current_mismatch");
+    const replay = await fixture.route("POST", path, oldReview, "saved-retry");
+    expect(replay.status).toBe(201);
+    expect((await replay.json()).run.id).toBe(savedId);
+    expect((await fixture.deployStore.getCapsule(capsule.id))?.compatibilityReportId).toBe(latestReport.id);
+    expect(fixture.planJobs).toHaveLength(3);
+    expect(fixture.applyJobs).toHaveLength(0);
+  });
+
   test(`[${kind}] retrying a partial initial Apply cannot save a Plan after its state is replaced`, async () => {
     const fixture = await ownedAppFixture(kind, PINNED, { initialApplyFails: true });
     const capsule = (await fixture.deployStore.getCapsule(fixture.capsuleId))!;
