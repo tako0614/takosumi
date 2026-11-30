@@ -10,13 +10,13 @@ import {
   retryPlanForRun,
   type RetryPlanApi,
 } from "../../../../../dashboard/src/lib/run-retry.ts";
-import type { Capsule, Run } from "../../../../../dashboard/src/lib/control-api.ts";
+import type { Capsule, PublicStateVersion, Run } from "../../../../../dashboard/src/lib/control-api.ts";
 import {
   clearSharedAuthSessionPreflight,
   probeInitialSharedAuthSession,
 } from "../../../../../dashboard/src/lib/shared-auth-session-preflight.ts";
 
-function recorder(runs: Readonly<Record<string, Run>> = {}) {
+function recorder(runs: Readonly<Record<string, Run>> = {}, state?: PublicStateVersion) {
   const calls: string[] = [];
   const api: RetryPlanApi = {
     getRun: async (id) => {
@@ -24,6 +24,11 @@ function recorder(runs: Readonly<Record<string, Run>> = {}) {
       const found = runs[id];
       if (!found) throw new Error(`no run ${id}`);
       return found;
+    },
+    getStateVersion: async (id) => {
+      calls.push(`read state ${id}`);
+      if (!state || state.id !== id) throw new Error(`no state ${id}`);
+      return state;
     },
     destroyPlanCapsule: async (id) => { calls.push(`destroy ${id}`); return { run: { id: "run_destroy" } }; },
     planCapsule: async (id, options) => { calls.push(`plan ${id} ${options.compatibilityReportId}`); return { run: { id: "run_plan" } }; },
@@ -357,6 +362,60 @@ describe("retryPlanForRun", () => {
       api,
     );
     expect(calls).toEqual(["plan cap_a rep_initial"]);
+  });
+
+  const firstInstallPlan = run({
+    id: "plan_first_install", type: "plan", status: "succeeded", baseStateGeneration: 0,
+    sourceSnapshotId: "snap_initial", compatibilityReportId: "rep_initial",
+  });
+  const failedFirstApply = run({
+    planRunId: firstInstallPlan.id, baseStateGeneration: undefined, compatibilityReportId: "rep_initial",
+  });
+  const pendingFirstInstall = capsule({
+    currentStateGeneration: 0, currentStateVersionId: undefined, status: "pending",
+    compatibilityReportId: "rep_initial",
+  });
+
+  test("a failed initial Apply retries its original Plan while the same review is current", async () => {
+    const { api, calls } = recorder({ [firstInstallPlan.id]: firstInstallPlan });
+    await expect(retryPlanForRun(
+      { ...failedFirstApply, compatibilityReportId: undefined }, pendingFirstInstall, api,
+    )).resolves.toBe("run_plan");
+    expect(calls).toEqual(["read plan_first_install", "plan cap_a rep_initial"]);
+  });
+
+  test.each([
+    ["another Apply installed the app", capsule({ status: "active" })],
+    ["the app now has a different review", { ...pendingFirstInstall, compatibilityReportId: "rep_new" }],
+  ] as const)("refuses a first-install Apply retry when %s", async (_case, current) => {
+    const { api, calls } = recorder({ [firstInstallPlan.id]: firstInstallPlan });
+    await expect(retryPlanForRun(failedFirstApply, current, api))
+      .rejects.toMatchObject({ code: "retry_plan_review_mismatch" });
+    expect(calls).toEqual(["read plan_first_install"]);
+  });
+
+  const firstApplyState: PublicStateVersion = {
+    id: "sv_partial", workspaceId: "ws_a", capsuleId: "cap_a",
+    environment: "production", generation: 1, createdByRunId: failedFirstApply.id,
+    createdAt: failedFirstApply.createdAt,
+  };
+  const firstInstallWithPartialState = capsule({
+    currentStateGeneration: 1, currentStateVersionId: firstApplyState.id,
+  });
+
+  test("preserves recovery from the exact partial state retained by the failed Apply", async () => {
+    const { api, calls } = recorder({ [firstInstallPlan.id]: firstInstallPlan }, firstApplyState);
+    await expect(retryPlanForRun(failedFirstApply, firstInstallWithPartialState, api)).resolves.toBe("run_rollback");
+    expect(calls).toEqual(["read plan_first_install", "read state sv_partial", "rollback sv_partial"]);
+  });
+
+  test("refuses a failed initial Apply when the current partial state belongs to another Run", async () => {
+    const { api, calls } = recorder({ [firstInstallPlan.id]: firstInstallPlan }, {
+      ...firstApplyState, createdByRunId: "run_other_apply",
+    });
+    await expect(retryPlanForRun(failedFirstApply, firstInstallWithPartialState, api))
+      .rejects.toMatchObject({ code: "retry_plan_review_mismatch" });
+    expect(calls).toEqual(["read plan_first_install", "read state sv_partial"]);
   });
 
   test("refuses a run from another app or workspace, a stale first-install plan, and an app with no installed version", async () => {
