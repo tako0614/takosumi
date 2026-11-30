@@ -132,24 +132,32 @@ export interface CredentialRecipeRunIssuance {
 export const PROVIDER_RUNTIME_INPUTS_CONTRACT =
   "takosumi.provider-runtime-inputs/v1" as const;
 
+export const PROVIDER_RUNTIME_INPUTS_TARGET_CONTRACT =
+  "takosumi.provider-runtime-inputs/v2" as const;
+
+export interface CredentialRecipeRuntimeInputTarget {
+  /** Provider-block argument receiving the target identity. */
+  readonly argument: string;
+  /** Child output that must be known at Plan and Apply configuration time. */
+  readonly moduleOutput: string;
+}
+
 /**
  * Protocol shape for run-scoped sensitive provider inputs.
  *
- * A provider that understands this protocol reads two provider-block arguments:
- * a plan-stable nonce and an Apply-only sensitive `map(string)`. This descriptor
- * names ONLY those two arguments. It is deliberately value-free: it can never
- * carry material, select a value source, or widen the name set. The exact names
- * that may be delivered come from the Capsule's manifest-gated runtime binding
- * profile, and the values are minted per Run by the host.
+ * The nonce and Apply-only sensitive map name the same inputs in both versions.
+ * V2 additionally binds the provider to a plan-known child output. The
+ * descriptor carries no material. The Capsule's manifest-gated runtime binding
+ * profile still determines the exact input names, and the host mints the
+ * values per Run.
  */
-export interface CredentialRecipeRuntimeInputs {
-  readonly contract: typeof PROVIDER_RUNTIME_INPUTS_CONTRACT;
+export type CredentialRecipeRuntimeInputs = {
   /** Provider-block argument receiving the plan-stable nonce. */
   readonly nonceArgument: string;
   /** Provider-block argument receiving the Apply-only sensitive map. */
   readonly mapArgument: string;
   /**
-   * Lowest exact version in the provider major that accepts the two arguments.
+   * Lowest exact version in the provider major that accepts the arguments.
    *
    * Below it the arguments do not exist in the provider schema and a plan fails
    * with `Unsupported argument`, so the wiring must stay inert instead. It is a
@@ -159,27 +167,53 @@ export interface CredentialRecipeRuntimeInputs {
    * its own declaration rather than inheriting this floor.
    */
   readonly minimumProviderVersion: string;
-}
+} & (
+  | {
+      readonly contract: typeof PROVIDER_RUNTIME_INPUTS_CONTRACT;
+      readonly target?: never;
+    }
+  | {
+      readonly contract: typeof PROVIDER_RUNTIME_INPUTS_TARGET_CONTRACT;
+      readonly target: CredentialRecipeRuntimeInputTarget;
+    }
+);
 
-/**
- * Closed check for the only run-scoped sensitive input descriptor v1 supports.
- * Both argument names must be distinct OpenTofu identifiers, neither may shadow
- * the `alias` meta-argument of a provider block, and the version floor must be
- * an exact release.
- */
+/** Accept only the exact shape and distinct safe argument names of each version. */
 export function isProviderRuntimeInputs(
   value: unknown,
 ): value is CredentialRecipeRuntimeInputs {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
-  return (
-    Object.keys(record).length === 4 &&
-    record.contract === PROVIDER_RUNTIME_INPUTS_CONTRACT &&
-    isRuntimeInputArgumentName(record.nonceArgument) &&
-    isRuntimeInputArgumentName(record.mapArgument) &&
-    record.nonceArgument !== record.mapArgument &&
-    isExactProviderVersion(record.minimumProviderVersion)
-  );
+  if (
+    !["contract", "nonceArgument", "mapArgument", "minimumProviderVersion"]
+      .every((key) => Object.hasOwn(record, key)) ||
+    !isRuntimeInputArgumentName(record.nonceArgument) ||
+    !isRuntimeInputArgumentName(record.mapArgument) ||
+    record.nonceArgument === record.mapArgument ||
+    !isExactProviderVersion(record.minimumProviderVersion)
+  ) return false;
+  if (record.contract === PROVIDER_RUNTIME_INPUTS_CONTRACT) {
+    return Object.keys(record).length === 4 && record.target === undefined;
+  }
+  if (record.contract !== PROVIDER_RUNTIME_INPUTS_TARGET_CONTRACT ||
+      Object.keys(record).length !== 5 || !Object.hasOwn(record, "target")) return false;
+  const target = record.target;
+  if (!target || typeof target !== "object" || Array.isArray(target)) return false;
+  const fields = target as Record<string, unknown>;
+  return Object.keys(fields).length === 2 &&
+    Object.hasOwn(fields, "argument") && Object.hasOwn(fields, "moduleOutput") &&
+    isRuntimeInputArgumentName(fields.argument) &&
+    fields.argument !== record.nonceArgument && fields.argument !== record.mapArgument &&
+    isOpenTofuIdentifier(fields.moduleOutput);
+}
+
+/** Snapshot a validated descriptor before pinning it on an installed Connection. */
+export function copyProviderRuntimeInputs(
+  value: CredentialRecipeRuntimeInputs,
+): CredentialRecipeRuntimeInputs {
+  return Object.freeze(value.target
+    ? { ...value, target: Object.freeze({ ...value.target }) }
+    : { ...value });
 }
 
 /** Set-exact comparison for the descriptor pinned on a recipe/Connection. */
@@ -190,9 +224,12 @@ export function sameProviderRuntimeInputs(
   return (
     isProviderRuntimeInputs(left) &&
     isProviderRuntimeInputs(right) &&
+    left.contract === right.contract &&
     left.nonceArgument === right.nonceArgument &&
     left.mapArgument === right.mapArgument &&
-    left.minimumProviderVersion === right.minimumProviderVersion
+    left.minimumProviderVersion === right.minimumProviderVersion &&
+    left.target?.argument === right.target?.argument &&
+    left.target?.moduleOutput === right.target?.moduleOutput
   );
 }
 

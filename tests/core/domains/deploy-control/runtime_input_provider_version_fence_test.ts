@@ -5,6 +5,7 @@
 // Capsule that never needed it.
 import { expect, test } from "bun:test";
 
+import type { CredentialRecipeRuntimeInputs } from "takosumi-contract/credential-recipes";
 import type { InstallConfig } from "takosumi-contract/install-configs";
 import type {
   OpenTofuApplyJob,
@@ -47,6 +48,18 @@ const PROVIDER = "registry.opentofu.org/tako0614/takoform";
 const WORKSPACE_ID = "workspace_runtime_input_fence";
 const NOW = "2026-09-01T00:00:00.000Z";
 const VARIABLE = "takosumi_runtime_inputs__takoform";
+const LEGACY_RUNTIME_INPUTS = {
+  contract: "takosumi.provider-runtime-inputs/v1",
+  nonceArgument: "runtime_input_nonce",
+  mapArgument: "runtime_inputs",
+  minimumProviderVersion: "4.0.0",
+} as const satisfies CredentialRecipeRuntimeInputs;
+const TARGET_RUNTIME_INPUTS = {
+  ...LEGACY_RUNTIME_INPUTS,
+  contract: "takosumi.provider-runtime-inputs/v2",
+  minimumProviderVersion: "5.0.0",
+  target: { argument: "runtime_input_resource", moduleOutput: "worker_version_name" },
+} as const satisfies CredentialRecipeRuntimeInputs;
 
 const installConfig: InstallConfig = {
   id: "cfg_runtime_input_fence",
@@ -81,6 +94,9 @@ resource "takoform_edge_worker_version" "app" {
 
 output "launch_url" {
   value = takoform_edge_worker_version.app.url
+}
+output "worker_version_name" {
+  value = "fence"
 }
 `,
   } as const;
@@ -142,6 +158,7 @@ async function seedFenceModel(
     readonly installConfig?: InstallConfig;
     readonly oidcClient?: RuntimeInputOidcClientSource;
     readonly runnerEchoesPlanDiagnostics?: boolean;
+    readonly runtimeInputs?: CredentialRecipeRuntimeInputs;
   },
 ) {
   const config = options.installConfig ?? installConfig;
@@ -191,10 +208,18 @@ async function seedFenceModel(
     }),
     now: () => new Date(NOW),
     newId: () => `conn_${options.capsuleId}`,
-    credentialRecipeResolver: (id) =>
-      REFERENCE_CREDENTIAL_RECIPE_COMPOSITION.credentialRecipes.find(
+    credentialRecipeResolver: (id) => {
+      const recipe = REFERENCE_CREDENTIAL_RECIPE_COMPOSITION.credentialRecipes.find(
         (recipe) => recipe.id === id,
-      ),
+      );
+      const token = recipe?.authModes.token;
+      return recipe && token && options.runtimeInputs
+        ? {
+            ...recipe,
+            authModes: { ...recipe.authModes, token: { ...token, runtimeInputs: options.runtimeInputs } },
+          }
+        : recipe;
+    },
     credentialDrivers:
       REFERENCE_CREDENTIAL_RECIPE_COMPOSITION.credentialRecipeDrivers,
   });
@@ -213,12 +238,9 @@ async function seedFenceModel(
     },
   }, undefined, null);
   // The protocol descriptor is recipe authority, pinned at registration.
-  expect(connection.credentialRecipe?.runtimeInputs).toEqual({
-    contract: "takosumi.provider-runtime-inputs/v1",
-    nonceArgument: "runtime_input_nonce",
-    mapArgument: "runtime_inputs",
-    minimumProviderVersion: "4.0.0",
-  });
+  expect(connection.credentialRecipe?.runtimeInputs).toEqual(
+    options.runtimeInputs ?? LEGACY_RUNTIME_INPUTS,
+  );
   await vault.test(connection.id, undefined, null);
   await transitionProviderBindingSetForFixture(store, {
     id: `ipcset_${options.capsuleId}`,
@@ -474,7 +496,7 @@ test("a pre-dispatch provider warning survives when the runner returns no diagno
   expect(planned.planRun.diagnostics).toEqual(stored?.diagnostics);
 });
 
-test("destroy carries stable nonce-only provider wiring without opening runtime input material", async () => {
+test.each([LEGACY_RUNTIME_INPUTS, TARGET_RUNTIME_INPUTS])("destroy keeps wiring without opening material %#", async (runtimeInputs) => {
   const store = new InMemoryOpenTofuControlStore();
   const {
     seeded,
@@ -484,8 +506,9 @@ test("destroy carries stable nonce-only provider wiring without opening runtime 
     runtimeInputMaterializerCalls,
     refuseRuntimeInputMaterialization,
   } = await seedFenceModel(store, {
-    providerVersion: "4.0.0",
+    providerVersion: runtimeInputs.minimumProviderVersion,
     capsuleId: "cap_fence_destroy",
+    runtimeInputs,
   });
 
   const create = await controller.createCapsulePlan(
@@ -493,11 +516,16 @@ test("destroy carries stable nonce-only provider wiring without opening runtime 
     {},
     { compatibilityReportId },
   );
+  const targetArgument = "runtime_input_resource = module.child.worker_version_name";
+  const hasTarget = runtimeInputs.contract === "takosumi.provider-runtime-inputs/v2";
+  const planFiles = observed.plan?.generatedRoot?.files ?? {};
+  expect(planFiles["main.tf"]?.includes(targetArgument)).toBe(hasTarget);
   const applied = await controller.createApplyRun({
     planRunId: create.planRun.id,
     expected: applyExpectedGuardFromPlanRun(create.planRun),
   });
   expect(applied.applyRun.status).toBe("succeeded");
+  expect(observed.apply?.generatedRoot?.files).toEqual(planFiles);
 
   const callsBeforeDestroy = { ...runtimeInputMaterializerCalls };
   const materialBeforeDestroy = await store.getSecretBlob(
@@ -524,6 +552,7 @@ test("destroy carries stable nonce-only provider wiring without opening runtime 
     ),
   ).toHaveLength(1);
   expect(firstFiles["main.tf"]).not.toContain("runtime_inputs =");
+  expect(firstFiles["main.tf"]?.includes(targetArgument)).toBe(hasTarget);
   expect(firstFiles["variables.tf"]).toBeUndefined();
   expect(firstJob?.credentials?.runtimeInputs).toBeUndefined();
   expect(secondJob?.generatedRoot?.files).toEqual(firstFiles);

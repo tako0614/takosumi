@@ -57,7 +57,7 @@ import type {
 import {
   isCredentialRecipeRenewableEnv,
   isProviderRuntimeInputs,
-  PROVIDER_RUNTIME_INPUTS_CONTRACT,
+  copyProviderRuntimeInputs,
   sameProviderRuntimeInputs,
 } from "takosumi-contract/credential-recipes";
 import type { ProviderCredentialMintEvidence } from "takosumi-contract/security";
@@ -3650,12 +3650,7 @@ function resolvedRuntimeInputs(
       "installed Credential Recipe has an unsupported runtimeInputs descriptor",
     );
   }
-  return {
-    contract: PROVIDER_RUNTIME_INPUTS_CONTRACT,
-    nonceArgument: value.nonceArgument,
-    mapArgument: value.mapArgument,
-    minimumProviderVersion: value.minimumProviderVersion,
-  };
+  return copyProviderRuntimeInputs(value);
 }
 
 function resolvedRunIssuance(

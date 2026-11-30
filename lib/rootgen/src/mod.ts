@@ -34,6 +34,7 @@
 
 import type { DispatchGeneratedRoot } from "@takosumi/internal/deploy-control-api";
 import type { JsonValue } from "takosumi-contract";
+import type { CredentialRecipeRuntimeInputTarget } from "takosumi-contract/credential-recipes";
 import type { OutputAllowlistEntry } from "takosumi-contract/install-configs";
 import {
   canonicalProviderSource,
@@ -104,13 +105,13 @@ export interface RootProviderBinding {
   /**
    * Run-scoped sensitive provider inputs for THIS provider instance.
    *
-   * Only the plan-stable `nonce` is rendered (it is not a secret). The map
-   * argument, when present, is rendered as a bare `var.<name>` reference to an
+   * The plan-stable nonce is a non-secret literal and the optional target is a
+   * child output reference. The map argument is a bare `var.<name>` reference to an
    * ephemeral, sensitive root variable the runner supplies at plan and apply.
    * A nonce-only destroy binding omits the map argument and variable entirely.
    * No value is ever written into the generated root, so nothing reaches the
    * plan file, `tfplan.json`, outputs, or state. A provider instance that does
-   * not declare this receives neither argument.
+   * not declare this receives none of these arguments.
    */
   readonly runtimeInputs?: RootProviderRuntimeInputs;
 }
@@ -123,6 +124,7 @@ export interface RootProviderRuntimeInputs {
   readonly nonceArgument: string;
   /** Provider-block argument receiving the ephemeral sensitive map, when any. */
   readonly mapArgument?: string;
+  readonly target?: CredentialRecipeRuntimeInputTarget;
 }
 
 /**
@@ -296,7 +298,9 @@ function runtimeInputVariableDeclarations(
       (existing.identity !== identity ||
         existing.runtimeInputs.nonce !== mapRuntimeInputs.nonce ||
         existing.runtimeInputs.nonceArgument !== mapRuntimeInputs.nonceArgument ||
-        existing.runtimeInputs.mapArgument !== mapRuntimeInputs.mapArgument)
+        existing.runtimeInputs.mapArgument !== mapRuntimeInputs.mapArgument ||
+        existing.runtimeInputs.target?.argument !== mapRuntimeInputs.target?.argument ||
+        existing.runtimeInputs.target?.moduleOutput !== mapRuntimeInputs.target?.moduleOutput)
     ) {
       throw new RootgenValidationError(
         "rootgen_runtime_input_argument_conflict",
@@ -331,6 +335,7 @@ function assertRuntimeInputs(
     ...(runtimeInputs.mapArgument === undefined
       ? []
       : [runtimeInputs.mapArgument]),
+    ...(runtimeInputs.target ? [runtimeInputs.target.argument] : []),
   ];
   for (const name of argumentNames) {
     if (!isOpenTofuIdentifier(name) || name === "alias") {
@@ -340,13 +345,16 @@ function assertRuntimeInputs(
       );
     }
   }
-  if (
-    runtimeInputs.mapArgument !== undefined &&
-    runtimeInputs.nonceArgument === runtimeInputs.mapArgument
-  ) {
+  if (runtimeInputs.target && !isOpenTofuIdentifier(runtimeInputs.target.moduleOutput)) {
+    throw new RootgenValidationError(
+      "rootgen_runtime_input_argument_invalid",
+      "rootgen: run-scoped sensitive input target must name a child output",
+    );
+  }
+  if (new Set(argumentNames).size !== argumentNames.length) {
     throw new RootgenValidationError(
       "rootgen_runtime_input_argument_conflict",
-      "rootgen: run-scoped sensitive input nonce and map arguments must differ",
+      "rootgen: run-scoped sensitive input arguments must differ",
     );
   }
   const configuration = binding.configuration ?? {};
@@ -484,6 +492,10 @@ function appendProviderSections(
         aliasLines.push(
           `  ${runtimeInputs.nonceArgument} = ${hclString(runtimeInputs.nonce)}`,
         );
+        if (runtimeInputs.target) {
+          const { argument, moduleOutput } = runtimeInputs.target;
+          aliasLines.push(`  ${argument} = module.child.${moduleOutput}`);
+        }
         if (runtimeInputs.mapArgument !== undefined) {
           aliasLines.push(
             `  ${runtimeInputs.mapArgument} = var.${rootRuntimeInputsVariableName(binding)}`,

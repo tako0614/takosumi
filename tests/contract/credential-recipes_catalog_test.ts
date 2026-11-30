@@ -4,8 +4,10 @@ import { expect, test } from "bun:test";
 import { parse } from "yaml";
 
 import {
+  copyProviderRuntimeInputs,
   isProviderRuntimeInputs,
   providerVersionMeetsRuntimeInputFloor,
+  sameProviderRuntimeInputs,
 } from "../../contract/credential-recipes.ts";
 import {
   isOpenTofuIdentifier,
@@ -215,6 +217,39 @@ test("only the Takoform recipe declares the run-scoped sensitive input protocol"
     }
   }
   expect(declaring).toEqual(["takoform/token"]);
+});
+
+test("targeted runtime input descriptors pin an exact provider argument and child output", () => {
+  const descriptor = {
+    contract: "takosumi.provider-runtime-inputs/v2",
+    nonceArgument: "runtime_input_nonce",
+    mapArgument: "runtime_inputs",
+    minimumProviderVersion: "5.0.0",
+    target: {
+      argument: "runtime_input_resource",
+      moduleOutput: "worker_version_name",
+    },
+  } as const;
+  const pinned = copyProviderRuntimeInputs(descriptor);
+  expect(sameProviderRuntimeInputs(pinned, descriptor)).toBe(true);
+  expect(Object.isFrozen(pinned.target)).toBe(true);
+  const moved = { ...descriptor, target: { ...descriptor.target, moduleOutput: "other_name" } };
+  expect(isProviderRuntimeInputs(moved)).toBe(true);
+  expect(sameProviderRuntimeInputs(pinned, moved)).toBe(false);
+  const { target, ...base } = descriptor;
+  expect(isProviderRuntimeInputs(base)).toBe(false);
+  for (const invalidTarget of [
+    { ...target, moduleOutput: "other_module.worker_version_name" },
+    { ...target, argument: "alias" },
+    { ...target, argument: descriptor.mapArgument },
+    { ...target, value: "literal-target" },
+  ]) {
+    expect(isProviderRuntimeInputs({ ...descriptor, target: invalidTarget })).toBe(false);
+  }
+  expect(isProviderRuntimeInputs({
+    ...descriptor,
+    contract: "takosumi.provider-runtime-inputs/v1",
+  })).toBe(false);
 });
 
 test("the generated recipe asset carries the protocol shape and no value source", () => {

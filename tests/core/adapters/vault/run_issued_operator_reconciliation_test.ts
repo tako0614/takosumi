@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ProviderConnection } from "@takosumi/internal/deploy-control-api";
+import type { CredentialRecipeRuntimeInputs } from "takosumi-contract/credential-recipes";
 import { InMemoryOpenTofuControlStore } from "../../../../core/domains/deploy-control/store.ts";
 import {
   reconcileRunIssuedOperatorConnection,
@@ -74,6 +75,28 @@ describe("fixed-id run-issued operator Connection reconciliation", () => {
         code: "drift",
       });
     }
+  });
+
+  test("pins the runtime target and refuses the same Connection after it moves", async () => {
+    const runtimeInputs = {
+      contract: "takosumi.provider-runtime-inputs/v2",
+      nonceArgument: "runtime_nonce",
+      mapArgument: "runtime_values",
+      minimumProviderVersion: "5.0.0",
+      target: { argument: "runtime_resource", moduleOutput: "version_name" },
+    } as const;
+    const { store, input } = fixture({ runtimeInputs });
+    const created = await reconcileRunIssuedOperatorConnection(input);
+    expect(created.connection.credentialRecipe?.runtimeInputs).toEqual(runtimeInputs);
+    const moved = fixture({
+      runtimeInputs: {
+        ...runtimeInputs,
+        target: { ...runtimeInputs.target, moduleOutput: "moved_name" },
+      },
+    });
+    await expect(reconcileRunIssuedOperatorConnection({ ...moved.input, store }))
+      .rejects.toMatchObject({ code: "drift" });
+    expect(await store.getConnection(FIXED_ID)).toEqual(created.connection);
   });
 
   test("rejects stored material on an otherwise exact row", async () => {
@@ -170,6 +193,7 @@ describe("fixed-id run-issued operator Connection reconciliation", () => {
 });
 
 function fixture(options: {
+  readonly runtimeInputs?: CredentialRecipeRuntimeInputs;
   readonly verify?: (input: Parameters<NonNullable<
     ReconcileRunIssuedOperatorConnectionInput["credentialDrivers"][string]["verify"]
   >>[0]) => Promise<{ readonly ok: boolean }>;
@@ -188,6 +212,7 @@ function fixture(options: {
     authModes: {
       [AUTH_MODE]: {
         env: {},
+        ...(options.runtimeInputs ? { runtimeInputs: options.runtimeInputs } : {}),
         preRun: { type: DRIVER },
         runIssuance: {
           context: "capsule-run.v1",
