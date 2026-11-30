@@ -356,6 +356,12 @@ test("[memory] Review again after an initial persisted Apply failure reviews the
       expect(response.status).toBe(200);
       return (await response.json()).run;
     },
+    getStateVersion: async (id) => {
+      calls.push(`read state ${id}`);
+      const response = await fixture.route("GET", `/api/v1/state-versions/${id}`);
+      expect(response.status).toBe(200);
+      return (await response.json()).stateVersion;
+    },
     planRollback: async (stateVersionId) => {
       calls.push(`rollback ${stateVersionId}`);
       const response = await fixture.route("POST", `/api/v1/state-versions/${stateVersionId}/rollback-plan`);
@@ -373,7 +379,9 @@ test("[memory] Review again after an initial persisted Apply failure reviews the
   expect(capsule).toMatchObject({ status: "error", currentStateGeneration: 1, currentStateVersionId: partial!.id });
   expect(capsule.currentOutputId).toBeUndefined();
   const retryPlanId = await retryPlanForRun(await api.getRun(failed.id), capsule, api);
-  expect(calls).toEqual([`read ${failed.id}`, `read ${originalPlan!.id}`, `rollback ${partial!.id}`]);
+  expect(calls).toEqual([
+    `read ${failed.id}`, `read ${originalPlan!.id}`, `read state ${partial!.id}`, `rollback ${partial!.id}`,
+  ]);
   expect(retryPlanId).toBeString();
   expect(retryPlanId).not.toBe(originalPlan!.id);
   const retryPlan = await fixture.deployStore.getPlanRun(retryPlanId!);
@@ -428,6 +436,15 @@ test("[memory] Review again after an initial persisted Apply failure reviews the
   expect(await fixture.deployStore.getPlanRun(originalPlan!.id)).toEqual(originalPlan);
   expect(await fixture.deployStore.getSource(fixture.sourceId)).toEqual(sourceBefore);
   expect(await fixture.deployStore.getProviderBindingSetByCapsule(fixture.capsuleId, "production")).toEqual(bindingsBefore);
+
+  const currentCapsule = await fixture.route("GET", `/api/v1/capsules/${fixture.capsuleId}`);
+  expect(currentCapsule.status).toBe(200);
+  calls.length = 0;
+  await expect(retryPlanForRun(await api.getRun(failed.id), (await currentCapsule.json()).capsule, api))
+    .rejects.toMatchObject({ code: "retry_plan_review_mismatch" });
+  expect(calls).toEqual([`read ${failed.id}`, `read ${originalPlan!.id}`]);
+  expect(fixture.planJobs).toHaveLength(2);
+  expect(fixture.applyJobs).toHaveLength(2);
 });
 
 for (const kind of BACKENDS) {
