@@ -1,5 +1,5 @@
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
-import type { D1Database } from "./d1-store.ts";
+import type { D1Database } from "./d1-binding-types.ts";
 import { hostedIssuerSessionId } from "./hosted-oidc-profile.ts";
 import {
   assertPasswordAttempt, assertPasswordAuthorization, passwordCredential,

@@ -1,4 +1,4 @@
-import type { D1Database } from "./d1-store.ts";
+import type { D1Database } from "./d1-binding-types.ts";
 import {
   isRefreshChainRetentionPhase,
   MAX_REFRESH_CHAIN_RETENTION_DEPENDENCIES,

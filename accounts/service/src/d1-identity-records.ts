@@ -9,7 +9,7 @@ import type {
 } from "./identity-unlink-state.ts";
 import type { IdentityMergeRetryCheckpointMutation } from "./identity-state.ts";
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
-import type { D1Database, D1PreparedStatement } from "./d1-store.ts";
+import type { D1Database, D1PreparedStatement } from "./d1-binding-types.ts";
 import type { IdentityRecordRepository } from "./hosted-identity-records.ts";
 import type * as FS from "./identity-state.ts";
 import type { FinancialSourceAtomicMutation } from "./hosted-identity-records.ts";

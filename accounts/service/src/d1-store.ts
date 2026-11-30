@@ -1,4 +1,5 @@
 import { D1PasswordAuthStore } from "./d1-passwords.ts";
+import type { D1Database, D1PreparedStatement, D1Result } from "./d1-binding-types.ts";
 import type { PasswordAuthStore } from "./password-store.ts";
 import type { ConnectionOAuthAttemptRecord, ConnectionOAuthAttemptSweepInput, ConnectionOAuthAttemptSweepResult } from "./connection-oauth-attempt.ts";
 import { prepareInterfaceInvocationAccessRecord } from "../../../contract/internal-interface-invocation-source.ts";
@@ -61,35 +62,7 @@ import {
 } from "./refresh-chain-retention.ts";
 import { deleteD1RefreshRetentionCandidate } from "./refresh-chain-retention-d1.ts";
 
-export interface D1Database {
-  prepare(query: string): D1PreparedStatement;
-  batch<T = unknown>(
-    statements: readonly D1PreparedStatement[],
-  ): Promise<readonly D1Result<T>[]>;
-  exec(query: string): Promise<D1ExecResult>;
-}
-
-export interface D1PreparedStatement {
-  bind(...values: readonly D1Value[]): D1PreparedStatement;
-  run(): Promise<D1Result>;
-  first<T = unknown>(column?: string): Promise<T | null>;
-  all<T = unknown>(): Promise<D1Result<T>>;
-  raw?(): Promise<unknown[][]>;
-}
-
-export interface D1Result<T = unknown> {
-  success: boolean;
-  results?: T[];
-  meta?: Record<string, unknown>;
-  error?: string;
-}
-
-export interface D1ExecResult {
-  count: number;
-  duration: number;
-}
-
-export type D1Value = string | number | null | ArrayBuffer | Uint8Array;
+export type { D1Database, D1ExecResult, D1PreparedStatement, D1Result, D1Value } from "./d1-binding-types.ts";
 
 export type D1AccountsSchemaMode = "bootstrap" | "predeployed";
 

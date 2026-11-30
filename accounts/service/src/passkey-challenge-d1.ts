@@ -1,4 +1,4 @@
-import type { D1Database, D1PreparedStatement, D1Result } from "./d1-store.ts";
+import type { D1Database, D1PreparedStatement, D1Result } from "./d1-binding-types.ts";
 import {
   passkeyChallengeAdmissionPolicy,
   passkeyChallengeSweepLimit,
