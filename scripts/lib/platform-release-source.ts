@@ -88,18 +88,34 @@ export function parsePlatformReleaseSourcePin(
   };
 }
 
-/** Two spellings of one Git remote are one remote. */
+const TAKOSUMI_GITHUB_REPOSITORIES = [
+  "tako0614/takosumi",
+  "takos-inc/takosumi",
+] as const;
+
+function normalizeGitRemote(value: string): string {
+  return value
+    .trim()
+    .replace(/^git\+/u, "")
+    .replace(/\.git$/u, "")
+    .replace(/\/+$/u, "")
+    .replace(/^git@([^:]+):/u, "https://$1/")
+    .replace(/^ssh:\/\/git@/u, "https://")
+    .toLowerCase();
+}
+
+export function takosumiGitHubRepository(origin: string): string | undefined {
+  const remote = normalizeGitRemote(origin);
+  return TAKOSUMI_GITHUB_REPOSITORIES.find(
+    (repo) => remote === "https://github.com/" + repo,
+  );
+}
+
+/** Match transport aliases and both names of the transferred Takosumi repository. */
 export function sameGitRemote(left: string, right: string): boolean {
-  const normalize = (value: string) =>
-    value
-      .trim()
-      .replace(/^git\+/u, "")
-      .replace(/\.git$/u, "")
-      .replace(/\/+$/u, "")
-      .replace(/^git@([^:]+):/u, "https://$1/")
-      .replace(/^ssh:\/\/git@/u, "https://")
-      .toLowerCase();
-  return normalize(left) === normalize(right);
+  return normalizeGitRemote(left) === normalizeGitRemote(right) ||
+    (takosumiGitHubRepository(left) !== undefined &&
+      takosumiGitHubRepository(right) !== undefined);
 }
 
 /** Read the source pin through one stable, no-follow, single-link descriptor. */

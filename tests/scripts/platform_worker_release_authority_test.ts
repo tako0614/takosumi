@@ -3177,7 +3177,7 @@ test("the realized config's source pin is an identity, and only an identity", ()
 test("one remote written two ways is one remote", () => {
   expect(
     sameGitRemote(
-      "git@github.com:tako0614/takosumi.git",
+      "git@github.com:takos-inc/takosumi.git",
       "https://github.com/tako0614/takosumi",
     ),
   ).toBeTrue();

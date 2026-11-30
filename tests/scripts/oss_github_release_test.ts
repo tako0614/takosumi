@@ -11,6 +11,8 @@ const ARGS = ["publish", "--environment", "production", "--tag", TAG, "--commit"
 type Command = { program: string; args: readonly string[]; input?: string };
 type Response = { code: number; stdout: string; stderr: string };
 type Options = {
+  repository?: string;
+  repositoryId?: number;
   tag?: string;
   initialTag?: boolean; initialRelease?: boolean; localTag?: boolean; dirty?: boolean;
   changedHead?: boolean; changedMain?: boolean; wrongOrigin?: boolean; noWriteAccess?: boolean;
@@ -23,6 +25,7 @@ type Options = {
 
 function fixture(options: Options = {}) {
   const tag = options.tag ?? TAG;
+  const repository = options.repository ?? "tako0614/takosumi";
   const notes = options.notes ?? `# Takosumi ${tag}\n\nPublic source/module notes.\n`;
   const calls: Command[] = [];
   const output: string[] = [];
@@ -39,7 +42,7 @@ function fixture(options: Options = {}) {
     if (intercepted) return intercepted;
     if (program === "git") {
       expect(rawArgs[0]).toBe("--no-replace-objects");
-      if (args[0] === "remote") return ok(options.wrongOrigin ? "https://github.com/other/fork.git\n" : "git@github.com:tako0614/takosumi.git\n");
+      if (args[0] === "remote") return ok(options.wrongOrigin ? "https://github.com/other/fork.git\n" : ("git@github.com:" + repository + ".git\n"));
       if (args[0] === "status") return ok(options.dirty ? " M package.json\n" : "");
       if (args[0] === "ls-remote") {
         if (args[2] === "refs/heads/main") return ok(`${options.changedMain || options.moveMainAfterSign && signed ? "c".repeat(40) : COMMIT}\trefs/heads/main\n`);
@@ -65,8 +68,8 @@ function fixture(options: Options = {}) {
       const method = args[args.indexOf("--method") + 1];
       const path = args.find(a => a.startsWith("repos/"))!;
       expect(args.slice(0, 5)).toEqual(["api", "--hostname", "github.com", "--include", "--method"]);
-      if (path === "repos/tako0614/takosumi") return http(200, { full_name: "tako0614/takosumi", permissions: { push: !options.noWriteAccess } });
-      if (path.endsWith("/actions/runs/123")) return http(200, { head_sha: COMMIT, head_branch: "main", event: "push", path: ".github/workflows/quality.yml", status: "completed", conclusion: "success", repository: { full_name: "tako0614/takosumi" }, head_repository: { full_name: "tako0614/takosumi" }, run_attempt: 1, ...options.quality });
+      if (path === "repos/" + repository) return http(200, { id: options.repositoryId ?? 1227052872, full_name: repository, permissions: { push: !options.noWriteAccess } });
+      if (path.endsWith("/actions/runs/123")) return http(200, { head_sha: COMMIT, head_branch: "main", event: "push", path: ".github/workflows/quality.yml", status: "completed", conclusion: "success", repository: { full_name: repository }, head_repository: { full_name: repository }, run_attempt: 1, ...options.quality });
       if (path.includes("/jobs?")) {
         const jobs = options.jobs ?? JOBS.map(name => ({ name, run_id: 123, status: "completed", conclusion: "success" }));
         return http(200, { total_count: jobs.length, jobs });
@@ -77,7 +80,7 @@ function fixture(options: Options = {}) {
         release = true;
         return options.loseReleaseAck ? { code: 1, stdout: "", stderr: "response lost" } : http(201, { id: 9 });
       }
-      if (path.includes("/releases/tags/")) return release ? http(200, { tag_name: tag, target_commitish: COMMIT, name: `Takosumi ${tag}`, body: options.badReleaseReadback ? "different bytes" : notes, draft: false, prerelease: false, assets: [], id: 9, html_url: `https://github.com/tako0614/takosumi/releases/tag/${tag}` }) : http(404, { message: "Not Found" });
+      if (path.includes("/releases/tags/")) return release ? http(200, { tag_name: tag, target_commitish: COMMIT, name: `Takosumi ${tag}`, body: options.badReleaseReadback ? "different bytes" : notes, draft: false, prerelease: false, assets: [], id: 9, html_url: `https://github.com/${repository}/releases/tag/${tag}` }) : http(404, { message: "Not Found" });
     }
     throw new Error(`unexpected command ${program} ${args.join(" ")}`);
   };
@@ -209,3 +212,18 @@ for (const environment of ["integration", "rehearsal"]) {
     expect(stderr).not.toContain("git failed");
   });
 }
+
+test("uses only the company alias when publishing the same GitHub repository", async () => {
+  const f = fixture({ repository: "takos-inc/takosumi" });
+  expect(await f.invoke()).toBe(0);
+  expect(f.result().repository).toBe("takos-inc/takosumi");
+  expect(f.calls.filter(c => c.program === "gh").every(c =>
+    c.args.some(arg => arg.startsWith("repos/takos-inc/takosumi"))
+  )).toBe(true);
+});
+
+test("the company slug cannot authorize publication from a different repository ID", async () => {
+  const f = fixture({ repository: "takos-inc/takosumi", repositoryId: 123 });
+  expect(await f.invoke()).toBe(1);
+  expect(f.mutations()).toHaveLength(0);
+});
