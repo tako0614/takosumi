@@ -36,7 +36,6 @@ import {
   type IdentityReconciliationEvent, type CommitIdentityReconciliationInput,
   IDENTITY_INVENTORY_LIMIT, identityInventoryMatches, normalizeIdentityInventory, validateIdentityCommit,
 } from "../identity-reconciliation/store.ts";
-import { coerceRunStatus } from "@takosumi/internal/deploy-control-api";
 import {
   type WorkspaceBillingBinding, type WorkspaceBillingBindingIntent,
   workspaceBillingBindingMatches, workspaceBillingIntentMatches,
@@ -115,7 +114,7 @@ import {
   type AppOwnershipTransferRecord,
   type CapsuleOwnershipTransferRow,
 } from "./app_payer_history.ts";
-import { parseWorkspaceMemberRecord } from "./store_row_mappers.ts";
+import { coerceRunRowStatus, parseWorkspaceMemberRecord } from "./store_row_mappers.ts";
 import type { Project } from "takosumi-contract/projects";
 import type { ProviderBindingSet } from "takosumi-contract/connections";
 import type {
@@ -4864,19 +4863,6 @@ export function createCapsuleExecutionAuthorityResolver(
   };
 }
 
-/**
- * Read-coerces a persisted PlanRun / ApplyRun's `status` to the unified
- * {@link RunStatus} (RunStatus unify, S2). A row written before the `blocked` →
- * `failed` collapse stored `status: "blocked"`; this maps it to `failed` on read
- * so old rows read back in the new model. Undefined passes through.
- */
-function coerceRunRowStatus<R extends PlanRun | ApplyRun>(
-  run: R | undefined,
-): R | undefined {
-  if (!run || run.status !== ("blocked" as unknown as R["status"])) return run;
-  return { ...run, status: coerceRunStatus(run.status) } as R;
-}
-
 export class InMemoryOpenTofuControlStore implements OpenTofuControlStore {
   readonly persistence = "ephemeral" as const;
   /**
@@ -5267,7 +5253,7 @@ export class InMemoryOpenTofuControlStore implements OpenTofuControlStore {
     for (const id of new Set(ids)) {
       const run = this.#runs.get(id);
       if (run && isPlanRunRecord(run)) {
-        runs.push(publicStoredRun(coerceRunRowStatus(run)!) as PlanRun);
+        runs.push(publicStoredRun(coerceRunRowStatus(run)!));
       }
     }
     return Promise.resolve(runs);
