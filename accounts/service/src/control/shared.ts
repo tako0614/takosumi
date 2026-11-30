@@ -15,7 +15,6 @@ import type {
   CreateApplyRunRequest,
   CreateConnectionFile,
   CreateConnectionRequest,
-  DeployControlErrorCode,
   ListConnectionsResponse,
   ListRunnerProfilesResponse,
   OpenTofuModuleSource,
@@ -40,13 +39,11 @@ import type {
   PublicCapsuleCompatibilityReportResponse,
 } from "takosumi-contract/capsules";
 import type { ListCredentialRecipesResponse } from "takosumi-contract/credential-recipes";
-import { consoleErrorRedacted } from "../redacted-log.ts";
 import type { RunReadWaiter } from "./run-read-deadline.ts";
 import {
   measureRequestPhaseOperation,
   type RequestPhaseObserver,
 } from "../request-phase-diagnostics.ts";
-import { WorkspaceManagementAdmissionConflictError } from "../../../../core/domains/deploy-control/store.ts";
 import { isMissingOwnershipSchemaError } from "../../../../core/domains/app-ownership/store.ts";
 import {
   bearerWorkspaceAllows,
@@ -115,12 +112,13 @@ import {
   methodNotAllowed,
   readJsonObject,
   readOptionalJsonObject,
-  RequestBodyReadError,
   stringValue,
 } from "../http-helpers.ts";
 import { decodeCursor, pageSorted } from "takosumi-contract/pagination";
 import type { ActivityCursorSealer } from "./activity-cursor.ts";
-import { DEPLOY_CONTROL_ERROR_HTTP_STATUS_BY_CODE } from "@takosumi/internal/deploy-control-api";
+import { controllerErrorCode } from "./error-responses.ts";
+
+export { controlPlaneUnavailable, controllerErrorCode, controllerErrorResponse } from "./error-responses.ts";
 
 /**
  * Per-resource dispatch context: the inputs each `control/<resource>.ts`
@@ -416,76 +414,6 @@ export async function publicApplyActionResponse(
     run: await publicRun(operations, run),
     ...(capsule ? { capsule: publicCapsule(capsule) } : {}),
   };
-}
-
-/**
- * Renders an `OpenTofuControllerError` (carrying a `.code`) to the contract's
- * code->HTTP-status mapping. Bounded body validation keeps its explicit 400/413
- * status; Workspace admission loss is a precondition failure. Other errors
- * collapse to 500.
- */
-export function controllerErrorResponse(error: unknown): Response {
-  if (error instanceof RequestBodyReadError) {
-    return errorJson(error.code, error.message, error.status);
-  }
-  if (error instanceof WorkspaceManagementAdmissionConflictError) {
-    return errorJson(
-      "failed_precondition",
-      "Workspace is not accepting this management operation.",
-      409,
-      undefined,
-      {},
-      { reason: "workspace_management_admission_conflict" },
-    );
-  }
-  const code = controllerErrorCode(error);
-  if (code) {
-    const publicError = publicControllerError(error);
-    return errorJson(
-      code,
-      publicError.message,
-      DEPLOY_CONTROL_ERROR_HTTP_STATUS_BY_CODE[code],
-      undefined,
-      {},
-      publicError.details,
-    );
-  }
-  // A non-controller error is a real defect: the public body stays an opaque
-  // internal_error, but the operator log must carry the (redacted) cause —
-  // otherwise 500s are undiagnosable.
-  consoleErrorRedacted("control.internal_error", error);
-  return errorJson("internal_error", "internal error", 500);
-}
-
-function publicControllerError(error: unknown): {
-  readonly message: string;
-  readonly details?: unknown;
-} {
-  const message = error instanceof Error ? error.message : String(error);
-  const details = isRecord(error) ? error.details : undefined;
-  return {
-    message,
-    ...(details !== undefined ? { details } : {}),
-  };
-}
-
-export function controllerErrorCode(
-  error: unknown,
-): DeployControlErrorCode | undefined {
-  if (typeof error !== "object" || error === null) return undefined;
-  const code = (error as { code?: unknown }).code;
-  return typeof code === "string" &&
-    code in DEPLOY_CONTROL_ERROR_HTTP_STATUS_BY_CODE
-    ? (code as DeployControlErrorCode)
-    : undefined;
-}
-
-export function controlPlaneUnavailable(): Response {
-  return errorJson(
-    "feature_unavailable",
-    "The control plane is temporarily unavailable.",
-    503,
-  );
 }
 
 export function parseControlPageParams(

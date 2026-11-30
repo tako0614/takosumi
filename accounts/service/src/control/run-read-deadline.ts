@@ -1,5 +1,5 @@
 import { withPrivateNoStoreHeaders } from "../http-helpers.ts";
-import { controlPlaneUnavailable } from "./shared.ts";
+import { controlPlaneUnavailable } from "./error-responses.ts";
 
 const RUN_GET_READ_DEADLINE_MS = 5_000;
 
