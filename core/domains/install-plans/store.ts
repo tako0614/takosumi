@@ -12,10 +12,12 @@ import {
   assertWorkspaceFreezeExpectation,
   assertWorkspaceManagementAuthorityInput,
   WorkspaceManagementAdmissionConflictError,
-  type FreezeWorkspaceManagementExpectation,
-  type WorkspaceManagementAdmissionValidator,
-  type WorkspaceManagementAuthority,
-} from "../deploy-control/store.ts";
+} from "../workspaces/management_admission.ts";
+import type {
+  FreezeWorkspaceManagementExpectation,
+  WorkspaceManagementAdmissionValidator,
+  WorkspaceManagementAuthority,
+} from "../workspaces/management_admission.ts";
 
 export const GIT_INSTALL_PLAN_RECONCILE_LEASE_MS = 30_000;
 

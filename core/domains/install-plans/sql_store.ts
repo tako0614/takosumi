@@ -3,8 +3,8 @@ import {
   assertWorkspaceManagementAdmission,
   assertWorkspaceManagementAuthorityInput,
   WorkspaceManagementAdmissionConflictError,
-  type WorkspaceManagementAuthority,
-} from "../deploy-control/store.ts";
+} from "../workspaces/management_admission.ts";
+import type { WorkspaceManagementAuthority } from "../workspaces/management_admission.ts";
 import { pgWorkspaceManagementForTransaction } from "../deploy-control/store_sql.ts";
 import {
   assertCompletionGeneration,
