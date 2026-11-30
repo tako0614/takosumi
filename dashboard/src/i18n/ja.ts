@@ -248,6 +248,8 @@ export const ja = {
   "installStore.planMissing": "変更の確認を開始できたか確認できませんでした。",
   "installStore.listingUnavailable":
     "このアプリをストアから取得できませんでした。",
+  "installStore.listingReadFailed": "ストアの詳細を読み込めませんでした。",
+  "installStore.retryListing": "ストアの詳細を再読み込み",
   // --- install attempt (TASK-0115 Phase 3b) --------------------------------
   "installStore.reviewEdit": "接続・設定を編集",
   "installStore.reviewEditHint": "設定を変えると再確認します。秘密の設定は再入力が必要です。",
