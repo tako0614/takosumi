@@ -1274,11 +1274,13 @@ test("idempotency: dispatching a terminal run no-ops", async () => {
 test("replaying plan creation repairs a lost queued enqueue but not a completed run", async () => {
   const store = new InMemoryOpenTofuControlStore();
   const enqueues: Parameters<EnqueueRun>[0][] = [];
+  const planRunId = "plan_create_replay";
+  const nextId = deterministicIds();
   const controller = new OpenTofuController({
     store,
     artifactReferenceAllocator: new ObjectKeyArtifactReferenceAllocator(),
     now: monotonicNow(2250),
-    newId: deterministicIds(),
+    newId: (prefix) => (prefix === "plan" ? planRunId : nextId(prefix)),
     executionEvidenceAuthority: FIXTURE_EXECUTION_EVIDENCE_AUTHORITY,
     runner: stubRunner(),
     vault: fakeVault({ [CLOUDFLARE]: { CLOUDFLARE_API_TOKEN: SECRET_TOKEN } }),
@@ -1290,15 +1292,16 @@ test("replaying plan creation repairs a lost queued enqueue but not a completed 
   const request = await seedUpdatable(store, {
     capsuleId: "cap_plan_create_replay",
   });
-  const internal = { planRunId: "plan_create_replay" } as const;
 
-  const first = await controller.createPlanRun(request, {}, internal);
+  const first = await controller.createPlanRun(request);
+  expect(first.planRun.id).toBe(planRunId);
   expect(first.planRun.status).toBe("queued");
   expect(enqueues).toHaveLength(1);
 
   // A client retries after losing the first enqueue acknowledgement. The row
   // is still queued, so replay must enqueue it again for recovery.
-  const queuedReplay = await controller.createPlanRun(request, {}, internal);
+  const queuedReplay = await controller.createPlanRun(request);
+  expect(queuedReplay.planRun.id).toBe(planRunId);
   expect(queuedReplay.planRun.status).toBe("queued");
   expect(enqueues).toHaveLength(2);
 
@@ -1312,7 +1315,8 @@ test("replaying plan creation repairs a lost queued enqueue but not a completed 
     finishedAt: 2300,
     updatedAt: 2300,
   });
-  const completedReplay = await controller.createPlanRun(request, {}, internal);
+  const completedReplay = await controller.createPlanRun(request);
+  expect(completedReplay.planRun.id).toBe(planRunId);
   expect(completedReplay.planRun.status).toBe("succeeded");
   expect(enqueues).toHaveLength(2);
 });

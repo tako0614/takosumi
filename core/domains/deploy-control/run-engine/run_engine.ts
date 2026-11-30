@@ -559,11 +559,8 @@ function runtimeInputPlanContext(input: {
 
 export { destroyRuntimeInputNonce } from "../plan_resolution.ts";
 
-/**
- * Plan creation options accepted by RunEngine callers. Capsule flows supply
- * the context internally. The raw `/internal/v1/plan-runs` route leaves it empty.
- */
-export interface PlanRunInternalContext {
+/** Private preparation context assembled by RunEngine for lifecycle flows. */
+interface RunEnginePlanRunInternalContext {
   readonly sourceSyncPlan?: SourceSyncPlanAdmission;
   readonly rollbackInstallConfig?: PlanRun["rollbackInstallConfig"];
   readonly destroyConnectionRecovery?: PlanRun["destroyConnectionRecovery"];
@@ -609,10 +606,6 @@ export interface PlanRunInternalContext {
    * is CLEAN (`succeeded`). See {@link PlanRun.autoApplyRequested}.
    */
   readonly autoApplyRequested?: true;
-}
-
-/** Preparation context assembled by RunEngine for its own lifecycle flows. */
-type RunEnginePlanRunInternalContext = PlanRunInternalContext & {
   readonly legacySourcelessDestroyRecovery?: true;
   readonly appliedDestroyProviderScope?: true;
   readonly destroyReceiptBindingProof?: DestroyReceiptBindingProof;
@@ -624,7 +617,7 @@ type RunEnginePlanRunInternalContext = PlanRunInternalContext & {
    * it is never part of the public PlanRun or request contract.
    */
   readonly expectedWorkspaceManagementAuthority?: WorkspaceManagementAuthority;
-};
+}
 
 /** Destroy-only provider evidence selected before Source and Plan preparation. */
 interface DestroyProviderPlanSelection {
@@ -2570,9 +2563,8 @@ export class RunEngine {
   createPlanRun(
     request: CreatePlanRunRequest,
     context: DeployControlActorContext = {},
-    internal: PlanRunInternalContext = {},
   ): Promise<PlanRunResponse> {
-    return this.#createPlanRun(request, context, internal);
+    return this.#createPlanRun(request, context, {});
   }
 
   async #createPlanRun(
