@@ -27,7 +27,7 @@ import {
   evaluateProviderAllowlist,
   type ProviderAllowlistResult,
 } from "takosumi-policy";
-import type { ProviderInstallationEvidence } from "./mod.ts";
+import type { ProviderInstallationEvidence } from "./audit_events.ts";
 
 type AllowedCredentialRecipe = {
   readonly id: string;
