@@ -1399,6 +1399,7 @@ export const en: Record<keyof typeof ja, string> = {
     "This value cannot be shown again. Save it somewhere secure now.",
   "account.apiKeys.issuanceUnconfirmed":
     "We couldn't confirm whether the key was created. Check Your keys, and revoke any new key whose value you couldn't save before creating a replacement.",
+  "account.apiKeys.refreshList": "Refresh key list",
   "account.apiKeys.copy": "Copy",
   "account.apiKeys.copied": "Copied",
   "account.apiKeys.copyFailed":

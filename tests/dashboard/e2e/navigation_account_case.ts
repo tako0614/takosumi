@@ -784,7 +784,7 @@ export function registerNavigationAccountCases(mode: string): void {
     });
 
     for (const scenario of [
-      "lost response", "stalled response", "truncated receipt", "redirected response", "foreign receipt", "denied",
+      "lost response", "late commit", "stalled response", "truncated receipt", "redirected response", "foreign receipt", "denied",
       "confirmed",
     ] as const) {
       test(`API key issuance handles its one-time receipt (${scenario})`, async ({ page }) => {
@@ -812,14 +812,15 @@ export function registerNavigationAccountCases(mode: string): void {
         await page.route((url) => url.pathname === "/api/v1/account/tokens", (route) => {
           if (route.request().method() === "GET") {
             listReads += 1;
-            const saved = issueRequests > 0 && scenario !== "denied" && scenario !== "foreign receipt";
+            const saved = issueRequests > 0 && scenario !== "denied" && scenario !== "foreign receipt" &&
+              (scenario !== "late commit" || listReads > 2);
             void stalled?.abort("failed").catch(() => undefined);
             return route.fulfill({ json: { tokens: saved ? [key] : [], next_cursor: null } });
           }
           expect(route.request().method()).toBe("POST");
           expect(route.request().postDataJSON()).toMatchObject({ name: key.name, scopes: key.scopes });
           issueRequests += 1;
-          if (scenario === "lost response") return route.abort("failed");
+          if (scenario === "lost response" || scenario === "late commit") return route.abort("failed");
           if (scenario === "stalled response") {
             stalled = route;
             return;
@@ -867,6 +868,11 @@ export function registerNavigationAccountCases(mode: string): void {
             await expect(notice).toBeVisible();
           }
           await expect.poll(() => listReads).toBe(2);
+        }
+        if (scenario === "late commit") {
+          await expect(row).toHaveCount(0);
+          await page.getByRole("button", { name: "キー一覧を更新" }).click();
+          await expect.poll(() => listReads).toBe(3);
         }
         if (scenario !== "denied" && scenario !== "foreign receipt") {
           await expect(row.getByRole("button", { name: "無効にする", exact: true })).toBeEnabled();

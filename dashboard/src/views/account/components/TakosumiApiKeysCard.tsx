@@ -249,7 +249,18 @@ export default function TakosumiApiKeysCard(props: { readonly subject: string })
 
         <Show when={issuanceUnconfirmed()}>
           <Toast tone="neutral" onDismiss={() => setIssuanceUnconfirmed(false)}>
-            {t("account.apiKeys.issuanceUnconfirmed")}
+            <span class="wc-form-actions">
+              <span>{t("account.apiKeys.issuanceUnconfirmed")}</span>
+              <Button
+                variant="secondary"
+                size="sm"
+                type="button"
+                busy={keys.loading}
+                onClick={() => void refetch()}
+              >
+                {t("account.apiKeys.refreshList")}
+              </Button>
+            </span>
           </Toast>
         </Show>
 
