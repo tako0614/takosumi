@@ -91,7 +91,7 @@ import {
   handlePasskeyAuthenticateOptions,
   handlePasskeyRegisterComplete,
   handlePasskeyRegisterOptions,
-} from "./passkey-routes.ts";
+} from "./passkeys/passkey-routes.ts";
 import {
   handleCurrentPersonalAccessTokenAuthority,
   handleCreatePersonalAccessToken,
