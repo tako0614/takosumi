@@ -9783,9 +9783,6 @@ export class RunEngine {
           ...(envDispatch.stateScope
             ? { stateScope: envDispatch.stateScope }
             : {}),
-          ...(envDispatch.stateAdoption
-            ? { stateAdoption: envDispatch.stateAdoption }
-            : {}),
           ...(envDispatch.sourceArchive
             ? { sourceArchive: envDispatch.sourceArchive }
             : {}),
