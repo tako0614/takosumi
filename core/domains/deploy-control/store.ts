@@ -134,8 +134,8 @@ import type {
   SourceSnapshot,
   SourceSyncRun,
 } from "takosumi-contract/sources";
-import type { StoredSource } from "../sources/stored_source.ts";
-export type { StoredSource } from "../sources/stored_source.ts";
+import type { SourceConfigurationWriteInput, SourceConfigurationWriteResult, StoredSource } from "../sources/stored_source.ts";
+export type { SourceConfigurationWriteInput, SourceConfigurationWriteResult, StoredSource } from "../sources/stored_source.ts";
 import type {
   AccountWorkspaceListParams,
   AccountWorkspacePage,
@@ -1611,19 +1611,6 @@ export interface ProjectCreationInput {
 
 export type ProjectCreationResult =
   | { readonly status: "created" | "replayed"; readonly project: Project }
-  | { readonly status: "conflict" };
-
-/** Create-only when expectedSource is absent; otherwise an exact-record configuration CAS. */
-export interface SourceConfigurationWriteInput {
-  /** Internal lane convergence: the owner and applied state must still match. */
-  readonly expectedOwnerCapsule?: Capsule;
-  readonly source: StoredSource;
-  readonly expectedSource?: StoredSource;
-  readonly expectedWorkspaceManagementAuthority?: WorkspaceManagementAuthority;
-}
-
-export type SourceConfigurationWriteResult =
-  | { readonly status: "created" | "updated" | "replayed"; readonly source: StoredSource }
   | { readonly status: "conflict" };
 
 /** Replace only the private webhook verifier under an exact Source and Workspace CAS. */
