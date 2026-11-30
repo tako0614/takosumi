@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { redactString } from "../contract/redaction.ts";
-import { sameGitRemote } from "./lib/platform-release-source.ts";
+import { takosumiGitHubRepository } from "./lib/platform-release-source.ts";
 
-const REPOSITORY = "tako0614/takosumi";
+const REPOSITORY_ID = 1227052872;
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SHA = /^[0-9a-f]{40}$/u;
 const TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
@@ -55,6 +55,7 @@ export async function runOssGitHubRelease(args: readonly string[], runtime: Runt
   const write = runtime.stdout ?? (line => process.stdout.write(`${line}\n`));
   const diagnose = runtime.stderr ?? (line => process.stderr.write(`${line}\n`));
   let signerFingerprint: string | undefined;
+  let repositorySlug: string;
   let stage = "before-mutation";
   let selected: Selection | undefined;
   const checked = async (program: string, argv: readonly string[], input?: string) => {
@@ -71,7 +72,7 @@ export async function runOssGitHubRelease(args: readonly string[], runtime: Runt
   };
   const git = (...argv: string[]) => checked("git", ["--no-replace-objects", ...argv]);
   const api = async (path: string, method = "GET", body?: unknown, absentAllowed = false): Promise<Record<string, unknown> | undefined> => {
-    const result = await run("gh", ["api", "--hostname", "github.com", "--include", "--method", method, "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10", `repos/${REPOSITORY}${path}`, ...(body === undefined ? [] : ["--input", "-"])], body === undefined ? undefined : JSON.stringify(body));
+    const result = await run("gh", ["api", "--hostname", "github.com", "--include", "--method", method, "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10", `repos/${repositorySlug}${path}`, ...(body === undefined ? [] : ["--input", "-"])], body === undefined ? undefined : JSON.stringify(body));
     const boundary = /\r?\n\r?\n/u.exec(result.stdout);
     const headers = boundary ? result.stdout.slice(0, boundary.index) : "";
     const bodyText = boundary ? result.stdout.slice(boundary.index + boundary[0].length) : undefined;
@@ -93,9 +94,11 @@ export async function runOssGitHubRelease(args: readonly string[], runtime: Runt
     const s = selected;
     const origin = (await git("remote", "get-url", "origin")).trim();
     const pushOrigins = (await git("remote", "get-url", "--push", "--all", "origin")).trim().split(/\r?\n/u);
-    if (!sameGitRemote(origin, `https://github.com/${REPOSITORY}`) || pushOrigins.length !== 1 || !sameGitRemote(pushOrigins[0]!, origin)) throw new Error("origin and its sole push destination must be the owning GitHub repository");
+    const sourceRepository = takosumiGitHubRepository(origin);
+    if (sourceRepository === undefined || pushOrigins.length !== 1 || takosumiGitHubRepository(pushOrigins[0]!) !== sourceRepository) throw new Error("origin and its sole push destination must be the owning GitHub repository");
+    repositorySlug = sourceRepository;
     const repository = await api("");
-    if (repository?.full_name !== REPOSITORY || !record(repository.permissions) || repository.permissions.push !== true) throw new Error("authenticated owning repository write access is required; absence must not be inferred from inaccessible releases");
+    if (repository?.id !== REPOSITORY_ID || repository.full_name !== repositorySlug || !record(repository.permissions) || repository.permissions.push !== true) throw new Error("authenticated owning repository write access is required; absence must not be inferred from inaccessible releases");
     const assertSource = async () => {
       if ((await git("status", "--porcelain=v1", "--untracked-files=all")).trim()) throw new Error("release worktree must be clean");
       if ((await git("rev-parse", "HEAD")).trim() !== s.commit) throw new Error("HEAD differs from exact selected commit");
@@ -110,7 +113,7 @@ export async function runOssGitHubRelease(args: readonly string[], runtime: Runt
     const notes = await git("show", `${s.commit}:${notesPath}`);
     if (!notes.startsWith(`# Takosumi ${s.tag}\n`) || Buffer.byteLength(notes) > 256 * 1024 || /\u0000/u.test(notes)) throw new Error("public release notes are missing, mismatched, or oversized");
     const quality = await api(`/actions/runs/${s.ciRun}`);
-    if (quality?.head_sha !== s.commit || quality.head_branch !== "main" || quality.event !== "push" || quality.path !== ".github/workflows/quality.yml" || quality.status !== "completed" || quality.conclusion !== "success" || !record(quality.repository) || quality.repository.full_name !== REPOSITORY || !record(quality.head_repository) || quality.head_repository.full_name !== REPOSITORY || !Number.isSafeInteger(quality.run_attempt) || Number(quality.run_attempt) < 1) throw new Error("existing quality run must be successful exact-commit main push from the owning workflow/repository");
+    if (quality?.head_sha !== s.commit || quality.head_branch !== "main" || quality.event !== "push" || quality.path !== ".github/workflows/quality.yml" || quality.status !== "completed" || quality.conclusion !== "success" || !record(quality.repository) || quality.repository.full_name !== repositorySlug || !record(quality.head_repository) || quality.head_repository.full_name !== repositorySlug || !Number.isSafeInteger(quality.run_attempt) || Number(quality.run_attempt) < 1) throw new Error("existing quality run must be successful exact-commit main push from the owning workflow/repository");
     const jobs = await api(`/actions/runs/${s.ciRun}/jobs?filter=latest&per_page=100`);
     if (!Array.isArray(jobs?.jobs) || jobs.total_count !== QUALITY_JOBS.length || jobs.jobs.length !== QUALITY_JOBS.length || jobs.jobs.some(j => !record(j) || j.run_id !== Number(s.ciRun) || j.status !== "completed" || j.conclusion !== "success") || JSON.stringify(jobs.jobs.map(j => (j as Record<string, unknown>).name).sort()) !== JSON.stringify(QUALITY_JOBS)) throw new Error("existing quality run must cover every complete owner gate job without skips");
     const assertTagHeader = async (ref: string) => {
@@ -140,12 +143,12 @@ export async function runOssGitHubRelease(args: readonly string[], runtime: Runt
       if (!release) return { status: "tag-only", tagObject: oid, ...(signerFingerprint ? { signerFingerprint } : {}) };
       // GitHub ignores target_commitish when the tag exists. The verified
       // signed tag header and peeled commit above are the source authority.
-      if (release.tag_name !== s.tag || release.name !== `Takosumi ${s.tag}` || release.draft !== false || release.prerelease !== false || release.body !== notes || !Array.isArray(release.assets) || release.assets.length !== 0 || !Number.isSafeInteger(release.id) || Number(release.id) < 1 || release.html_url !== `https://github.com/${REPOSITORY}/releases/tag/${s.tag}`) throw new Error("GitHub Release source/tag/notes/assets identity mismatch");
+      if (release.tag_name !== s.tag || release.name !== `Takosumi ${s.tag}` || release.draft !== false || release.prerelease !== false || release.body !== notes || !Array.isArray(release.assets) || release.assets.length !== 0 || !Number.isSafeInteger(release.id) || Number(release.id) < 1 || release.html_url !== `https://github.com/${repositorySlug}/releases/tag/${s.tag}`) throw new Error("GitHub Release source/tag/notes/assets identity mismatch");
       return { status: "published", tagObject: oid, releaseId: release.id, url: release.html_url, ...(signerFingerprint ? { signerFingerprint } : {}) };
     };
     if (s.mode === "verify") {
       const observed = await verifyPublished();
-      write(JSON.stringify({ kind: "takosumi.oss-github-release@v1", environment: s.environment, repository: REPOSITORY, commit: s.commit, tag: s.tag, notesPath, notesDigest: digest(notes), ciRun: s.ciRun, ...observed }));
+      write(JSON.stringify({ kind: "takosumi.oss-github-release@v1", environment: s.environment, repository: repositorySlug, commit: s.commit, tag: s.tag, notesPath, notesDigest: digest(notes), ciRun: s.ciRun, ...observed }));
       return observed.status === "published" ? 0 : 1;
     }
     const local = await run("git", ["--no-replace-objects", "show-ref", "--verify", "--quiet", `refs/tags/${s.tag}`]);
@@ -170,7 +173,7 @@ export async function runOssGitHubRelease(args: readonly string[], runtime: Runt
     stage = "release-readback";
     const published = await verifyPublished(tagObject, false);
     if (published.status !== "published") throw new Error("publication readback is incomplete");
-    write(JSON.stringify({ kind: "takosumi.oss-github-release@v1", environment: s.environment, repository: REPOSITORY, commit: s.commit, tag: s.tag, notesPath, notesDigest: digest(notes), ciRun: s.ciRun, ...published }));
+    write(JSON.stringify({ kind: "takosumi.oss-github-release@v1", environment: s.environment, repository: repositorySlug, commit: s.commit, tag: s.tag, notesPath, notesDigest: digest(notes), ciRun: s.ciRun, ...published }));
     return 0;
   } catch (error) {
     const message = redactString(error instanceof Error ? error.message : String(error));

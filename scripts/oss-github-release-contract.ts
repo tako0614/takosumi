@@ -1,7 +1,7 @@
 /** Declaration only: contract discovery never loads publication capabilities. */
 export const OSS_GITHUB_RELEASE_CONTRACT_SURFACE = {
   surface: "takosumi-oss-github-release",
-  target: "github-release:tako0614/takosumi",
+  target: "github-release:takos-inc/takosumi",
   triggers: ["published-identity"],
   covers: ["scripts/oss-github-release.ts", "package.json", "CHANGELOG.md", "docs/releases"],
   requiresTools: ["bun", "git", "gh"],
