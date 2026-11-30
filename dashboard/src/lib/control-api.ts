@@ -3459,7 +3459,7 @@ export function openRunStream(
 async function postRunDecision(
   id: string,
   action: "approve" | "cancel",
-  scope: Pick<RequestOpts, "isCurrent">,
+  { beforeDispatch, ...scope }: Pick<RequestOpts, "isCurrent" | "beforeDispatch">,
   matches: (observed: Run | undefined) => observed is Run,
   body?: { readonly reason?: string },
 ): Promise<Run> {
@@ -3473,7 +3473,10 @@ async function postRunDecision(
         ...requestScope,
         method: "POST",
         body,
-        beforeDispatch: () => { dispatched = true; },
+        beforeDispatch: () => {
+          beforeDispatch?.();
+          dispatched = true;
+        },
         onResponseStatus: (status) => { responseStatus = status; },
       },
     ));
@@ -3497,16 +3500,18 @@ async function postRunDecision(
 
 export async function approveRun(
   plan: Run,
-  input: { readonly reason?: string; readonly isCurrent?: () => boolean } = {},
+  { reason, isCurrent, beforeDispatch }: Pick<RequestOpts, "isCurrent" | "beforeDispatch"> & {
+    readonly reason?: string;
+  } = {},
 ): Promise<Run> {
-  return await postRunDecision(plan.id, "approve", { isCurrent: input.isCurrent },
+  return await postRunDecision(plan.id, "approve", { isCurrent, beforeDispatch },
     (observed): observed is Run =>
       observed?.id === plan.id && observed.type === plan.type &&
       observed.workspaceId === plan.workspaceId && observed.capsuleId === plan.capsuleId &&
       observed.planDigest === plan.planDigest &&
       observed.baseStateGeneration === plan.baseStateGeneration &&
       observed.status === "succeeded",
-    input.reason ? { reason: input.reason } : {},
+    reason ? { reason } : {},
   );
 }
 
@@ -3604,7 +3609,7 @@ export async function createApplyRun(
 /** Cancel a queued or waiting-for-approval Run and verify its settled state. */
 export async function cancelRun(
   run: Run,
-  scope: Pick<RequestOpts, "isCurrent"> = {},
+  scope: Pick<RequestOpts, "isCurrent" | "beforeDispatch"> = {},
 ): Promise<Run> {
   return await postRunDecision(run.id, "cancel", scope, (observed): observed is Run =>
     observed?.id === run.id && observed.type === run.type &&

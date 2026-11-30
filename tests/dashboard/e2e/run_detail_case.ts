@@ -21,28 +21,48 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
   test.describe("App-owned Run details", () => {
     test.skip(mode !== "portable", "isolated app Run fixture only");
 
-    const pendingHomeCases = {
-      retry: "a Run retry does not submit a Plan while primary Home navigation is pending",
-      apply: "a Run apply does not send a write while primary Home navigation is pending",
-      acceptedApply: "an accepted Apply does not override pending Home navigation",
-    } as const;
-    for (const [scenario, title] of Object.entries(pendingHomeCases)) {
-      test(title, async ({ page }) => {
-        const retry = scenario === "retry";
-        const holdApplyResponse = scenario === "acceptedApply";
+    const pendingHomeCases = [
+      {
+        operation: "retry", status: "failed", button: "Review changes again", pendingButton: "Review changes again",
+        title: "a Run retry does not submit a Plan while primary Home navigation is pending",
+      },
+      {
+        operation: "apply", status: "succeeded", button: "Allow and apply", pendingButton: "Applying…",
+        title: "a Run apply does not send a write while primary Home navigation is pending",
+      },
+      {
+        operation: "apply", status: "succeeded", button: "Allow and apply", pendingButton: "Applying…", sent: true,
+        title: "an accepted Apply does not override pending Home navigation",
+      },
+      {
+        operation: "approve", status: "waiting_approval", button: "Approve this change", pendingButton: "Approving…",
+        title: "a Run approval does not send a write while primary Home navigation is pending",
+      },
+      {
+        operation: "cancel", status: "queued", button: "Cancel this run", pendingButton: "Cancel this run",
+        title: "a Run cancellation does not send a write while primary Home navigation is pending",
+      },
+    ] as const;
+    for (const scenario of pendingHomeCases) {
+      test(scenario.title, async ({ page }) => {
+        const retry = scenario.operation === "retry";
+        const holdApplyResponse = "sent" in scenario;
+        const approve = scenario.operation === "approve";
+        const cancel = scenario.operation === "cancel";
         await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
         const runId = "plan_pending_home_action";
         const capsuleId = "cap_pending_home_retry";
         const workspaceId = "ws_alpha";
         const reportId = "compat_pending_home_retry";
         const capsulePath = `/api/v1/capsules/${capsuleId}`;
-        const writePath = retry ? `${capsulePath}/plan` : `/api/v1/runs/${runId}/apply`;
+        const runPath = `/api/v1/runs/${runId}`;
+        const writePath = retry ? `${capsulePath}/plan` : `${runPath}/${scenario.operation}`;
         const health = "/auth/oidc/session";
         const now = "2026-11-29T00:00:00Z";
         const capability = { extensions: [TAKOSUMI_SHARED_DASHBOARD_SESSION_CAPABILITY] };
         const session = { subject: "portable-e2e" };
         const run = {
-          id: runId, capsuleId, workspaceId, type: "plan", status: retry ? "failed" : "succeeded", baseStateGeneration: 0,
+          id: runId, capsuleId, workspaceId, type: "plan", status: scenario.status, baseStateGeneration: 0,
           sourceSnapshotId: "snap_pending_home_retry", compatibilityReportId: reportId,
           createdBy: session.subject, createdAt: now,
           ...(retry ? { errorCode: "plan_failed" } : {
@@ -52,7 +72,8 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         };
         const replacement = retry
           ? { ...run, id: "plan_new_review", status: "queued" }
-          : { ...run, id: "apply_pending_home_action", type: "apply", status: "queued", planRunId: runId };
+          : approve || cancel ? { ...run, status: approve ? "succeeded" : "cancelled" }
+            : { ...run, id: "apply_pending_home_action", type: "apply", status: "queued", planRunId: runId };
         const writePreflight = Promise.withResolvers<void>();
         const releaseWritePreflight = Promise.withResolvers<void>();
         const homeChunk = Promise.withResolvers<void>();
@@ -95,7 +116,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
             if (request.method() === "POST" && path === writePath) {
               writeDispatched.resolve("sent");
               if (holdApplyResponse) await releaseApplyResponse.promise;
-              return route.fulfill({ status: 201, json: { run: replacement } });
+              return route.fulfill({ status: approve || cancel ? 200 : 201, json: { run: replacement } });
             }
             return route.fulfill({ status: 405, json: { error: "method_not_allowed" } });
           }
@@ -107,7 +128,8 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           });
           if (path === "/api/v1/apps") return route.fulfill({ headers, json: { apps: [] } });
           if (path === "/api/v1/ownership-transfers") return route.fulfill({ headers, json: { ownershipTransfers: [] } });
-          if (path === `/api/v1/runs/${runId}`) return route.fulfill({ headers, json: { run } });
+          if (path === runPath) return route.fulfill({ headers, json: { run } });
+          if (path === `${runPath}/stream`) return route.fulfill({ contentType: "text/event-stream", body: "" });
           if (path === `/api/v1/runs/${runId}/logs`) {
             return route.fulfill({ headers, json: { diagnostics: [], auditEvents: [] } });
           }
@@ -127,12 +149,20 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
         });
         try {
           await page.goto(`/runs/${runId}`);
-          const button = page.getByRole("button", { name: retry ? "Review changes again" : "Allow and apply", exact: true });
-          const pendingButton = retry ? button : page.getByRole("button", { name: "Applying…", exact: true });
+          const button = page.getByRole("button", { name: scenario.button, exact: true });
+          const pendingButton = page.getByRole("button", { name: scenario.pendingButton, exact: true });
           await expect(button).toBeEnabled();
           await page.evaluate(() => { document.documentElement.dataset.runFixture = "original"; });
-          actionClicked = true;
-          await button.click();
+          if (cancel) {
+            await button.click();
+            const confirmation = page.getByRole("dialog").getByRole("button", { name: "Cancel run", exact: true });
+            await expect(confirmation).toBeEnabled();
+            actionClicked = true;
+            await confirmation.click();
+          } else {
+            actionClicked = true;
+            await button.click();
+          }
           await (holdApplyResponse ? writeDispatched.promise : writePreflight.promise);
           await expect(pendingButton).toBeDisabled();
 
