@@ -371,9 +371,10 @@ test("[memory] Review again after an initial persisted Apply failure reviews the
       expect(response.status).toBe(200);
       return (await response.json()).stateVersion;
     },
-    planRollback: async (stateVersionId) => {
+    planRollback: async (stateVersionId, _isCurrent, _currentStateVersionId, requireCurrentState) => {
       calls.push(`rollback ${stateVersionId}`);
-      const response = await fixture.route("POST", `/api/v1/state-versions/${stateVersionId}/rollback-plan`);
+      expect(requireCurrentState).toBe(true);
+      const response = await fixture.route("POST", `/api/v1/state-versions/${stateVersionId}/rollback-plan-if-current`);
       expect(response.status).toBe(201);
       return await response.json();
     },
@@ -457,6 +458,73 @@ test("[memory] Review again after an initial persisted Apply failure reviews the
 });
 
 for (const kind of BACKENDS) {
+  test(`[${kind}] retrying a partial initial Apply cannot save a Plan after its state is replaced`, async () => {
+    const fixture = await ownedAppFixture(kind, PINNED, { initialApplyFails: true });
+    const capsule = (await fixture.deployStore.getCapsule(fixture.capsuleId))!;
+    const partialId = capsule.currentStateVersionId!;
+    const path = `/api/v1/state-versions/${partialId}/rollback-plan-if-current`;
+    const rollbackPath = `/api/v1/state-versions/${partialId}/rollback-plan`;
+    expect(capsule).toMatchObject({ status: "error", currentStateGeneration: 1 });
+
+    const accepted = await fixture.route("POST", path, undefined, "repair-partial");
+    expect(accepted.status).toBe(201);
+    const repairPlanId = (await accepted.json()).run.id;
+    expect(await fixture.deployStore.getPlanRun(repairPlanId)).toMatchObject({
+      origin: { kind: "rollback", stateVersionId: partialId },
+      capsuleCurrentStateVersionId: partialId,
+      baseStateGeneration: 1,
+    });
+    expect(fixture.applyJobs).toHaveLength(1);
+
+    fixture.setApplyFails(false);
+    const prepare = fixture.deployStore.preparePlanRun.bind(fixture.deployStore);
+    let racedPlanId: string | undefined;
+    fixture.deployStore.preparePlanRun = async (input) => {
+      racedPlanId = input.run.id;
+      expect((await fixture.applyPlanRun(repairPlanId)).run.status).toBe("succeeded");
+      return await prepare(input);
+    };
+    try {
+      const refused = await fixture.route("POST", path, undefined, "raced-retry");
+      expect(refused.status).toBe(409);
+      expect((await refused.json()).error).toMatchObject({
+        code: "failed_precondition",
+        details: { reason: "capsule_configuration_identity_conflict" },
+      });
+    } finally {
+      fixture.deployStore.preparePlanRun = prepare;
+    }
+    expect(racedPlanId).toBeString();
+    expect(await fixture.deployStore.getPlanRun(racedPlanId!) ?? null).toBeNull();
+    expect(await fixture.deployStore.getPlanRunInputs(racedPlanId!) ?? null).toBeNull();
+    const current = (await fixture.deployStore.getCapsule(fixture.capsuleId))!;
+    expect(current.currentStateGeneration).toBe(2);
+    expect(current.currentStateVersionId).not.toBe(partialId);
+
+    const stale = await fixture.route("POST", path, undefined, "stale-retry");
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).error).toMatchObject({
+      code: "failed_precondition",
+      details: { reason: "state_generation_mismatch" },
+    });
+    const replay = await fixture.route("POST", path, undefined, "repair-partial");
+    expect(replay.status).toBe(201);
+    expect((await replay.json()).run.id).toBe(repairPlanId);
+    expect(fixture.planJobs).toHaveLength(2);
+    expect(fixture.applyJobs).toHaveLength(2);
+
+    const explicit = await fixture.route("POST", rollbackPath, undefined, "repair-partial");
+    expect(explicit.status).toBe(201);
+    const explicitRunId = (await explicit.json()).run.id;
+    expect(explicitRunId).not.toBe(repairPlanId);
+    expect(await fixture.deployStore.getPlanRun(explicitRunId)).toMatchObject({
+      origin: { kind: "rollback", stateVersionId: partialId },
+      capsuleCurrentStateVersionId: current.currentStateVersionId,
+    });
+    expect(fixture.planJobs).toHaveLength(3);
+    expect(fixture.applyJobs).toHaveLength(2);
+  });
+
   test(`[${kind}] a first-install retry cannot publish a Plan after another Apply commits`, async () => {
     const fixture = await ownedAppFixture(kind, PINNED, { deferInitialApply: true });
     const path = `/api/v1/capsules/${fixture.capsuleId}/plan`;

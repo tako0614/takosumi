@@ -506,6 +506,12 @@ export const PUBLIC_SESSION_CONTROL_ENDPOINTS: readonly PublicSessionControlEndp
       auth: "account-session",
     },
     {
+      method: "POST",
+      path: "/api/v1/state-versions/{stateVersionId}/rollback-plan-if-current",
+      summary: "Create a recovery plan only while the StateVersion is current",
+      auth: "account-session",
+    },
+    {
       method: "GET",
       path: "/api/v1/runs/{runId}",
       summary: "Read a Run",

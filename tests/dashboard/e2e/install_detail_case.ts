@@ -206,7 +206,7 @@ async function detailFixture(
       if (cancellationAnswerLost) return route.fulfill({ status: 503, json: { error: "fixture_answer_lost" } });
       return route.fulfill({ json: { capsule: capsule() } });
     }
-    if (path === "/api/v1/state-versions/sv_inline/rollback-plan" && request.method() === "POST") { retryCount += 1; return route.fulfill({ status: 201, json: { run: plan() } }); }
+    if (path === "/api/v1/state-versions/sv_inline/rollback-plan-if-current" && request.method() === "POST") { retryCount += 1; return route.fulfill({ status: 201, json: { run: plan() } }); }
     if (path === "/api/v1/state-versions/sv_inline" && request.method() === "GET") return route.fulfill({
       json: { stateVersion: {
         id: "sv_inline", capsuleId: capId, workspaceId: "ws_alpha", environment: "production",
@@ -2643,26 +2643,34 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       await expect(issue).toHaveCount(0);
       expect(f.mutations).toEqual(mutations);
     });
-    for (const scenario of ["partial", "initial", "superseded"] as const) {
+    for (const scenario of ["partial", "initial", "superseded", "concurrent"] as const) {
     test({
       partial: "inline retry reviews the partial state retained by its failed Apply",
       initial: "inline retry sends the reviewed report and initial-state condition",
       superseded: "inline retry refuses a failed Apply after another Apply installs the app",
+      concurrent: "inline retry stays on the failed Apply when the server rejects changed partial state",
     }[scenario], async ({ page }) => {
       const f = await detailFixture(page, base);
       const planPath = `/api/v1/capsules/${capId}/plan`;
-      const rollbackPath = "/api/v1/state-versions/sv_inline/rollback-plan";
+      const rollbackPath = "/api/v1/state-versions/sv_inline/rollback-plan-if-current";
+      const historicalRollbackPath = "/api/v1/state-versions/sv_inline/rollback-plan";
       const retryRequests: { path: string; body: unknown; idempotencyKey?: string }[] = [];
       page.on("request", (request) => {
         const path = new URL(request.url()).pathname;
-        if (request.method() !== "POST" || (path !== planPath && path !== rollbackPath)) return;
+        if (request.method() !== "POST" || ![planPath, rollbackPath, historicalRollbackPath].includes(path)) return;
         retryRequests.push({ path, body: request.postDataJSON(), idempotencyKey: request.headers()["idempotency-key"] });
       });
+      if (scenario === "concurrent") {
+        await page.route(`**${rollbackPath}`, (route) => route.fulfill({
+          status: 409,
+          json: { error: { code: "failed_precondition", message: "Changed inputs", details: { reason: "capsule_configuration_identity_conflict" } } },
+        }));
+      }
       await page.goto(sourceUrl); await openInstallSheet(page);
       await waitForPlan(page);
       await page.getByRole("button", { name: "Install", exact: true }).click();
       await expect.poll(() => f.mutations.filter((m) => m === applyMutation).length).toBe(1);
-      f.fail(scenario === "partial");
+      f.fail(scenario === "partial" || scenario === "concurrent");
       f.failRetry(true);
       const review = planReview(page);
       await expect(review.getByRole("button", { name: "Retry installation", exact: true })).toBeVisible({ timeout: 15_000 });
@@ -2675,6 +2683,13 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
         await expect(details).toHaveAttribute("href", `/runs/${applyId}`);
         expect(f.mutations).toEqual(beforeRetry);
         expect(retryRequests).toEqual([]);
+        return;
+      }
+      if (scenario === "concurrent") {
+        await expect(review.getByRole("alert").filter({ hasText: "The check result is out of date" })).toBeVisible();
+        await expect(details).toHaveAttribute("href", `/runs/${applyId}`);
+        expect(retryRequests.map(({ path }) => path)).toEqual([rollbackPath]);
+        expect(f.mutations).toEqual(beforeRetry);
         return;
       }
       await expect(details).toHaveAttribute("href", "/runs/run_retry_fixture_1");
@@ -2693,7 +2708,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       ? "a late install retry 401 cannot redirect a replacement app page"
       : "a current install retry 401 preserves its review as the sign-in destination", async ({ page }) => {
       const f = await detailFixture(page, base);
-      const planPath = "/api/v1/state-versions/sv_inline/rollback-plan";
+      const planPath = "/api/v1/state-versions/sv_inline/rollback-plan-if-current";
       await page.addInitScript((path) => {
         const fetch = window.fetch.bind(window);
         window.fetch = async (...args) => {

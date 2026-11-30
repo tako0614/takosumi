@@ -891,6 +891,10 @@ export interface TakosumiOperations {
     stateVersionId: string,
     options?: { readonly actor?: string; readonly idempotencyKey?: string },
   ): Promise<PlanRunResponse>;
+  createCurrentStateVersionRollbackPlan(
+    stateVersionId: string,
+    options?: { readonly actor?: string; readonly idempotencyKey?: string },
+  ): Promise<PlanRunResponse>;
   /** Unified Run facade (§6.8): read / approve / cancel by run id. */
   getRun(id: string): Promise<Run>;
   /** Lists a Workspace's unified Runs newest first (spec §19 / §30). */
@@ -2013,6 +2017,8 @@ export async function createTakosumiService(
     getOutput: (id) => opentofuController.getOutput(id),
     createStateVersionRollbackPlan: (stateVersionId, options) =>
       opentofuController.createStateVersionRollbackPlan(stateVersionId, options),
+    createCurrentStateVersionRollbackPlan: (stateVersionId, options) =>
+      opentofuController.createStateVersionRollbackPlan(stateVersionId, { ...options, requireCurrentState: true }),
     getRun: (id) => opentofuController.getRun(id),
     listRuns: (workspaceId, options) =>
       opentofuController.listRuns(workspaceId, options),

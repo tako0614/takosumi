@@ -1707,6 +1707,19 @@ test("drift and rollback Plans use the authenticated actor rather than request i
   }
 });
 
+test("current state recovery refuses a legacy facade that only creates ordinary rollback Plans", async () => {
+  let ordinaryRollbacks = 0;
+  const operations = {
+    ...workspaceAuthorizationOperations(),
+    getStateVersion: async () => ({ stateVersion: { id: "state_actor", workspaceId: workspace.id } }),
+    createStateVersionRollbackPlan: async () => { ordinaryRollbacks += 1; throw new Error("ordinary rollback reached"); },
+  } as unknown as ControlPlaneOperations;
+  const request = new Request("https://app.example.test/api/v1/state-versions/state_actor/rollback-plan-if-current", { method: "POST" });
+  const response = await handleStateVersions(context(operations, request), ["state-versions", "state_actor", "rollback-plan-if-current"], "POST");
+  expect(response?.status).toBe(501);
+  expect(ordinaryRollbacks).toBe(0);
+});
+
 function workspaceCreateFixture() {
   const createCalls: Parameters<
     ControlPlaneOperations["workspaces"]["createWorkspace"]

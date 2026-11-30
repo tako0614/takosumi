@@ -3730,12 +3730,17 @@ export async function getCurrentResourceInventory(
  */
 export async function createStateVersionRollbackPlan(
   stateVersionId: string,
-  options: { readonly idempotencyKey?: string; readonly isCurrent?: () => boolean } = {},
+  options: {
+    readonly idempotencyKey?: string;
+    readonly requireCurrentState?: true;
+    readonly isCurrent?: () => boolean;
+  } = {},
 ): Promise<unknown> {
+  const action = options.requireCurrentState ? "rollback-plan-if-current" : "rollback-plan";
   let responseStatus: number | undefined;
   try {
     const result = await withControlDeadline("Rollback Plan", { isCurrent: options.isCurrent }, (scope) =>
-      controlFetch<unknown>(`${BASE}/state-versions/${encodeURIComponent(stateVersionId)}/rollback-plan`, {
+      controlFetch<unknown>(`${BASE}/state-versions/${encodeURIComponent(stateVersionId)}/${action}`, {
         ...scope,
         method: "POST",
         onResponseStatus: (status) => { responseStatus = status; },
