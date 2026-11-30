@@ -233,6 +233,8 @@ export const ja = {
     "ポリシーまたは変更内容の詳細を確認してください。",
   "installStore.readinessFailed":
     "アプリの起動準備を確認できませんでした。技術的な詳細を確認してください。",
+  "installStore.readinessPaused": "変更を適用しました。アプリの起動準備はまだ確認できていません。",
+  "installStore.checkReadinessAgain": "もう一度確認",
   "installStore.activationFailed":
     "アプリの起動準備に失敗しました。技術的な詳細を確認してください。",
   "installStore.finalizing": "起動を準備中…",

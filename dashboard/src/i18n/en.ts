@@ -223,6 +223,8 @@ export const en: Record<keyof typeof ja, string> = {
   "installStore.planBlockedHint": "Check the policy or the change details.",
   "installStore.readinessFailed":
     "The app's readiness could not be checked. Open the technical details for more information.",
+  "installStore.readinessPaused": "The change was applied. App readiness hasn't been confirmed yet.",
+  "installStore.checkReadinessAgain": "Check again",
   "installStore.activationFailed":
     "Activating the app failed. Open the technical details for more information.",
   "installStore.finalizing": "Preparing to open…",
