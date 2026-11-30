@@ -36,9 +36,9 @@ export const FEATURED_APPS: readonly FeaturedApp[] = [
     category: "Social",
     summary: "自分の場所からつながる、連合 SNS。",
     use: "投稿や会話を、自分のコミュニティで楽しむ。",
-    prerequisite: "対応する接続、ドメインなどの設定が必要です。",
+    prerequisite: "v2.5.2 の導入には Takoform Host API v1 と Provider 4.1.0 が必要です。",
     site: "https://yurucommu.com/",
-    install: installLink("https://github.com/tako0614/yurucommu.git", "a17e4f883cb9ba79e6d0650b497d8d97453c698f", "deploy/takoform", "Yurucommu"),
+    install: installLink("https://github.com/tako0614/yurucommu.git", "999d8f093838d00b1e5c71b250a18e3ecafa7126", "deploy/takoform", "Yurucommu"),
   },
   {
     id: "office",
