@@ -8,7 +8,7 @@ import {
   OpenTofuControllerError,
   workspaceManagementAdmissionConflictError,
 } from "./errors.ts";
-import { evaluateCompatibilityReportAgainstPolicy } from "./provider_policy.ts";
+import { assertCompatibilityReportRunnable } from "./provider_policy.ts";
 import {
   capsuleLifecycleExpected,
   type OpenTofuControlStore,
@@ -40,13 +40,6 @@ export class CapsulePlanCompatibility {
     this.#now = dependencies.now;
   }
 
-  assertCompatibilityReportRunnable(
-    report: CapsuleCompatibilityReport,
-    policy?: PolicyConfig,
-  ): void {
-    this.#assertCompatibilityReportRunnable(report, policy);
-  }
-
   async ensureCapsuleCompatibilityReport(
     capsule: Capsule,
     source: Source,
@@ -71,7 +64,7 @@ export class CapsulePlanCompatibility {
         modulePath,
       )
     ) {
-      this.#assertCompatibilityReportRunnable(existing, policy);
+      assertCompatibilityReportRunnable(existing, policy);
       return existing;
     }
     const preflight =
@@ -96,7 +89,7 @@ export class CapsulePlanCompatibility {
         modulePath,
       )
     ) {
-      this.#assertCompatibilityReportRunnable(preflight, policy);
+      assertCompatibilityReportRunnable(preflight, policy);
       await this.#recordCapsuleCompatibility(
         capsule, preflight, executionAuthorityEpoch, managementAuthority,
       );
@@ -123,7 +116,7 @@ export class CapsulePlanCompatibility {
       },
       { kind: "captured", authority: managementAuthority },
     );
-    this.#assertCompatibilityReportRunnable(report, policy);
+    assertCompatibilityReportRunnable(report, policy);
     await this.#recordCapsuleCompatibility(
       capsule, report, executionAuthorityEpoch, managementAuthority,
     );
@@ -155,7 +148,7 @@ export class CapsulePlanCompatibility {
       modulePath,
     );
     const policy = await this.#policyForCapsule(capsule);
-    this.#assertCompatibilityReportRunnable(report, policy);
+    assertCompatibilityReportRunnable(report, policy);
     if (capsule.compatibilityReportId !== report.id) {
       await this.#recordCapsuleCompatibility(
         capsule, report, executionAuthorityEpoch, managementAuthority,
@@ -275,22 +268,6 @@ export class CapsulePlanCompatibility {
         { reason: "compatibility_report_module_path_mismatch" },
       );
     }
-  }
-
-  #assertCompatibilityReportRunnable(
-    report: CapsuleCompatibilityReport,
-    policy?: PolicyConfig,
-  ): void {
-    const evaluation = evaluateCompatibilityReportAgainstPolicy(report, policy);
-    if (evaluation.runnable) {
-      return;
-    }
-    throw new OpenTofuControllerError(
-      "failed_precondition",
-      evaluation.reasons[0] ??
-        `compatibility_report_not_runnable: report ${report.id} is ${report.level}`,
-      { reason: "compatibility_report_not_runnable" },
-    );
   }
 
 }

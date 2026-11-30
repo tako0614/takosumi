@@ -31,7 +31,7 @@ for (const version of [75, 76, 77, "postgres"] as const) {
         policyDecisionDigest: digest, auditEvents: [], createdAt: 1, updatedAt: 1,
       };
       const verification = new RunVerificationService({ store, artifactReferenceAllocator: new ObjectKeyArtifactReferenceAllocator(),
-        policyForPlanRun: async () => undefined, assertCompatibilityReportRunnable() {} });
+        policyForPlanRun: async () => undefined });
       const dispatch = await verification.executionDispatch(plan, 1);
       expect(dispatch.stateScope?.stateRef).toBe(`${root}/environments/${capsule.environment}/state-versions/00000001.tfstate.enc`);
     } finally { await pg?.close(); }
