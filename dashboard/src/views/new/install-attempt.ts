@@ -71,10 +71,16 @@ export function withInstallAttempt(
   return query ? `?${query}` : "";
 }
 
+export function hasGitInstallEntry(params: URLSearchParams): boolean {
+  const entries = params.getAll("entry");
+  return entries.length === 1 && entries[0] === "git";
+}
+
 /** The query without the locators, as the Git-link parser expects it. */
 export function withoutInstallContext(search: string): string {
   const params = new URLSearchParams(search);
   for (const key of CONTEXT_PARAMS) params.delete(key);
+  if (hasGitInstallEntry(params)) params.delete("entry");
   const query = params.toString();
   return query ? `?${query}` : "";
 }
