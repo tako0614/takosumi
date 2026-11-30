@@ -1,4 +1,4 @@
-import type { CloudflareWorkerEnv as Env } from "../handler.ts";
+import type { CloudflareWorkerEnv as Env } from "../bindings.ts";
 
 const MAX_JOINED_LEASE_REFERENCES = 64;
 
