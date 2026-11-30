@@ -332,7 +332,7 @@ export default function ConnectionCreateForm(props: ConnectionCreateFormProps) {
     }
     const connection = await createConnection({
       ...(workspaceId() ? { workspaceId: workspaceId() } : {}),
-      provider: option.providerSource,
+      provider: restrictedProviderSource() ?? option.providerSource,
       credentialRecipe: option.credentialRecipe,
       displayName: displayName().trim() || option.label,
       values: Object.fromEntries(submitted.env),

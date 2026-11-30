@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import type { Capsule } from "takosumi-contract";
+import { canonicalProviderSource } from "../../../contract/provider-env-rules.ts";
 import { REFERENCE_CREDENTIAL_RECIPES } from "../../../providers/credential-recipes.generated.ts";
 import {
   createInstallAttemptFixture,
@@ -1174,26 +1175,31 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       const providerSource = "registry.terraform.io/tako0614/takoform";
       const path = "deploy/takoform-v2";
       const credentials = { id: "takoform", authMode: "host-v2-worker-token", secretPartition: "provider-credentials" };
-      const connection = {
-        id: "conn_host_v2_fixture", displayName: "Dedicated Host", providerSource, scope: "personal",
+      const connectionId = "conn_host_v2_fixture";
+      const displayName = "Dedicated Host";
+      const makeConnection = (provider: string) => ({
+        id: connectionId, displayName, providerSource: canonicalProviderSource(provider), scope: "personal",
         ownerAccountId: "sub_portable_e2e", status: "verified", credentialRecipe: credentials,
-      };
+      });
+      let connection: ReturnType<typeof makeConnection> | undefined;
       let verified = false;
       const fixture = await detailFixture(page, base, false, false, "not_applicable", {
         modules: [{ path, providers: [providerSource], providerVersions: { [providerSource]: "5.0.0" } }],
         requirements: [{ provider: providerSource, moduleLocalName: "takoform" }],
         variables: [],
-        connections: () => verified ? [connection] : [],
+        connections: () => verified && connection ? [connection] : [],
       });
       const saves: unknown[] = [];
       await page.route("**/api/v1/connections", (route) => {
         if (route.request().method() !== "POST") {
-          return route.fulfill({ json: { connections: verified ? [connection] : [] } });
+          return route.fulfill({ json: { connections: verified && connection ? [connection] : [] } });
         }
-        saves.push(route.request().postDataJSON());
+        const body = route.request().postDataJSON();
+        saves.push(body);
+        connection = makeConnection(body.provider);
         return route.fulfill({ status: 201, json: { connection: { ...connection, status: "pending" } } });
       });
-      await page.route(`**/api/v1/connections/${connection.id}/test`, (route) => {
+      await page.route(`**/api/v1/connections/${connectionId}/test`, (route) => {
         verified = true;
         return route.fulfill({ json: { status: "verified" } });
       });
@@ -1225,13 +1231,14 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       for (const [name, value] of Object.entries(providerConfig)) {
         await row.locator(`[name="field:config:${name}"]`).fill(value);
       }
-      await row.locator("#connection-display-name").fill(connection.displayName);
+      await row.locator("#connection-display-name").fill(displayName);
       await save.click();
-      await waitForPlan(page);
+      await expect.poll(() => saves.length).toBe(1);
       expect(saves).toEqual([{
-        provider: "tako0614/takoform", credentialRecipe: credentials, displayName: connection.displayName,
+        provider: providerSource, credentialRecipe: credentials, displayName,
         scopeHints: { providerConfig }, values: { TAKOFORM_TOKEN: "fixture-host-token" },
       }]);
+      await waitForPlan(page);
       expect(verified).toBe(true);
       expect(fixture.mutations).not.toContain(applyMutation);
       await expectNothingStored(page, "fixture-host-token");

@@ -1424,9 +1424,9 @@ export const REFERENCE_CREDENTIAL_RECIPES: readonly CredentialRecipe[] = [
     "displayName": "Takoform Service Form host",
     "secretPartition": "provider-credentials",
     "terraformSource": [
+      "registry.terraform.io/tako0614/takoform",
       "tako0614/takoform",
-      "registry.opentofu.org/tako0614/takoform",
-      "registry.terraform.io/tako0614/takoform"
+      "registry.opentofu.org/tako0614/takoform"
     ],
     "envNames": [
       "TAKOFORM_ENDPOINT",
@@ -1617,9 +1617,9 @@ export type ReferenceProviderRenewableEnvCapability = Readonly<{
 export const REFERENCE_PROVIDER_RENEWABLE_ENV_CAPABILITIES: readonly ReferenceProviderRenewableEnvCapability[] = [
   {
     "terraformSource": [
+      "registry.terraform.io/tako0614/takoform",
       "tako0614/takoform",
-      "registry.opentofu.org/tako0614/takoform",
-      "registry.terraform.io/tako0614/takoform"
+      "registry.opentofu.org/tako0614/takoform"
     ],
     "renewableEnv": {
       "sourceEnvName": "TAKOFORM_TOKEN",

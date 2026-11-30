@@ -2,9 +2,9 @@ id: takoform
 display_name: Takoform Service Form host
 secret_partition: provider-credentials
 terraform_source:
+  - registry.terraform.io/tako0614/takoform
   - tako0614/takoform
   - registry.opentofu.org/tako0614/takoform
-  - registry.terraform.io/tako0614/takoform
 env_names:
   - TAKOFORM_ENDPOINT
   - TAKOFORM_SPACE

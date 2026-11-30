@@ -104,6 +104,7 @@ test("Host API v2 separates the token from settings in the installed recipe", ()
     "token",
     "host-v2-worker-token",
   ]);
+  expect(options[1]?.providerSource).toBe("registry.terraform.io/tako0614/takoform");
   expect(options[0]?.fields.map(({ name, destination }) => [name, destination])).toEqual([
     ["TAKOFORM_TOKEN", "env"],
     ["TAKOFORM_ENDPOINT", "env"],
