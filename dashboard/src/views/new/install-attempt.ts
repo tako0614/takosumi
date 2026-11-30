@@ -13,8 +13,7 @@
  * - Applying is never a state of its own here: the review owns the one
  *   「許可してインストール」 click. A Plan is made on its own once nothing is
  *   missing; it creates nothing in the cloud.
- * - Only the attempt id may enter the URL. Inputs, setting values and secret
- *   values never do, and are never written to browser storage.
+ * - Inputs, setting values and secrets never enter the URL or browser storage.
  * - Setting values are sent only in the confirming answer (`continue`).
  */
 import type {
@@ -41,8 +40,9 @@ import { providerInstallSettings } from "../../../../providers/install-settings.
 
 const ATTEMPT_PARAM = "installPlan";
 const ATTEMPT_ID = /^gip_[a-f0-9]{16}$/u;
-/** Query keys that only describe which app this page is about. */
-const CONTEXT_PARAMS = ["tcsBase", "tcsListing", ATTEMPT_PARAM] as const;
+export const CHOOSE_STORE_CONFIGURATION_PARAM = "chooseConfiguration";
+/** App context and non-secret display preferences outside the Git prefill. */
+const CONTEXT_PARAMS = ["tcsBase", "tcsListing", ATTEMPT_PARAM, CHOOSE_STORE_CONFIGURATION_PARAM] as const;
 
 /** The attempt this URL names, when it names exactly one well-formed id. */
 export function installAttemptId(search: string): string | undefined {

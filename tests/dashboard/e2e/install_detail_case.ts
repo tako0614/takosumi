@@ -1015,6 +1015,8 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       await chooseSelectedStore();
       await failedDetail;
       await expect(page.getByTestId("install-start").getByRole("button", { name: "Install", exact: true })).toBeEnabled();
+      await expandDetails(page, "install-source-fields");
+      await expect(page.locator("#install-source-configuration")).toHaveCount(0);
       await expect(primaryNote).toHaveCount(0);
       await expect(selectedNote).toHaveCount(0);
       expect(f.mutations).toEqual([]);
@@ -1089,6 +1091,68 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       expect((await request).postDataJSON()).toMatchObject({
         source: { path: "apps/service" }, options: { modulePath: alternateModule },
       });
+    });
+
+    test("one Store listing can choose a scanned configuration without losing its existing app or source", async ({ page }) => {
+      const takoform = "registry.opentofu.org/tako0614/takoform";
+      const defaultModule = "deploy/takoform";
+      const alternateModule = "deploy/takoform-v2";
+      const f = await detailFixture(page, base, false, false, "not_applicable", {
+        modules: [
+          { path: defaultModule, providers: [takoform], providerVersions: { [takoform]: "4.1.0" }, recommended: true },
+          { path: alternateModule, providers: [takoform], providerVersions: { [takoform]: "5.0.0" } },
+        ],
+      });
+      const git = "https://github.com/tako0614/yurucommu.git";
+      const store = "https://store.example.test";
+      const id = "tako/yurucommu";
+      const detail = `${store}/tcs/v2/listings/${id}`;
+      await page.route(`${detail}/reviews**`, (route) => route.fulfill({ json: { items: [] } }));
+      await page.route(detail, (route) => route.fulfill({ json: {
+        id, source: { git, path: defaultModule }, suggestedName: "yurucommu",
+        name: { en: "Yurucommu" }, description: { en: "A Store app" },
+        badge: { en: "Store configuration" }, createdAt: now, updatedAt: now,
+      } }));
+      const existingId = "cap_store_yurucommu_fixture";
+      await page.route((url) => url.pathname === "/api/v1/apps" &&
+        url.searchParams.get("projection") === "installed", (route) => route.fulfill({ json: {
+          projection: "installed", complete: true,
+          installedApps: [{ capsuleId: existingId, name: "yurucommu", state: "installed",
+            installedFrom: { url: git, path: defaultModule } }],
+        } }));
+      await page.goto(`/new?${new URLSearchParams({ tcsBase: store, tcsListing: id, git, path: defaultModule, ref: sourceCommit })}`);
+      const configuration = page.locator("#install-source-configuration");
+      const existingApp = page.getByTestId("install-existing-apps");
+      await expect(existingApp.getByRole("link", { name: /^Open:/ })).toHaveAttribute("href", `/apps/${existingId}`);
+      await expandDetails(page, "install-source-fields");
+      await expect(configuration).toHaveValue("store");
+      await configuration.selectOption("choose");
+      await expect(existingApp).toHaveCount(0);
+      await expect(page.getByTestId("install-app-header").getByText("Store configuration", { exact: true })).toHaveCount(0);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expandDetails(page, "install-source-fields");
+      await expect(configuration).toHaveValue("choose");
+      const ref = "abcdef0123456789abcdef0123456789abcdef01";
+      const sourceRef = page.locator("#install-source-ref");
+      await sourceRef.fill(ref);
+      await configuration.selectOption("store");
+      await expect(existingApp).toBeVisible();
+      await configuration.selectOption("choose");
+      await expect(sourceRef).toHaveValue(ref);
+      expect(f.mutations).toEqual([]);
+      await page.getByRole("button", { name: "Install", exact: true }).click();
+      const chooser = installSheet(page).getByTestId("install-module-chooser");
+      await expect(chooser.getByRole("button", { name: /deploy\/takoform.*4\.1\.0/u })).toBeVisible();
+      const alternate = chooser.getByRole("button", { name: /deploy\/takoform-v2.*5\.0\.0/u });
+      await expect(alternate).toBeVisible();
+      expect(f.attempts.log.creates).toEqual([expect.objectContaining({ source: { url: git.slice(0, -4), ref } })]);
+      expect(f.attempts.log.creates[0]).not.toHaveProperty("options.modulePath");
+      expect(f.attempts.log.answers).toHaveLength(0);
+      await alternate.click();
+      await waitForPlan(page);
+      expect(f.attempts.latest()?.options.modulePath).toBe(alternateModule);
+      expect(f.attempts.log.creates).toHaveLength(1);
+      expect(f.mutations.some((mutation) => mutation.endsWith("/apply"))).toBe(false);
     });
 
     test("a late install response cannot take over a different app's page", async ({ page }) => {

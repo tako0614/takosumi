@@ -46,6 +46,7 @@ import { InstallScreen } from "./InstallSheet.tsx";
 import AppPhoneSection from "../app/AppPhoneSection.tsx";
 import {
   attemptProblemKey,
+  CHOOSE_STORE_CONFIGURATION_PARAM,
   INSTALL_SCREEN_STAGES,
   installAttemptId,
   legacyCapsuleLocator,
@@ -90,6 +91,7 @@ type StoreHandoff = NonNullable<ReturnType<typeof storeHandoff>>;
 interface StoreListingRead {
   readonly listing: TcsListing;
   readonly detailBadge?: TcsListing["badge"];
+  readonly verifiedModulePath?: string;
 }
 
 function matchesStoreRepository(listing: TcsListing, expectedGit?: string): boolean {
@@ -124,6 +126,7 @@ async function readListing(handoff: StoreHandoff, expectedGit?: string): Promise
       listing: { ...listing, source, provider, primaryServer: handoff.base },
       // A cached catalog card may have been attributed to a different Store.
       detailBadge: sameModule ? listing.badge : undefined,
+      verifiedModulePath: sameModule ? listing.source.path : undefined,
     };
   } catch (error) {
     if (picked) return { listing: picked };
@@ -158,6 +161,11 @@ function InstallRoute(props: { readonly principalId: string; readonly accountId:
         storeHandoff(location.search) ||
         parseInstallPrefill(withoutInstallContext(location.search)),
     );
+  const pageIdentity = () => {
+    const params = new URLSearchParams(location.search);
+    params.delete(CHOOSE_STORE_CONFIGURATION_PARAM);
+    return `${location.pathname}${withInstallAttempt(params.toString(), undefined)}`;
+  };
   return (
     <Switch fallback={
       <StorePage
@@ -169,9 +177,9 @@ function InstallRoute(props: { readonly principalId: string; readonly accountId:
         {(capsuleId) => <Navigate href={appPageHref(capsuleId())} />}
       </Match>
       <Match when={namesApp()}>
-        {/* The attempt locator can change within one install page. A different
-          install link gets a fresh controller and discards late UI responses. */}
-        <Show keyed when={`${location.pathname}${withInstallAttempt(location.search, undefined)}`}>
+        {/* The locator and configuration preference can change within one
+          install page. A different link gets a fresh controller. */}
+        <Show keyed when={pageIdentity()}>
           {(_installLocation) => <AppInstallPage principalId={props.principalId} accountId={props.accountId} />}
         </Show>
       </Match>
@@ -294,7 +302,7 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
     ({ expectedGit, ...source }) => readListing(source, expectedGit),
   );
   const [ref, setRef] = createSignal(prefill()?.ref ?? "");
-  createEffect(on(() => `${prefill()?.git ?? ""}|${store()?.listingId ?? ""}`, () => {
+  createEffect(on([storeGit, store], () => {
     setRef(prefill()?.ref ?? "");
   }, { defer: true }));
   const [completed, setCompleted] = createSignal<InstallCompletionTarget & {
@@ -375,14 +383,31 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
   }));
   const gitUrl = () => (sourceMismatch() ? selectedGitUrl() : plan()?.source.url ?? selectedGitUrl()) ?? "";
   const candidateSourcePath = () => prefill()?.sourcePath ?? ".";
-  const candidateModulePath = () => prefill()?.path ||
+  const defaultModulePath = () => prefill()?.path ||
     (candidateSourcePath() === "." ? listed()?.source.path : undefined);
+  // An explicit choice requests the same pinned source without a module hint.
+  // The normal coordinator then selects a sole root or asks about scanned roots.
+  const choosingStoreConfiguration = () => {
+    const values = new URLSearchParams(location.search).getAll(CHOOSE_STORE_CONFIGURATION_PARAM);
+    return Boolean(store() && prefill()) && candidateSourcePath() === "." && values.length === 1 && values[0] === "1";
+  };
+  const canChooseStoreConfiguration = () => {
+    const storePath = resolvedListing()?.verifiedModulePath;
+    return Boolean(prefill() && storePath) && candidateSourcePath() === "." && storePath === defaultModulePath();
+  };
+  const setChooseStoreConfiguration = (choose: boolean) => {
+    const params = new URLSearchParams(location.search);
+    if (choose) params.set(CHOOSE_STORE_CONFIGURATION_PARAM, "1");
+    else params.delete(CHOOSE_STORE_CONFIGURATION_PARAM);
+    navigate(`${location.pathname}?${params}`, { replace: true, scroll: false });
+  };
+  const candidateModulePath = () => choosingStoreConfiguration() ? undefined : defaultModulePath();
   const [installedApps, { refetch: refetchInstalledApps }] = createResource(
     () => ({ workspaceId: currentWorkspaceId() || undefined }),
     (scope) => listInstalledApps(scope.workspaceId),
   );
   const existingApps = createMemo(() => matchingInstalledApps(
-    !installedApps.loading && !installedApps.error ? installedApps()?.installedApps ?? [] : [],
+    !choosingStoreConfiguration() && !installedApps.loading && !installedApps.error ? installedApps()?.installedApps ?? [] : [],
     {
       url: gitUrl(),
       path: [candidateSourcePath(), candidateModulePath()]
@@ -465,7 +490,7 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
     return publisher?.displayName?.trim() || publisher?.handle?.trim();
   };
   const provenancePlan = () => sourceMismatch() ? undefined : plan();
-  const listingMatchesCandidate = () => candidateSourcePath() === "." &&
+  const listingMatchesCandidate = () => !choosingStoreConfiguration() && candidateSourcePath() === "." &&
     (candidateModulePath() ?? ".") === (listed()?.source.path ?? ".");
   const provenanceSourcePath = () => {
     const path = provenancePlan()?.source.path ?? prefill()?.sourcePath;
@@ -498,10 +523,14 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
       : versionLabel(current.source.ref) ?? current.source.ref;
   };
 
+  const canStartInstall = () => !sourceMismatch() && Boolean(gitUrl()) &&
+    installedApps.state === "ready" && !(store() !== undefined && listing.loading) &&
+    (!choosingStoreConfiguration() || canChooseStoreConfiguration());
+
   const install = () => {
-    if (sourceMismatch()) return;
-    if (installedApps.state !== "ready") return;
+    if (!canStartInstall()) return;
     const selected = selectedSourceAuth();
+    const choosing = choosingStoreConfiguration();
     void attempt.start(
       {
         url: gitUrl(),
@@ -512,8 +541,9 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
       },
       {
         fromStore: fromStore(),
-        ...(selected ? { isCurrent: () => ownsConnections(selected.owner) &&
-          selected.owner.route === browserCandidateRoute() && !installAttemptId(window.location.search) } : {}),
+        isCurrent: () => choosingStoreConfiguration() === choosing &&
+          (!selected || (ownsConnections(selected.owner) &&
+            selected.owner.route === browserCandidateRoute() && !installAttemptId(window.location.search))),
       },
     );
   };
@@ -710,7 +740,7 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
                         variant={existingApps().length > 0 ? "secondary" : "primary"}
                         size="lg"
                         busy={attempt.mutating() === "start"}
-                        disabled={!gitUrl() || installedApps.state !== "ready" || (store() !== undefined && listing.loading)}
+                        disabled={!canStartInstall()}
                       >
                         {existingApps().length > 0 ? t("installStore.installAnother") : t("installStore.install")}
                       </Button>
@@ -747,6 +777,24 @@ function AppInstallPage(props: { readonly principalId: string; readonly accountI
                           onInput={(event) => setRef(event.currentTarget.value)}
                         />
                       </FormField>
+                      <Show when={canChooseStoreConfiguration() || choosingStoreConfiguration()}>
+                        <FormField
+                          label={t("installStore.configuration")}
+                          error={choosingStoreConfiguration() && !listing.loading && !canChooseStoreConfiguration()
+                            ? t("installStore.configurationChoiceUnavailable") : undefined}
+                        >
+                          <Select
+                            id="install-source-configuration"
+                            name="configuration"
+                            value={choosingStoreConfiguration() ? "choose" : "store"}
+                            disabled={attempt.mutating() === "start"}
+                            onChange={(event) => setChooseStoreConfiguration(event.currentTarget.value === "choose")}
+                          >
+                            <option value="store" selected={!choosingStoreConfiguration()}>{t("installStore.configurationStoreDefault")}</option>
+                            <option value="choose" selected={choosingStoreConfiguration()}>{t("installStore.configurationChooseFromSource")}</option>
+                          </Select>
+                        </FormField>
+                      </Show>
                     </div>
                   </details>
                 </form>

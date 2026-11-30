@@ -242,8 +242,10 @@ describe("attempt-driven install page", () => {
     expect(candidate).toContain('t("installStore.install")');
     expect(candidate).toContain('label={t("installStore.sourceRef")}');
     expect(view).toContain('data-testid="install-provenance"');
-    expect(view).toContain('if (installedApps.state !== "ready") return;');
-    expect(candidate).toContain('disabled={!gitUrl() || installedApps.state !== "ready"');
+    const readiness = between(view, "const canStartInstall =", "const install =");
+    expect(readiness).toContain('installedApps.state === "ready"');
+    expect(view).toContain("if (!canStartInstall()) return;");
+    expect(candidate).toContain("disabled={!canStartInstall()}");
     expect(view).toContain('readyOrUndefined(connections)');
   });
 });
