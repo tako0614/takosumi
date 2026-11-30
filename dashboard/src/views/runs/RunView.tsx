@@ -26,7 +26,7 @@ import {
   Show,
   Switch,
 } from "solid-js";
-import { useNavigate, useParams } from "@solidjs/router";
+import { useIsRouting, useNavigate, useParams } from "@solidjs/router";
 import { Activity, Check, Copy, ExternalLink } from "lucide-solid";
 import { redactString } from "takosumi-contract/redaction";
 import Page from "../account/components/auth/Page.tsx";
@@ -526,6 +526,7 @@ function ProviderResolutionTable(props: {
 function Inner(props: { readonly session: SessionRecord }) {
   const params = useParams();
   const navigate = useNavigate();
+  const isRouting = useIsRouting();
   const runId = createMemo(() => {
     const segment = params.id ?? "";
     try {
@@ -1393,7 +1394,8 @@ function Inner(props: { readonly session: SessionRecord }) {
     if (!currentRun || !instId) return;
     const attempt = { plan: currentRun, epoch: runEpoch };
     const { subject, primaryAccountId } = props.session;
-    const isCurrent = () => ownsApply(attempt) &&
+    // The router keeps the Run mounted while the destination loads.
+    const isCurrent = () => !isRouting() && ownsApply(attempt) &&
       props.session.subject === subject && props.session.primaryAccountId === primaryAccountId;
     if (!isCurrent()) return;
     try {
