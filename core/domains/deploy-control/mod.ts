@@ -1541,6 +1541,9 @@ export class OpenTofuController {
       dependencies.enqueueRun ??
       ((dispatch) => this.#runEngine.dispatchQueuedRun(dispatch));
     this.#planResolution = new PlanResolutionService({
+      ...(dependencies.runtimeInputMaterializer
+        ? { runtimeInputMaterializer: dependencies.runtimeInputMaterializer }
+        : {}),
       resolveCapsuleProviderBindingsForRun: (capsule, requiredProviders) =>
         this.#runEngine.resolveCapsuleProviderBindingsForRun(
           capsule,
