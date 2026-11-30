@@ -21,6 +21,126 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
   test.describe("App-owned Run details", () => {
     test.skip(mode !== "portable", "isolated app Run fixture only");
 
+    test("a Run retry does not submit a Plan while primary Home navigation is pending", async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
+      const runId = "plan_pending_home_retry";
+      const capsuleId = "cap_pending_home_retry";
+      const workspaceId = "ws_alpha";
+      const reportId = "compat_pending_home_retry";
+      const capsulePath = `/api/v1/capsules/${capsuleId}`;
+      const planPath = `${capsulePath}/plan`;
+      const health = "/auth/oidc/session";
+      const now = "2026-11-29T00:00:00Z";
+      const capability = { extensions: [TAKOSUMI_SHARED_DASHBOARD_SESSION_CAPABILITY] };
+      const session = { subject: "portable-e2e" };
+      const failed = {
+        id: runId, capsuleId, workspaceId, type: "plan", status: "failed", baseStateGeneration: 0,
+        sourceSnapshotId: "snap_pending_home_retry", compatibilityReportId: reportId,
+        createdBy: session.subject, createdAt: now, errorCode: "plan_failed",
+      };
+      const replacement = { ...failed, id: "plan_new_review", status: "queued" };
+      const planPreflight = Promise.withResolvers<void>();
+      const releasePlanPreflight = Promise.withResolvers<void>();
+      const homeChunk = Promise.withResolvers<void>();
+      const releaseHomeChunk = Promise.withResolvers<void>();
+      const planDispatched = Promise.withResolvers<"sent">();
+      const writes: string[] = [];
+      let retryClicked = false;
+      let freshCapsuleRead = false;
+      let heldPreflight = false;
+      await page.route("**/.well-known/takosumi", (route) => route.fulfill({
+        json: createTakosumiWellKnownDocument({ ...capability, origin: new URL(route.request().url()).origin }),
+      }));
+      await page.route(`**${TAKOSUMI_SHARED_DASHBOARD_SESSION_PATH}`, (route) => route.fulfill({
+        headers: { [TAKOSUMI_SHARED_DASHBOARD_SESSION_PROOF_HEADER]: "1" },
+        json: { session },
+      }));
+      await page.route(`**${health}`, async (route) => {
+        if (!retryClicked || !freshCapsuleRead || heldPreflight) {
+          return route.fulfill({ json: { authenticated: true } });
+        }
+        heldPreflight = true;
+        planPreflight.resolve();
+        await releasePlanPreflight.promise;
+        return route.fulfill({ headers: { "x-fixture-plan-preflight": "1" }, json: { authenticated: true } });
+      });
+      await page.route("**/assets/AppListView-*.js", async (route) => {
+        homeChunk.resolve();
+        await releaseHomeChunk.promise;
+        await route.fallback();
+      });
+      await page.route("**/api/v1/**", (route) => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const path = url.pathname;
+        const marker = "x-takosumi-shared-auth-read";
+        const headers = request.headers()[marker] === "1" ? { [marker]: "1" } : {};
+        if (request.method() !== "GET") {
+          writes.push(`${request.method()} ${path}`);
+          if (request.method() === "POST" && path === planPath) {
+            planDispatched.resolve("sent");
+            return route.fulfill({ status: 201, json: { run: replacement } });
+          }
+          return route.fulfill({ status: 405, json: { error: "method_not_allowed" } });
+        }
+        if (path === "/api/v1/capabilities") return route.fulfill({
+          json: createTakosumiProductCapabilities({ ...capability, origin: url.origin }),
+        });
+        if (path === "/api/v1/dashboard/bootstrap") return route.fulfill({
+          headers, json: { session, notifications: [], workspaces: [] },
+        });
+        if (path === "/api/v1/apps") return route.fulfill({ headers, json: { apps: [] } });
+        if (path === "/api/v1/ownership-transfers") return route.fulfill({ headers, json: { ownershipTransfers: [] } });
+        if (path === `/api/v1/runs/${runId}`) return route.fulfill({ headers, json: { run: failed } });
+        if (path === `/api/v1/runs/${runId}/logs`) {
+          return route.fulfill({ headers, json: { diagnostics: [], auditEvents: [] } });
+        }
+        if (path === capsulePath) {
+          if (retryClicked) freshCapsuleRead = true;
+          return route.fulfill({ headers, json: { capsule: {
+            id: capsuleId, workspaceId, name: "Pending Home retry fixture", slug: "pending-home-retry",
+            installConfigId: "cfg_pending_home_retry", status: "error", environment: "integration",
+            currentStateGeneration: 0, compatibilityReportId: reportId, createdAt: now, updatedAt: now,
+          } } });
+        }
+        return route.fallback();
+      });
+      try {
+        await page.goto(`/runs/${runId}`);
+        const retry = page.getByRole("button", { name: "Review changes again", exact: true });
+        await expect(retry).toBeEnabled();
+        await page.evaluate(() => { document.documentElement.dataset.retryFixture = "original"; });
+        retryClicked = true;
+        await retry.click();
+        await planPreflight.promise;
+        await expect(retry).toBeDisabled();
+
+        await page.locator(".sidebar-nav").getByRole("link", { name: "Home", exact: true }).click();
+        await homeChunk.promise;
+        await expect(page.locator("main#main.routing")).toBeAttached();
+        await expect(retry).toBeVisible();
+        await expect(page.locator("html")).toHaveAttribute("data-retry-fixture", "original");
+
+        const response = page.waitForResponse((reply) =>
+          new URL(reply.url()).pathname === health && reply.headers()["x-fixture-plan-preflight"] === "1");
+        releasePlanPreflight.resolve();
+        const settled = await response;
+        expect(settled.status()).toBe(200);
+        expect(await settled.finished()).toBeNull();
+        const outcome = await Promise.race([planDispatched.promise, expect(retry).toBeEnabled().then(() => "retired")]);
+        expect({ outcome, writes }).toEqual({ outcome: "retired", writes: [] });
+
+        releaseHomeChunk.resolve();
+        await page.waitForURL((url) => url.pathname === "/");
+        await expect(page.locator("main#main.routing")).toHaveCount(0);
+        await expect(page.locator("html")).toHaveAttribute("data-retry-fixture", "original");
+        expect(writes).toEqual([]);
+      } finally {
+        releasePlanPreflight.resolve();
+        releaseHomeChunk.resolve();
+      }
+    });
+
     for (const unavailable of [403, 404] as const) {
       test(`returning to a completed Run retires its view on HTTP ${unavailable}`, async ({ page }) => {
         await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
