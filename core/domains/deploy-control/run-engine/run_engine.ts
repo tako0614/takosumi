@@ -3089,14 +3089,7 @@ export class RunEngine {
       input.compatibilityReport,
       requiredProviders,
     );
-    this.#connectionsService ??= new ConnectionsService({
-      store: this.#store,
-      appOwnership: this.#appOwnership,
-      operatorProviderConnections: this.#operatorProviderConnections,
-      allowOperatorScopedProviderConnections:
-        this.#allowOperatorScopedProviderConnections,
-    });
-    await this.#connectionsService.validateProposedProviderBindingsForRun({
+    await this.#connections().validateProposedProviderBindingsForRun({
       capsule: input.capsule,
       bindings: input.providerBindings,
       requiredProviders: providerBindingResolutionRequirements(
@@ -4326,19 +4319,13 @@ export class RunEngine {
     readonly destroyConnectionRecovery?: PlanRun["destroyConnectionRecovery"];
   }): Promise<{ readonly reasons: readonly string[] }> {
     if (!input.capsule) return { reasons: [] };
-    this.#connectionsService ??= new ConnectionsService({
-      store: this.#store,
-      appOwnership: this.#appOwnership,
-      operatorProviderConnections: this.#operatorProviderConnections,
-      allowOperatorScopedProviderConnections:
-        this.#allowOperatorScopedProviderConnections,
-    });
+    const connections = this.#connections();
     const requirements = providerBindingResolutionRequirements(input.requiredProviderRequirements, input.profile);
     const resolved = input.destroyConnectionRecovery
       ? await this.#resolveDestroyConnectionRecovery(input.capsule, requirements, input.destroyConnectionRecovery)
       : input.appliedDestroyProviderScope
-        ? await this.#connectionsService.resolveAppliedDestroyProviderBindings(input.capsule, requirements)
-        : await this.#connectionsService.resolveProviderBindings(input.capsule);
+        ? await connections.resolveAppliedDestroyProviderBindings(input.capsule, requirements)
+        : await connections.resolveProviderBindings(input.capsule);
     const declaredEnvConnections = resolved
       .map((entry) => entry.connection)
       .filter(
@@ -5305,46 +5292,36 @@ export class RunEngine {
     requiredProviders: readonly CapsuleProviderRequirement[],
     appliedDestroyProviderScope = false,
   ): Promise<readonly ResolvedCapsuleProviderBinding[]> {
-    this.#connectionsService ??= new ConnectionsService({
-      store: this.#store,
-      appOwnership: this.#appOwnership,
-      operatorProviderConnections: this.#operatorProviderConnections,
-      allowOperatorScopedProviderConnections:
-        this.#allowOperatorScopedProviderConnections,
-    });
+    const connections = this.#connections();
     return appliedDestroyProviderScope
-      ? this.#connectionsService.resolveAppliedDestroyProviderBindings(capsule, requiredProviders)
-      : this.#connectionsService.resolveProviderBindingsForRun(capsule, requiredProviders);
+      ? connections.resolveAppliedDestroyProviderBindings(capsule, requiredProviders)
+      : connections.resolveProviderBindingsForRun(capsule, requiredProviders);
   }
 
   #resolveCapsuleProviderBindings(
     capsule: Capsule,
   ): Promise<readonly ResolvedCapsuleProviderBinding[]> {
-    this.#connectionsService ??= new ConnectionsService({
-      store: this.#store,
-      appOwnership: this.#appOwnership,
-      operatorProviderConnections: this.#operatorProviderConnections,
-      allowOperatorScopedProviderConnections:
-        this.#allowOperatorScopedProviderConnections,
-    });
-    return this.#connectionsService.resolveProviderBindings(capsule);
+    return this.#connections().resolveProviderBindings(capsule);
   }
 
   #resolveCapsuleProviderBindingsForLegacyStoredRun(
     capsule: Capsule,
     requiredProviders: readonly CapsuleProviderRequirement[],
   ): Promise<readonly ResolvedCapsuleProviderBinding[]> {
-    this.#connectionsService ??= new ConnectionsService({
+    return this.#connections().resolveProviderBindingsForLegacyStoredRun(
+      capsule,
+      requiredProviders,
+    );
+  }
+
+  #connections(): ConnectionsService {
+    return this.#connectionsService ??= new ConnectionsService({
       store: this.#store,
       appOwnership: this.#appOwnership,
       operatorProviderConnections: this.#operatorProviderConnections,
       allowOperatorScopedProviderConnections:
         this.#allowOperatorScopedProviderConnections,
     });
-    return this.#connectionsService.resolveProviderBindingsForLegacyStoredRun(
-      capsule,
-      requiredProviders,
-    );
   }
 
   async #createLegacySourcelessDestroyPlan(input: {
@@ -7320,13 +7297,7 @@ export class RunEngine {
         { reason: "capsule_not_found" },
       );
     }
-    this.#connectionsService ??= new ConnectionsService({
-      store: this.#store,
-      appOwnership: this.#appOwnership,
-      operatorProviderConnections: this.#operatorProviderConnections,
-      allowOperatorScopedProviderConnections:
-        this.#allowOperatorScopedProviderConnections,
-    });
+    const connections = this.#connections();
     const profile = await this.#requireRunnerProfile(planRun.runnerProfileId);
     const installConfig = await this.#store.getInstallConfig(
       capsule.installConfigId,
@@ -7384,16 +7355,16 @@ export class RunEngine {
       return await this.#resolveDestroyConnectionRecovery(capsule, bindingRequirements, planRun.destroyConnectionRecovery);
     }
     if (await this.#usesAppliedDestroyProviderScope(capsule, planRun, bindingRequirements, profile)) {
-      return await this.#connectionsService.resolveAppliedDestroyProviderBindings(capsule, bindingRequirements);
+      return await connections.resolveAppliedDestroyProviderBindings(capsule, bindingRequirements);
     }
     const resolved =
       planRun.requiredProviderRequirements === undefined ||
       planRun.source.kind === "operator_module"
-        ? await this.#connectionsService.resolveProviderBindingsForLegacyStoredRun(
+        ? await connections.resolveProviderBindingsForLegacyStoredRun(
             capsule,
             bindingRequirements,
           )
-        : await this.#connectionsService.resolveProviderBindingsForRun(
+        : await connections.resolveProviderBindingsForRun(
             capsule,
             bindingRequirements,
           );
@@ -7467,13 +7438,9 @@ export class RunEngine {
       inventory.requiredProviders,
       inventory.exactRequirements,
     );
-    this.#connectionsService ??= new ConnectionsService({
-      store: this.#store, appOwnership: this.#appOwnership,
-      operatorProviderConnections: this.#operatorProviderConnections,
-      allowOperatorScopedProviderConnections: this.#allowOperatorScopedProviderConnections,
-    });
+    const connections = this.#connections();
     const includeAvailability = owner?.role === "owner" && owner.capsuleId === capsule.id;
-    const scope = await this.#connectionsService.listAppliedDestroyConnectionIds(
+    const scope = await connections.listAppliedDestroyConnectionIds(
       capsule,
       requirements,
       includeAvailability ? {
@@ -7533,12 +7500,7 @@ export class RunEngine {
         },
       );
     }
-    this.#connectionsService ??= new ConnectionsService({
-      store: this.#store, appOwnership: this.#appOwnership,
-      operatorProviderConnections: this.#operatorProviderConnections,
-      allowOperatorScopedProviderConnections: this.#allowOperatorScopedProviderConnections,
-    });
-    return await this.#connectionsService.resolveProviderBindingsForDestroyRecovery({
+    return await this.#connections().resolveProviderBindingsForDestroyRecovery({
       capsule, requiredProviders, appliedDigest: recovery.appliedProviderBindingsDigest,
       replacements: recovery.replacements, hasVerifiedAccountScope: this.#hasVerifiedAccountScope,
       preserveCredentialDelivery: this.#preserveDestroyCredentialDelivery,
@@ -11517,13 +11479,7 @@ export class RunEngine {
       applied.resolvedProviderBindingsDigest !== recovery.appliedProviderBindingsDigest ||
       stableStringify(currentPlan) !== stableStringify(plan)) return false;
 
-    this.#connectionsService ??= new ConnectionsService({
-      store: this.#store,
-      appOwnership: this.#appOwnership,
-      operatorProviderConnections: this.#operatorProviderConnections,
-      allowOperatorScopedProviderConnections: this.#allowOperatorScopedProviderConnections,
-    });
-    return await this.#connectionsService.matchesUnavailableDestroyReceiptBindings({
+    return await this.#connections().matchesUnavailableDestroyReceiptBindings({
       capsule,
       requiredProviders: providerBindingResolutionRequirements(plan.requiredProviderRequirements, profile),
       replacements: recovery.replacements,
