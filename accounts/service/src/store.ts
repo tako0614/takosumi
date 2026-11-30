@@ -15,10 +15,14 @@ import {
 import { HostedIdentityRecords } from "./hosted-identity-records.ts";
 import type { IdentityOperationReceiptRecord, AccountEmailProofRecord, HostedOidcGrantRecord, IdentityMergeMutation, IdentityMergeOperation, UnlinkUpstreamIdentityInput, UpstreamIdentityStatusRecord, UpstreamLoginTransactionRecord } from "./identity-state.ts";
 import { MemoryIdentityRecordRepository } from "./memory-identity-records.ts";
-import type {
-  TakosumiAccountsPatScope,
-  TakosumiSubject,
-} from "@takosjp/takosumi-accounts-contract";
+import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
+import {
+  assertPersonalAccessTokenAppAttenuation,
+  assertPersonalAccessTokenInventoryPageInput,
+  type PersonalAccessTokenAppAttenuation,
+  type PersonalAccessTokenInventoryPageInput,
+  type PersonalAccessTokenRecord,
+} from "./pat-record-policy.ts";
 import type {
   RefreshChainRetentionPageInput,
   RefreshChainRetentionPageResult,
@@ -47,6 +51,18 @@ import {
   type NotificationDeliveryStore,
 } from "./notification-deliveries-store.ts";
 export type { AccountEmailProofRecord, UpstreamLoginTransactionRecord, HostedOidcGrantRecord, IdentityMergeOperation, IdentityMergeMutation, UnlinkUpstreamIdentityInput, UpstreamIdentityStatusRecord } from "./identity-state.ts";
+export {
+  assertPersonalAccessTokenAppAttenuation,
+  assertPersonalAccessTokenInventoryPageInput,
+  PERSONAL_ACCESS_TOKEN_INVENTORY_MAX_LIMIT,
+  personalAccessTokenStoredAppIdsAreWellFormed,
+} from "./pat-record-policy.ts";
+export type {
+  PersonalAccessTokenAppAttenuation,
+  PersonalAccessTokenInventoryCursor,
+  PersonalAccessTokenInventoryPageInput,
+  PersonalAccessTokenRecord,
+} from "./pat-record-policy.ts";
 
 export interface AuthorizationCodeRecord {
   /** Complete normalized authorize policy and the exact browser session checked by GET. */
@@ -107,57 +123,6 @@ export interface TokenRecord {
   expiresAt: number;
 }
 
-export interface PersonalAccessTokenRecord {
-  tokenId: string;
-  tokenPrefix: string;
-  subject: TakosumiSubject;
-  name: string;
-  scopes: readonly TakosumiAccountsPatScope[];
-  workspaceId?: string;
-  /** Optional app fence; live AppAccess is still required for each operation. */
-  appIds?: readonly string[];
-  createdAt: number;
-  expiresAt?: number;
-  revokedAt?: number;
-  lastUsedAt?: number;
-}
-
-/** Empty appIds is a persisted deny-all snapshot, distinct from undefined. */
-export function personalAccessTokenStoredAppIdsAreWellFormed(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.length <= 10_000 &&
-    new Set(value).size === value.length &&
-    value.every((id) => typeof id === "string" && id.length > 0 &&
-      id.length <= 256 && id.trim() === id);
-}
-
-export interface PersonalAccessTokenAppAttenuation {
-  readonly subject: TakosumiSubject;
-  readonly tokenId: string;
-  readonly expectedWorkspaceId: string;
-  readonly appIds: readonly string[];
-}
-
-export function assertPersonalAccessTokenAppAttenuation(input: PersonalAccessTokenAppAttenuation): void {
-  if (!input.subject || !input.tokenId || !input.expectedWorkspaceId ||
-    !personalAccessTokenStoredAppIdsAreWellFormed(input.appIds)) {
-    throw new TypeError("PAT app attenuation input is invalid");
-  }
-}
-
-export const PERSONAL_ACCESS_TOKEN_INVENTORY_MAX_LIMIT = 100;
-
-export interface PersonalAccessTokenInventoryCursor {
-  readonly createdAt: number;
-  readonly tokenId: string;
-}
-
-export interface PersonalAccessTokenInventoryPageInput {
-  readonly subject: TakosumiSubject;
-  /** Public page size. Stores read one additional row as the truncation probe. */
-  readonly limit: number;
-  readonly cursor?: PersonalAccessTokenInventoryCursor;
-}
-
 export interface PersonalAccessTokenInventoryPage {
   /** At most `input.limit + 1` rows, in canonical ascending tuple order. */
   readonly items: readonly PersonalAccessTokenRecord[];
@@ -165,30 +130,6 @@ export interface PersonalAccessTokenInventoryPage {
   readonly total: number;
   /** False only when a supplied cursor tuple is no longer subject-owned. */
   readonly cursorValid: boolean;
-}
-
-export function assertPersonalAccessTokenInventoryPageInput(
-  input: PersonalAccessTokenInventoryPageInput,
-): void {
-  if (
-    !Number.isInteger(input.limit) ||
-    input.limit < 1 ||
-    input.limit > PERSONAL_ACCESS_TOKEN_INVENTORY_MAX_LIMIT
-  ) {
-    throw new TypeError(
-      `PAT inventory limit must be between 1 and ${PERSONAL_ACCESS_TOKEN_INVENTORY_MAX_LIMIT}`,
-    );
-  }
-  if (
-    input.cursor &&
-    (!Number.isSafeInteger(input.cursor.createdAt) ||
-      input.cursor.createdAt < 0 ||
-      typeof input.cursor.tokenId !== "string" ||
-      input.cursor.tokenId.length === 0 ||
-      input.cursor.tokenId.length > 256)
-  ) {
-    throw new TypeError("PAT inventory cursor tuple is invalid");
-  }
 }
 
 function comparePersonalAccessTokenInventoryTuple(

@@ -11,12 +11,15 @@ import { bigint, pgSchema, text, timestamp } from "drizzle-orm/pg-core";
 import type {
   AuthorizationCodeRecord,
   PersonalAccessTokenInventoryPage,
-  PersonalAccessTokenInventoryPageInput,
-  PersonalAccessTokenRecord,
-  PersonalAccessTokenAppAttenuation,
   TokenRecord,
 } from "../store.ts";
-import { assertPersonalAccessTokenAppAttenuation, assertPersonalAccessTokenInventoryPageInput } from "../store.ts";
+import {
+  assertPersonalAccessTokenAppAttenuation,
+  assertPersonalAccessTokenInventoryPageInput,
+  type PersonalAccessTokenAppAttenuation,
+  type PersonalAccessTokenInventoryPageInput,
+  type PersonalAccessTokenRecord,
+} from "../pat-record-policy.ts";
 import {
   authorizationCodeFromRow,
   type AuthorizationCodeRow,

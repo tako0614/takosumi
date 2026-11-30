@@ -1,10 +1,10 @@
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
+import type { AccountsStore } from "./store.ts";
 import {
   personalAccessTokenStoredAppIdsAreWellFormed,
-  type AccountsStore,
   type PersonalAccessTokenAppAttenuation,
   type PersonalAccessTokenInventoryCursor,
-} from "./store.ts";
+} from "./pat-record-policy.ts";
 
 /** The Control implementation must return every non-destroyed Capsule in this Workspace. */
 export interface TrustedWorkspaceAppInventory {
