@@ -1209,6 +1209,8 @@ export interface CreateCapsulePlanRequest {
  */
 export interface CreateCapsulePlanInternal {
   readonly sourceSyncPlan?: SourceSyncPlanAdmission;
+  /** Build and admit this Plan only while the Capsule has no applied state. */
+  readonly requireInitialState?: true;
   /** Explicit selection for new destroy Plans only; never modifies app bindings. */
   readonly destroyProviderConnectionReplacements?: readonly import("takosumi-contract/connections").DestroyProviderConnectionReplacement[];
   /** Private management authority retained from outer configuration preparation. */

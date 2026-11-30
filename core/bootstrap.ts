@@ -812,6 +812,7 @@ export interface TakosumiOperations {
     capsuleId: string,
     options?: {
       readonly compatibilityReportId?: string;
+      readonly requireInitialState?: true;
       readonly runnerProfileId?: string;
       readonly sourceSnapshotId?: string;
       readonly planRunId?: string;
@@ -1924,6 +1925,7 @@ export async function createTakosumiService(
             }
           : {},
         options?.compatibilityReportId ||
+        options?.requireInitialState ||
         options?.runnerProfileId ||
         options?.sourceSnapshotId ||
         options?.planRunId ||
@@ -1934,6 +1936,7 @@ export async function createTakosumiService(
               ...(options?.compatibilityReportId
                 ? { compatibilityReportId: options.compatibilityReportId }
                 : {}),
+              ...(options?.requireInitialState ? { requireInitialState: true as const } : {}),
               ...(options?.runnerProfileId
                 ? { runnerProfileId: options.runnerProfileId }
                 : {}),

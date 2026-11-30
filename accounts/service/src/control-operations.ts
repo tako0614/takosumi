@@ -705,6 +705,7 @@ export interface ControlPlaneOperations {
     capsuleId: string,
     options?: {
       readonly compatibilityReportId?: string;
+      readonly requireInitialState?: true;
       readonly runnerProfileId?: string;
       /** Server-only exact SourceSnapshot pin used by the install coordinator. */
       readonly sourceSnapshotId?: string;

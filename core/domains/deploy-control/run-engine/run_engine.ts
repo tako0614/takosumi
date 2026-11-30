@@ -3087,13 +3087,32 @@ export class RunEngine {
       this.#requireCapsule(capsuleId),
     );
     assertCapsuleAcceptsOperation(capsule, destroy ? "destroy" : "update");
-    if (internal.autoApplyRequested && internal.expectedCapsulePlanAuthority) {
+    let expectedCapsulePlanAuthority = internal.expectedCapsulePlanAuthority;
+    if (internal.requireInitialState) {
+      if (capsule.currentStateVersionId || capsule.currentStateGeneration !== 0) {
+        throw new OpenTofuControllerError(
+          "failed_precondition",
+          "The app already has a StateVersion.",
+          { reason: "state_generation_mismatch" },
+        );
+      }
+      if (compatibilityExecutionAuthorityEpoch === undefined) {
+        throw new OpenTofuControllerError("failed_precondition", "Capsule execution authority is unavailable");
+      }
+      expectedCapsulePlanAuthority ??= {
+        installConfigId: capsule.installConfigId,
+        executionAuthorityEpoch: compatibilityExecutionAuthorityEpoch,
+        currentStateGeneration: 0,
+        currentStateVersionId: undefined,
+      };
+    }
+    if ((internal.autoApplyRequested || internal.requireInitialState) && expectedCapsulePlanAuthority) {
       // Compatibility preparation can update the Capsule's current report.
       // Refuse stale automatic work before preparation as well as at Plan save.
       assertCapsulePlanCreationFence(
         capsule,
         compatibilityExecutionAuthorityEpoch,
-        internal.expectedCapsulePlanAuthority,
+        expectedCapsulePlanAuthority,
       );
     }
     // Refuse early (before any preparation) when a system flow's owner read
@@ -3329,12 +3348,7 @@ export class RunEngine {
         ...(compatibilityReport
           ? { compatibilityReportId: compatibilityReport.id }
           : {}),
-        ...(internal.expectedCapsulePlanAuthority
-          ? {
-              expectedCapsulePlanAuthority:
-                internal.expectedCapsulePlanAuthority,
-            }
-          : {}),
+        ...(expectedCapsulePlanAuthority ? { expectedCapsulePlanAuthority } : {}),
         ...(capsulePlan ? { capsulePlan } : {}),
         capsulePlanExecutionAuthority,
         ...(lifecycleActions ? { lifecycleActions } : {}),
