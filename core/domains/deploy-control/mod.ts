@@ -297,7 +297,6 @@ export type {
   OpenTofuRunDispatch,
   PlanCompletionVerdict,
   PlanPolicyLayers,
-  PlanRunInternalContext,
   PrivateRunFileGrantMinter,
   ReleaseActivationInput,
   ReleaseActivationResult,
@@ -936,9 +935,8 @@ export class OpenTofuController {
   createPlanRun(
     request: CreatePlanRunRequest,
     context: DeployControlActorContext = {},
-    internal: Parameters<RunEngine["createPlanRun"]>[2] = {},
   ): Promise<PlanRunResponse> {
-    return this.#runEngine.createPlanRun(request, context, internal);
+    return this.#runEngine.createPlanRun(request, context);
   }
 
   createCapsulePlan(
