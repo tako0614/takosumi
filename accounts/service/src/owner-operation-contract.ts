@@ -1,14 +1,42 @@
-import type { ControlIdentityReceipt } from "../../../contract/identity-reconciliation.ts";
 import type {
-  IdentityExternalOwnerContext,
-  IdentityExternalOwnerKind,
-  IdentityExternalOwnerReceipt,
-} from "./control-identity-reconciler.ts";
+  CONTROL_IDENTITY_AUTHORITY_VERSION,
+  ControlIdentityContextPlan,
+  ControlIdentityReceipt,
+} from "../../../contract/identity-reconciliation.ts";
 
 /** Private service protocol; this is not an OAuth client or a public route. */
 export const OWNER_OPERATION_PROTOCOL = "takosumi.accounts.owner-operation@v1";
 export const OWNER_OPERATION_OWNER = "hosted-intents";
 export const OWNER_OPERATION_ENTRYPOINT = "AccountsOwnerAdmission";
+
+export type IdentityExternalOwnerKind =
+  | "financial"
+  | "hosted-intents"
+  | "rp-sessions"
+  | "resource-bindings";
+
+export interface IdentityExternalOwnerContext {
+  operationId: string;
+  kind: "merge" | "unlink" | "abort-before-active" | "restore-after-active";
+  sourceAccountId: string;
+  targetAccountId: string;
+  planDigest: string;
+  authorityVersion: typeof CONTROL_IDENTITY_AUTHORITY_VERSION;
+  /** Immutable original proof/context/intent binding, never a current RP grant. */
+  admissionDigest: string;
+  controlReceiptId?: string;
+  contextPins?: ControlIdentityContextPlan["contexts"];
+  personalWorkspaceId?: string;
+  proofBindingDigest?: string;
+}
+
+export interface IdentityExternalOwnerReceipt
+  extends IdentityExternalOwnerContext {
+  receiptId: string;
+  ownerId: string;
+  ownerVersion: string;
+  recordedAt: number;
+}
 
 export type OwnerOperationKind = IdentityExternalOwnerContext["kind"];
 export type OwnerOperationPurpose = "readiness" | "reconcile" | "readback" | "release";
