@@ -4,7 +4,7 @@
  * internal personal namespace is filled only by writes that need it.
  */
 
-import type { ControlPlaneOperations } from "./control-routes.ts";
+import type { ControlPlaneOperations } from "./control-operations.ts";
 import type { TakosumiAccountRecord } from "./store.ts";
 import type { Workspace } from "takosumi-contract/workspaces";
 
@@ -17,7 +17,9 @@ import type { Workspace } from "takosumi-contract/workspaces";
  */
 export async function ensurePersonalWorkspaceForAccount(input: {
   readonly account: TakosumiAccountRecord;
-  readonly operations: Pick<ControlPlaneOperations, "workspaces">;
+  readonly operations: {
+    readonly workspaces: Pick<ControlPlaneOperations["workspaces"], "ensurePersonalWorkspaceForSharedAccount">;
+  };
 }): Promise<Workspace> {
   const ensure = input.operations.workspaces.ensurePersonalWorkspaceForSharedAccount;
   if (!ensure) throw new Error("Personal Workspace bootstrap is unavailable.");
