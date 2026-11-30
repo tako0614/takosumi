@@ -3396,6 +3396,85 @@ test("a confirming exact provider binding rejects a changed sole automatic candi
   expect((await fixture.planStore.get(planId))!.options.providerBindings).toBeUndefined();
 });
 
+test("install defaults to the connection matching the known runtime-input release line", async () => {
+  const provider = "registry.terraform.io/tako0614/takoform";
+  const binding = {
+    provider,
+    moduleLocalName: "takoform",
+  };
+  const legacy: ProviderConnection = {
+    ...providerConnection(provider, "conn_takoformLegacy"),
+    credentialRecipe: {
+      id: "takoform", authMode: "token",
+      runtimeInputs: {
+        contract: "takosumi.provider-runtime-inputs/v1",
+        nonceArgument: "runtime_input_nonce",
+        mapArgument: "runtime_inputs",
+        minimumProviderVersion: "4.0.0",
+      },
+    },
+  };
+  const current: ProviderConnection = {
+    ...providerConnection(provider, "conn_takoformCurrent"),
+    credentialRecipe: {
+      id: "takoform", authMode: "host-v2-worker-token",
+      runtimeInputs: {
+        contract: "takosumi.provider-runtime-inputs/v2",
+        nonceArgument: "runtime_input_nonce",
+        mapArgument: "runtime_inputs",
+        minimumProviderVersion: "5.0.0",
+        target: { argument: "runtime_input_resource", moduleOutput: "worker_version_name" },
+      },
+    },
+  };
+  const fixture = attemptFixture({
+    installConfigs: [{
+      ...defaultCapsuleInstallConfig(),
+      runtimeBindingMaterialization: {
+        contract: "takosumi.runtime-binding-profile/v2",
+        generatedSecrets: [{ binding: "FIXTURE_ENCRYPTION_KEY", bytes: 32, encoding: "hex" }],
+      },
+    }],
+    compatibilityRootProviderRequirements: [{
+      source: provider,
+      moduleLocalName: binding.moduleLocalName,
+      version: "5.0.0",
+      credentialRequired: true,
+    }],
+    compatibilityResources: [],
+    providerConnections: [legacy, current],
+  });
+  const planId = await startAttempt(fixture, attemptBody({ capsuleName: "example" }));
+  const paused = await reconcileUntilIdle(fixture, planId);
+  expect(paused.userAction.connections[0]).toMatchObject({
+    candidates: [{ id: current.id }, { id: legacy.id }],
+    selectedConnectionId: current.id,
+    autoSelected: true,
+  });
+
+  fixture.operations.connections.listProviderConnections = async () => [legacy];
+  expect((await readPlan(fixture, planId)).userAction).toMatchObject({
+    missing: ["connections"],
+    connections: [{ candidates: [{ id: legacy.id }], autoSelected: false }],
+  });
+
+  fixture.operations.connections.listProviderConnections = async () => [
+    legacy, current, providerConnection(provider, "conn_takoformUnknown"),
+  ];
+  expect((await readPlan(fixture, planId)).userAction.connections[0].selectedConnectionId).toBeUndefined();
+
+  const explicit = await answer(fixture, planId, {
+    expectedGeneration: paused.installPlan.generation,
+    providerBindings: [{ ...binding, connectionId: legacy.id }],
+  });
+  expect(explicit.status).toBe(200);
+  expect((await explicit.json()).userAction.connections[0]).toMatchObject({
+    selectedConnectionId: legacy.id,
+    autoSelected: false,
+  });
+  expect(fixture.counts.capsule).toBe(0);
+});
+
 test("install attempt asks for connections when no single candidate exists and validates answers", async () => {
   const fixture = attemptFixture({
     providerConnections: [

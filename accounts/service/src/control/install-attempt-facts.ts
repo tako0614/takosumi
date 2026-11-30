@@ -36,6 +36,10 @@ import type {
   CapsuleRootModuleVariableDeclaration,
 } from "takosumi-contract/capsules";
 import { isWorkspaceBindableOperatorConnection } from "takosumi-contract/connections";
+import {
+  isProviderRuntimeInputs,
+  providerVersionMeetsRuntimeInputFloor,
+} from "takosumi-contract/credential-recipes";
 import { sameProviderSource } from "takosumi-contract/provider-env-rules";
 import { isSecretKey } from "takosumi-contract/redaction";
 import type { SourceSnapshot } from "takosumi-contract/sources";
@@ -135,6 +139,10 @@ export function attemptInputFacts(input: {
   readonly baseConfig: InstallConfig;
   readonly repositoryManifest: boolean;
 }): AttemptInputFactsResult {
+  const runtimeBindings = input.installConfig.runtimeBindingMaterialization;
+  const needsRuntimeInputs = Boolean(
+    runtimeBindings?.generatedSecrets?.length || runtimeBindings?.oidcClient,
+  );
   const requirements: GitInstallAttemptRequirement[] = input.report
     .rootProviderRequirements
     .filter((requirement) => requirement.credentialRequired === true)
@@ -143,6 +151,9 @@ export function attemptInputFacts(input: {
       moduleLocalName: requirement.moduleLocalName,
       ...(requirement.childAlias !== undefined
         ? { childAlias: requirement.childAlias }
+        : {}),
+      ...(needsRuntimeInputs && requirement.version !== undefined
+        ? { runtimeInputProviderVersion: requirement.version }
         : {}),
     }));
   let variables: GitInstallPlanVariablePresentation[];
@@ -449,13 +460,13 @@ export async function connectionRequirements(
   const explicit = plan.options.providerBindings ?? [];
   // The committed app is owned by the person who started the install.
   return facts.requirements.map((requirement) => {
-    const candidates: GitInstallPlanConnectionCandidate[] = connections
-      .filter((connection) =>
-        workspace.id === plan.workspaceId &&
-        isOfferableConnection(connection, workspace, plan.createdBy, personalOwner) &&
-        sameProviderSource(requirement.provider, connection.providerSource) &&
-        connectionAllowed(connection, policy)
-      )
+    const eligible = connections.filter((connection) =>
+      workspace.id === plan.workspaceId &&
+      isOfferableConnection(connection, workspace, plan.createdBy, personalOwner) &&
+      sameProviderSource(requirement.provider, connection.providerSource) &&
+      connectionAllowed(connection, policy)
+    );
+    const candidates: GitInstallPlanConnectionCandidate[] = eligible
       .map((connection) => ({
         id: connection.id,
         displayName: connection.displayName || connection.id,
@@ -464,8 +475,19 @@ export async function connectionRequirements(
       }))
       .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
     const answer = explicit.find((binding) => sameRequirement(requirement, binding));
+    const providerVersion = requirement.runtimeInputProviderVersion;
+    // Known recipe versions inform automatic selection only. Retained facts
+    // without a pin and connections without a declaration keep the old choice.
+    const automatic = providerVersion !== undefined &&
+      providerVersionMeetsRuntimeInputFloor(providerVersion, providerVersion) &&
+      eligible.every((connection) => isProviderRuntimeInputs(connection.credentialRecipe?.runtimeInputs))
+      ? eligible.filter((connection) => providerVersionMeetsRuntimeInputFloor(
+          providerVersion,
+          connection.credentialRecipe?.runtimeInputs?.minimumProviderVersion ?? "",
+        ))
+      : eligible;
     const selected = answer?.connectionId ??
-      (candidates.length === 1 ? candidates[0]!.id : undefined);
+      (automatic.length === 1 ? automatic[0]!.id : undefined);
     return {
       provider: requirement.provider,
       moduleLocalName: requirement.moduleLocalName,
@@ -494,7 +516,7 @@ export function connectionsReady(
   );
 }
 
-/** Exact binding answers for the atomic creation (explicit or only choice). */
+/** Exact binding answers for atomic creation, including any automatic selection. */
 export function effectiveProviderBindings(
   rows: readonly GitInstallPlanConnectionRequirement[],
 ): readonly GitInstallPlanProviderBindingRequest[] {
