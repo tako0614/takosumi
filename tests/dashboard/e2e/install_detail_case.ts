@@ -1944,6 +1944,31 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       await expectNothingStored(page, "edited.example.com");
       expect(errors).toEqual([]);
     });
+    test("a different source ref gets its own automatically selected connection", async ({ page }) => {
+      const connection = { ...PORTABLE_CLOUDFLARE_PROVIDER_CONNECTIONS[1], status: "verified" };
+      let connectionId = "pc_previous";
+      const f = await detailFixture(page, base, true, false, "not_applicable", {
+        connections: () => [{ ...connection, id: connectionId, displayName: connectionId }],
+        planRunIdFor: (sequence) => sequence === 1 ? planId : "run_retry_fixture_new_ref",
+      });
+      await page.goto(sourceUrl);
+      await openInstallSheet(page);
+      await waitForPlan(page);
+      await expandDetails(page, "install-customization");
+      await expandDetails(page, "install-version-choice");
+      connectionId = "pc_current";
+      const ref = "abcdef0123456789abcdef0123456789abcdef01";
+      const input = page.getByTestId("install-version");
+      await input.fill(ref);
+      await input.press("Enter");
+      await expect.poll(() => f.attempts.log.creates.length).toBe(2);
+      await waitForPlan(page);
+      expect(f.attempts.log.creates[1]).toMatchObject({ source: { ref } });
+      expect(f.attempts.latest()?.options.providerBindings ?? []).toEqual([]);
+      expect(JSON.stringify(f.attempts.log.creates)).not.toContain("pc_previous");
+      expect(JSON.stringify(f.attempts.log.answers)).not.toContain("pc_previous");
+      expect(f.mutations.some((mutation) => mutation.endsWith("/apply"))).toBe(false);
+    });
     for (const cost of ["rated_zero", "not_applicable", "unrated", "unavailable"] as const) {
       test(`review exposes planned resources and the ${cost} cost before the Install click`, async ({ page }) => {
         if (cost === "rated_zero") await page.clock.install();

@@ -44,6 +44,8 @@ export interface GitInstallAttemptRequirement {
   readonly provider: string;
   readonly moduleLocalName: string;
   readonly childAlias?: string;
+  /** Exact analyzed release when host-delivered runtime bindings are needed. */
+  readonly runtimeInputProviderVersion?: string;
 }
 
 /**
