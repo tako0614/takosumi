@@ -33,15 +33,19 @@ import type {
   OidcClientRecord,
   PasskeyCredentialRecord,
   PersonalAccessTokenInventoryPage,
-  PersonalAccessTokenInventoryPageInput,
-  PersonalAccessTokenRecord,
-  PersonalAccessTokenAppAttenuation,
   PrivacyRequestRecord,
   TakosumiAccountRecord,
   TokenRecord,
   UpstreamIdentityRecord,
 } from "./store.ts";
-import { assertPersonalAccessTokenAppAttenuation, assertPersonalAccessTokenInventoryPageInput, personalAccessTokenStoredAppIdsAreWellFormed } from "./store.ts";
+import {
+  assertPersonalAccessTokenAppAttenuation,
+  assertPersonalAccessTokenInventoryPageInput,
+  personalAccessTokenStoredAppIdsAreWellFormed,
+  type PersonalAccessTokenAppAttenuation,
+  type PersonalAccessTokenInventoryPageInput,
+  type PersonalAccessTokenRecord,
+} from "./pat-record-policy.ts";
 import {
   D1NotificationPusherRecords,
   type NotificationPusherStore,
