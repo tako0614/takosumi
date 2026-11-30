@@ -1327,13 +1327,14 @@ function Inner(props: { readonly session: SessionRecord }) {
     const sessionIsCurrent = currentSessionCheck();
     const isCurrent = () => ownsApply(attempt) && sessionIsCurrent() &&
       props.session.subject === subject && props.session.primaryAccountId === primaryAccountId;
-    if (!isCurrent()) return;
+    const canContinue = () => !isRouting() && isCurrent();
+    if (!canContinue()) return;
 
     try {
       // The old Run and immutable snapshot remain in history. The server
       // atomically checks that only the never-applied app is abandoned.
       const currentCapsule = await getCapsule(instId, { isCurrent, cache: "no-store" });
-      if (!isCurrent()) return;
+      if (!canContinue()) return;
       if (
         currentCapsule.id !== instId ||
         currentCapsule.workspaceId !== currentRun.workspaceId ||
@@ -1355,7 +1356,7 @@ function Inner(props: { readonly session: SessionRecord }) {
           getSource(currentCapsule.sourceId, { isCurrent }),
           getInstallConfig(currentCapsule.installConfigId, { isCurrent }),
         ]);
-        if (!isCurrent()) return;
+        if (!canContinue()) return;
         restartPath = installReturnPathFromPrefill({
           git: source.url,
           sourcePath: source.defaultPath,
@@ -1367,7 +1368,7 @@ function Inner(props: { readonly session: SessionRecord }) {
         throw new Error(t("run.restartLatestSourceUnavailable"));
       }
 
-      const pending = { controller: new AbortController(), isCurrent };
+      const pending = { controller: new AbortController(), isCurrent: canContinue };
       setRestartConfirmation(pending);
       const accepted = await confirm({
         title: t("run.restartLatestSourceConfirm.title"),
@@ -1378,25 +1379,32 @@ function Inner(props: { readonly session: SessionRecord }) {
         signal: pending.controller.signal,
       });
       if (restartConfirmation() === pending) setRestartConfirmation(undefined);
-      if (!accepted || !isCurrent()) return;
+      if (!accepted || !canContinue()) return;
 
       // After a dropped response the server may report alreadyDeleted; the
       // destroyed projection is still required before navigation.
-      pendingRestart = { path: restartPath, sourceId: currentCapsule.sourceId,
+      const restart = { path: restartPath, sourceId: currentCapsule.sourceId,
         installConfigId: currentCapsule.installConfigId, isCurrent };
       const abandoned = await abandonUnappliedCapsule({
         id: currentCapsule.id,
         workspaceId: currentCapsule.workspaceId,
-      }, { isCurrent });
+      }, {
+        isCurrent,
+        beforeDispatch: () => {
+          guardRunDispatch();
+          pendingRestart = restart;
+        },
+      });
       if (!isCurrent()) return;
       if (!abandoned) {
         throw new Error(t("run.restartLatestSourceUnavailable"));
       }
-      pendingRestart = undefined;
       clearWorkspaceProjectionCaches(currentCapsule.workspaceId);
+      if (isRouting()) return;
+      pendingRestart = undefined;
       navigate(appendAppHandoff(restartPath, appHandoff) ?? restartPath);
     } catch (cause) {
-      if (isCurrent()) throw cause;
+      if (cause !== leavingReview && isCurrent()) throw cause;
     }
   });
 
