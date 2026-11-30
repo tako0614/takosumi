@@ -3677,9 +3677,11 @@ export async function listStateVersions(
  */
 export async function getStateVersion(
   stateVersionId: string,
+  scope: ControlReadScope = {},
 ): Promise<PublicStateVersion> {
   const body = await controlFetch<{ stateVersion: PublicStateVersion }>(
     `${BASE}/state-versions/${encodeURIComponent(stateVersionId)}`,
+    scope,
   );
   return body.stateVersion;
 }

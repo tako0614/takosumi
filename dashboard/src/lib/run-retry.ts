@@ -23,8 +23,10 @@ import {
   destroyPlanCapsule,
   extractRunId,
   getRun,
+  getStateVersion,
   matchesReviewedApplyRun,
   planCapsule,
+  type PublicStateVersion,
   type Run,
 } from "./control-api.ts";
 import { initialPlanRetryReport } from "./initial-plan-retry.ts";
@@ -57,6 +59,7 @@ export type RetryChange =
 
 export interface RetryPlanApi {
   readonly getRun: typeof getRun;
+  readonly getStateVersion: typeof getStateVersion;
   readonly destroyPlanCapsule: typeof destroyPlanCapsule;
   readonly planCapsule: (
     capsuleId: string,
@@ -75,6 +78,7 @@ export interface RetryPlanApi {
 
 const STANDARD_REQUESTS = {
   getRun,
+  getStateVersion,
   destroyPlanCapsule,
   planCapsule,
   planTracked: (capsuleId, isCurrent) => planCapsule(capsuleId, { isCurrent }),
@@ -94,8 +98,9 @@ export function retryChangeForRun(input: {
   readonly run: Run;
   readonly plan?: Run;
   readonly capsule: Capsule;
+  readonly currentState?: PublicStateVersion;
 }): RetryChange {
-  const { run, plan, capsule } = input;
+  const { run, plan, capsule, currentState } = input;
   if (!run.capsuleId || capsule.id !== run.capsuleId || capsule.workspaceId !== run.workspaceId) {
     throw new ControlApiError(409, "retry_plan_identity_mismatch", t("controlError.sourceRevisionMismatch"));
   }
@@ -103,9 +108,25 @@ export function retryChangeForRun(input: {
     throw new ControlApiError(409, run.errorCode, runFailureHint(run.errorCode));
   }
   if (isRemoval(run.type)) return { kind: "removal" };
-  const initialReport = initialPlanRetryReport(run, capsule);
+  const reviewed = plan ?? run;
+  const firstInstall = (reviewed.baseStateGeneration ?? run.baseStateGeneration) === 0;
+  if (firstInstall && (capsule.currentStateGeneration !== 0 || capsule.currentStateVersionId)) {
+    // An initial Apply can save partial state. Keep the existing recovery
+    // Plan when the current state came from that exact failed Apply.
+    if (
+      run.type === "apply" && run.status === "failed" && capsule.status === "error" &&
+      capsule.currentStateVersionId && currentState?.id === capsule.currentStateVersionId &&
+      currentState.generation === capsule.currentStateGeneration &&
+      currentState.createdByRunId === run.id && currentState.capsuleId === capsule.id &&
+      currentState.workspaceId === capsule.workspaceId && currentState.environment === capsule.environment
+    ) {
+      return { kind: "installed", stateVersionId: currentState.id, recorded: false };
+    }
+    throw new ControlApiError(409, "retry_plan_review_mismatch", t("runError.stateGenerationMismatch"));
+  }
+  const initialReport = initialPlanRetryReport(reviewed, capsule);
   const isUpdatedPlan = (run.baseStateGeneration ?? 0) > 0 && capsule.currentStateGeneration > 0;
-  if (run.type === "plan" && !isUpdatedPlan && !initialReport) {
+  if (!initialReport && ((run.type === "plan" && !isUpdatedPlan) || plan?.baseStateGeneration === 0)) {
     throw new ControlApiError(409, "retry_plan_review_mismatch", t("controlError.compatibilityStale"));
   }
   if (capsule.currentStateGeneration === 0) {
@@ -130,16 +151,27 @@ export function retryChangeForRun(input: {
 export async function previewRetryChange(
   run: Run,
   capsule: Capsule,
-  api: Pick<RetryPlanApi, "getRun"> = STANDARD_REQUESTS,
+  api: Pick<RetryPlanApi, "getRun" | "getStateVersion"> = STANDARD_REQUESTS,
   isCurrent?: () => boolean,
 ): Promise<RetryChange> {
   const planId = run.type === "apply" ? run.planRunId : undefined;
-  if (!planId) return retryChangeForRun({ run, capsule });
-  const plan = await api.getRun(planId, isCurrent ? { isCurrent } : {});
-  if (!plan || !matchesReviewedApplyRun(plan, run)) {
-    throw new ControlApiError(409, "retry_plan_identity_mismatch", t("controlError.sourceRevisionMismatch"));
+  let plan: Run | undefined;
+  if (planId) {
+    plan = await api.getRun(planId, isCurrent ? { isCurrent } : {});
+    if (!plan || !matchesReviewedApplyRun(plan, run)) {
+      throw new ControlApiError(409, "retry_plan_identity_mismatch", t("controlError.sourceRevisionMismatch"));
+    }
   }
-  return retryChangeForRun({ run, plan, capsule });
+  const currentStateId = run.type === "apply" && run.status === "failed" &&
+    !runApplyRequiresRecovery(run) && capsule.status === "error" &&
+    run.capsuleId === capsule.id && run.workspaceId === capsule.workspaceId &&
+    (plan?.baseStateGeneration ?? run.baseStateGeneration) === 0
+    ? capsule.currentStateVersionId
+    : undefined;
+  const currentState = currentStateId && (isCurrent?.() ?? true)
+    ? await api.getStateVersion(currentStateId, { cache: "no-store", isCurrent })
+    : undefined;
+  return retryChangeForRun({ run, plan, capsule, currentState });
 }
 
 /** Plans the failed run's change again; resolves to the new Plan's id. */
