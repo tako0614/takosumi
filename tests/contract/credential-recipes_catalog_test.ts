@@ -188,13 +188,23 @@ test("only the Takoform recipe declares the run-scoped sensitive input protocol"
       declaring.push(`${recipe.id}/${authMode}`);
       expect(isRecord(declaration)).toBe(true);
       const record = declaration as Record<string, unknown>;
+      const targeted = authMode === "host-v2-worker-token";
       expect(Object.keys(record).sort()).toEqual([
         "contract",
         "map_argument",
         "minimum_provider_version",
         "nonce_argument",
+        ...(targeted ? ["target"] : []),
       ]);
-      expect(record.contract).toBe("takosumi.provider-runtime-inputs/v1");
+      expect(record.contract).toBe(targeted
+        ? "takosumi.provider-runtime-inputs/v2"
+        : "takosumi.provider-runtime-inputs/v1");
+      if (targeted) {
+        expect(record.target).toEqual({
+          argument: "runtime_input_resource",
+          module_output: "worker_version_name",
+        });
+      }
       for (const key of ["nonce_argument", "map_argument"] as const) {
         const name = record[key];
         expect(typeof name === "string" && isOpenTofuIdentifier(name)).toBe(
@@ -216,7 +226,7 @@ test("only the Takoform recipe declares the run-scoped sensitive input protocol"
       expect(Array.isArray(recipe.terraform_source)).toBe(true);
     }
   }
-  expect(declaring).toEqual(["takoform/token"]);
+  expect(declaring.sort()).toEqual(["takoform/host-v2-worker-token", "takoform/token"]);
 });
 
 test("targeted runtime input descriptors pin an exact provider argument and child output", () => {
@@ -293,10 +303,29 @@ test("the generated recipe asset carries the protocol shape and no value source"
 
   for (const recipe of REFERENCE_CREDENTIAL_RECIPES) {
     for (const [authMode, mode] of Object.entries(recipe.authModes)) {
-      if (recipe.id === "takoform" && authMode === "token") continue;
+      if (recipe.id === "takoform" &&
+          (authMode === "token" || authMode === "host-v2-worker-token")) continue;
       expect(mode.runtimeInputs).toBeUndefined();
     }
   }
+});
+
+test("the explicit v2 Worker auth mode uses a direct Host bearer and a v2 target", () => {
+  const recipe = REFERENCE_INSTALLED_CREDENTIAL_RECIPES.find((item) => item.id === "takoform");
+  const mode = recipe?.authModes["host-v2-worker-token"];
+  expect(mode).toEqual({
+    env: { TAKOFORM_TOKEN: { from: "secret", name: "token" } },
+    runtimeInputs: {
+      contract: "takosumi.provider-runtime-inputs/v2",
+      nonceArgument: "runtime_input_nonce",
+      mapArgument: "runtime_inputs",
+      minimumProviderVersion: "5.0.0",
+      target: { argument: "runtime_input_resource", moduleOutput: "worker_version_name" },
+    },
+  });
+  expect(isProviderRuntimeInputs(mode?.runtimeInputs)).toBe(true);
+  expect(providerVersionMeetsRuntimeInputFloor("4.1.0", "5.0.0")).toBe(false);
+  expect(providerVersionMeetsRuntimeInputFloor("5.0.0", "5.0.0")).toBe(true);
 });
 
 test.each([

@@ -35,3 +35,16 @@ auth_modes:
       TAKOFORM_SPACE:
         from: value
         name: space
+  host-v2-worker-token:
+    runtime_inputs:
+      contract: takosumi.provider-runtime-inputs/v2
+      nonce_argument: runtime_input_nonce
+      map_argument: runtime_inputs
+      minimum_provider_version: 5.0.0
+      target:
+        argument: runtime_input_resource
+        module_output: worker_version_name
+    env:
+      TAKOFORM_TOKEN:
+        from: secret
+        name: token
