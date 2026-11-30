@@ -162,6 +162,8 @@ export type UninstallConnectionReviewStage = "before_approval" | "refused" | "fa
 
 const READINESS_READ_ATTEMPTS = 3;
 const READINESS_RETRY_DELAY_MS = 1_000;
+const READINESS_POLL_INTERVAL_MS = 3_000;
+const READINESS_WAIT_MS = 30_000;
 
 export function installRunStatusTone(
   type: string,
@@ -199,6 +201,7 @@ export interface InstallReadinessReaders {
 
 type InstallReadinessResult =
   | { readonly kind: "state"; readonly value: StateVersionReadiness }
+  | { readonly kind: "paused" }
   | { readonly kind: "read-failed"; readonly cause: unknown };
 
 function isAbortError(cause: unknown): boolean {
@@ -517,13 +520,26 @@ export default function InstallExecution(props: Props) {
       activeReadinessController?.abort();
       const controller = new AbortController();
       activeReadinessController = controller;
+      const { signal } = controller;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      const waitLimit = new Promise<InstallReadinessResult>((resolve) => {
+        deadline = setTimeout(() => {
+          resolve({ kind: "paused" });
+          controller.abort();
+        }, READINESS_WAIT_MS);
+      });
+      const poll = async (): Promise<InstallReadinessResult> => {
+        while (!signal.aborted) {
+          const state = await readInstallReadiness(key, defaultReadinessReaders, { signal });
+          if (state === "ready" || state === "activation_failed") {
+            return { kind: "state", value: state };
+          }
+          await new Promise<void>((resolve) => setTimeout(resolve, READINESS_POLL_INTERVAL_MS));
+        }
+        throwReadAbort(signal);
+      };
       try {
-        return {
-          kind: "state",
-          value: await readInstallReadiness(key, defaultReadinessReaders, {
-            signal: controller.signal,
-          }),
-        };
+        return await Promise.race([poll(), waitLimit]);
       } catch (cause) {
         // controlFetch already redirects expired sessions to sign-in. Keep
         // that authority transition (and resource cancellation) intact; only
@@ -539,6 +555,8 @@ export default function InstallExecution(props: Props) {
         }
         throw cause;
       } finally {
+        clearTimeout(deadline);
+        controller.abort();
         if (activeReadinessController === controller) {
           activeReadinessController = undefined;
         }
@@ -552,11 +570,11 @@ export default function InstallExecution(props: Props) {
   });
   onCleanup(() => activeReadinessController?.abort());
 
-  // Raw `.latest` on purpose: ordinary read failures come back as
-  // `read-failed` (inline retry), but an UNEXPECTED error is rethrown by the
-  // fetcher so it escapes to the page error boundary — fail closed, never an
-  // Open link for an install whose readiness is unknown.
+  // Keep the review visible while the read is pending. After it settles,
+  // ordinary failures show an inline retry and unexpected errors reach the
+  // page error boundary rather than offering Open for an unknown app state.
   const readinessState = () => {
+    if (readiness.loading) return undefined;
     const result = readiness.latest;
     return result?.kind === "state" ? result.value : undefined;
   };
@@ -568,11 +586,12 @@ export default function InstallExecution(props: Props) {
       ? friendlyError(result.cause, t)
       : undefined;
   });
+  const readinessPaused = () => !readiness.loading && readiness.latest?.kind === "paused";
 
   createEffect(() => {
     if (!readinessKey()) return;
     if (readiness.loading) return;
-    if (readinessFailure()) return;
+    if (readinessFailure() || readinessPaused()) return;
     const state = readinessState();
     if (state === "ready") {
       props.onDone();
@@ -580,10 +599,7 @@ export default function InstallExecution(props: Props) {
     }
     if (state === "activation_failed") {
       setError(t("installStore.activationFailed"));
-      return;
     }
-    const timer = globalThis.setTimeout(() => void refetchReadiness(), 3_000);
-    onCleanup(() => globalThis.clearTimeout(timer));
   });
 
   // A removal has no new runtime to wait for: its finished Apply is the end.
@@ -1110,6 +1126,7 @@ export default function InstallExecution(props: Props) {
                 isApplyRun(current().type) &&
                 !failed() &&
                 !readinessFailure() &&
+                !readinessPaused() &&
                 readinessState() !== "activation_failed"
               }
             >
@@ -1133,45 +1150,46 @@ export default function InstallExecution(props: Props) {
             <Show
               when={
                 current().type === "apply" &&
-                !readiness.loading &&
-                readinessFailure()
+                (readinessFailure() || readinessPaused())
               }
             >
-              {(failure) => (
-                <div class="iv-error" role="alert">
-                  <AlertCircle size={18} aria-hidden="true" />
-                  <div>
-                    <strong>{t("installStore.readinessFailed")}</strong>
-                    <p>{failure().message}</p>
-                    <Show when={failure().detail}>
-                      {(detail) => (
-                        <details class="wb-inline-details">
-                          <summary>{t("common.details")}</summary>
-                          <pre class="wa-pre">{detail()}</pre>
-                        </details>
-                      )}
-                    </Show>
-                    <div class="iv-action-row">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        busy={readiness.loading}
-                        disabled={readiness.loading}
-                        onClick={retryReadiness}
-                      >
-                        {t("common.retry")}
-                      </Button>
-                      <Button
-                        href={`/runs/${encodeURIComponent(current().id)}`}
-                        variant="ghost"
-                        icon={<ExternalLink size={16} />}
-                      >
-                        {t("installStore.runDetails")}
-                      </Button>
-                    </div>
+              <div class="iv-error" role="alert">
+                <AlertCircle size={18} aria-hidden="true" />
+                <div>
+                  <strong>{t(readinessPaused() ? "installStore.readinessPaused" : "installStore.readinessFailed")}</strong>
+                  <Show when={readinessFailure()}>
+                    {(failure) => (
+                      <>
+                        <p>{failure().message}</p>
+                        <Show when={failure().detail}>
+                          {(detail) => (
+                            <details class="wb-inline-details">
+                              <summary>{t("common.details")}</summary>
+                              <pre class="wa-pre">{detail()}</pre>
+                            </details>
+                          )}
+                        </Show>
+                      </>
+                    )}
+                  </Show>
+                  <div class="iv-action-row">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={retryReadiness}
+                    >
+                      {t(readinessPaused() ? "installStore.checkReadinessAgain" : "common.retry")}
+                    </Button>
+                    <Button
+                      href={`/runs/${encodeURIComponent(current().id)}`}
+                      variant="ghost"
+                      icon={<ExternalLink size={16} />}
+                    >
+                      {t("installStore.runDetails")}
+                    </Button>
                   </div>
                 </div>
-              )}
+              </div>
             </Show>
 
             <Show when={failed()}>

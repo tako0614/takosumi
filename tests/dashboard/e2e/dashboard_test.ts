@@ -1,5 +1,6 @@
 import { registerHomeSearchCases } from "./home_search_case.ts";
 import { REFERENCE_CREDENTIAL_RECIPES } from "../../../providers/credential-recipes.generated.ts";
+import { INSTALLED_APP_PROJECTION } from "../../../contract/installed-apps.ts";
 import { registerInstallDetailCases } from "./install_detail_case.ts";
 import { registerAppPageCases } from "./app_page_case.ts";
 import { registerInterfaceLinksCases } from "./interface_links_case.ts";
@@ -429,6 +430,9 @@ async function stubProviderDestinationFixture(
     });
     if (attempt) return route.fulfill({ status: attempt.status, json: attempt.json });
     if (path === "/api/v1/credential-recipes") return route.fulfill({ json: { recipes: REFERENCE_CREDENTIAL_RECIPES } });
+    if (path === "/api/v1/apps" && url.searchParams.get("projection") === INSTALLED_APP_PROJECTION) {
+      return route.fulfill({ json: { projection: INSTALLED_APP_PROJECTION, installedApps: [], complete: true } });
+    }
     if (path === "/api/v1/apps") return route.fulfill({ json: { apps: [{
       capsuleId: "cap_provider_destination_e2e",
       name: "cloudflare-service",
@@ -989,6 +993,65 @@ test.describe("Takosumi dashboard browser surface", () => {
     expect(fixture.applyPosts).toHaveLength(1);
     await assertNoPageErrors(errors);
   });
+
+  test("a stalled install readiness read can be checked again without repeating Apply", async ({ page }) => {
+    test.skip(mode !== "portable", "synthetic readiness deadline is portable-only");
+    await page.clock.install();
+    const errors = pageErrors(page);
+    const versionsPath = "/api/v1/capsules/cap_provider_destination_e2e/state-versions";
+    const failures: string[] = [];
+    page.on("requestfailed", (request) => {
+      if (new URL(request.url()).pathname === versionsPath) {
+        failures.push(request.failure()?.errorText ?? "");
+      }
+    });
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    let releaseRead!: () => void;
+    const held = new Promise<void>((resolve) => { releaseRead = resolve; });
+    let first = true;
+    const fixture = await startReadinessBrowserFixture(page, async (route) => {
+      if (first) {
+        first = false;
+        markStarted();
+        await held;
+        return route.abort().catch(() => undefined);
+      }
+      return route.fulfill({ json: { stateVersions: [{
+        id: "sv_provider_apply_e2e", capsuleId: "cap_provider_destination_e2e",
+        createdByRunId: "run_provider_apply_e2e",
+      }] } });
+    });
+    try {
+      await fixture.startApply();
+      await started;
+      const writes: string[] = [];
+      page.on("request", (request) => {
+        if (shouldRecordControlPlaneMutation(mode, new URL(page.url()).origin, request.url(), request.method())) {
+          writes.push(request.method());
+        }
+      });
+      const review = installReview(page);
+      await expect(review.getByText("You can open the app when it is ready.")).toBeVisible();
+      await page.clock.fastForward(31_000);
+      await expect(review.getByText("The change was applied. App readiness hasn't been confirmed yet.")).toBeVisible();
+      await expect.poll(() => failures).toEqual([expect.stringMatching(/ERR_ABORTED/u)]);
+      await expect(review.getByRole("link", { name: "Technical details" })).toHaveAttribute("href", "/runs/run_provider_apply_e2e");
+      await expect(review.getByRole("link", { name: "Open", exact: true })).toHaveCount(0);
+      await page.clock.fastForward(31_000);
+      expect(fixture.readinessRequests).toHaveLength(1);
+
+      await review.getByRole("button", { name: "Check again" }).click();
+      await expect(page.getByTestId("install-complete")).toBeVisible();
+      expect(fixture.readinessRequests).toHaveLength(2);
+      expect(fixture.applyPosts).toHaveLength(1);
+      expect(writes).toEqual([]);
+      await assertNoPageErrors(errors);
+    } finally {
+      releaseRead();
+    }
+  });
+
   test("Store install waits for apply-linked readiness before opening", async ({ page }) => {
     test.skip(mode !== "portable", "synthetic install lifecycle is portable-only");
     await page.clock.install();
