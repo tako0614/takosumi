@@ -1,12 +1,12 @@
-import { authenticatePasskey, registerPasskeyCredential } from "./identity.ts";
+import { authenticatePasskey, registerPasskeyCredential } from "../identity.ts";
 import {
   createPasskeyAuthenticationOptions,
   createPasskeyRegistrationOptions,
   verifyPasskeyAttestationFormat,
   verifyPasskeyRegistrationClientData,
-} from "./passkeys/passkey.ts";
-import type { AccountsStore } from "./store.ts";
-import type { PasskeyHttpOptions } from "./auth-options.ts";
+} from "./passkey.ts";
+import type { AccountsStore } from "../store.ts";
+import type { PasskeyHttpOptions } from "../auth-options.ts";
 import {
   errorJson,
   base64UrlBytesValue,
@@ -17,30 +17,30 @@ import {
   stringArrayValue,
   stringValue,
   takosumiSubjectValue,
-} from "./http-helpers.ts";
+} from "../http-helpers.ts";
 import {
   extractAccountSessionId,
   requireAccountSession,
   rotateAccountSession,
   serializeAccountSessionCookie,
-} from "./account-session.ts";
+} from "../account-session.ts";
 import {
   accountLoginNotAllowedResponse,
   accountMatchesLoginAllowlist,
   type LoginEmailAllowlist,
-} from "./login-email-allowlist.ts";
+} from "../login-email-allowlist.ts";
 import {
   type PasskeyChallengeIntent,
   passkeyChallengeKey,
   legacyPasskeyChallengeKey,
-} from "./passkeys/passkey-challenge-store.ts";
-import { consoleErrorRedacted } from "./redacted-log.ts";
+} from "./passkey-challenge-store.ts";
+import { consoleErrorRedacted } from "../redacted-log.ts";
 import {
   PASSKEY_CHALLENGE_TTL_MS,
   PASSKEY_SUBJECT_MAX_BYTES,
   PASSKEY_SESSION_MAX_BYTES,
   passkeyComponentWithinBytes,
-} from "./passkeys/passkey-challenge-policy.ts";
+} from "./passkey-challenge-policy.ts";
 
 /**
  * Server-minted passkey challenge handling. Browsers must NOT pick their own

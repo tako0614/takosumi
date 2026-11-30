@@ -1,4 +1,4 @@
-import type { D1Database, D1PreparedStatement, D1Result } from "./d1-binding-types.ts";
+import type { D1Database, D1PreparedStatement, D1Result } from "../d1-binding-types.ts";
 import {
   passkeyChallengeAdmissionPolicy,
   passkeyChallengeSweepLimit,
@@ -6,7 +6,7 @@ import {
   type PasskeyChallengeAdmissionInput,
   type PasskeyChallengeSweepInput,
   type PasskeyChallengeSweepResult,
-} from "./passkeys/passkey-challenge-policy.ts";
+} from "./passkey-challenge-policy.ts";
 
 const DOCUMENTS = "takosumi_accounts_documents";
 const BUCKET = "passkey_challenges";

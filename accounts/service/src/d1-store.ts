@@ -4,7 +4,7 @@ import type { PasswordAuthStore } from "./password-store.ts";
 import type { ConnectionOAuthAttemptRecord, ConnectionOAuthAttemptSweepInput, ConnectionOAuthAttemptSweepResult } from "./connection-oauth-attempt.ts";
 import { prepareInterfaceInvocationAccessRecord } from "../../../contract/internal-interface-invocation-source.ts";
 import { HostedIdentityRecords } from "./hosted-identity-records.ts";
-import { admitD1PasskeyChallenge, pruneD1PasskeyChallenges } from "./passkey-challenge-d1.ts";
+import { admitD1PasskeyChallenge, pruneD1PasskeyChallenges } from "./passkeys/passkey-challenge-d1.ts";
 import type { PasskeyChallengeAdmissionInput, PasskeyChallengeSweepInput, PasskeyChallengeSweepResult } from "./passkeys/passkey-challenge-policy.ts";
 import type { IdentityOperationReceiptRecord, AccountEmailProofRecord, HostedGrantAuthorityInput, HostedGrantAuthoritySnapshot, HostedOidcGrantRecord, IdentityMergeMutation, IdentityMergeOperation, UnlinkUpstreamIdentityInput, UpstreamIdentityStatusRecord, UpstreamLoginTransactionRecord } from "./identity-state.ts";
 import { D1IdentityRecordRepository } from "./d1-identity-records.ts";
