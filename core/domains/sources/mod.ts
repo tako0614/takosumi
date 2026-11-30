@@ -46,9 +46,11 @@ import {
 import { sha256HexOfStringAsync } from "../../shared/runtime/hash.ts";
 import {
   OpenTofuControllerError,
+  isWorkspaceManagementAdmissionConflict,
   requireNonEmptyString,
   sourceSyncRequiredError,
   structuredErrorReason,
+  workspaceManagementAdmissionConflictError,
 } from "../deploy-control/errors.ts";
 import type {
   OpenTofuControlStore,
@@ -355,7 +357,7 @@ export class SourcesService {
       const committed = await this.#store.getSource(request.id);
       if (committed) return adopt(committed);
       if (error instanceof WorkspaceManagementAdmissionConflictError) {
-        throw workspaceManagementAdmissionErrorFor();
+        throw workspaceManagementAdmissionConflictError();
       }
       throw error;
     }
@@ -501,7 +503,7 @@ export class SourcesService {
       return { source: toPublicSource(result.source), hookSecret };
     } catch (error) {
       if (error instanceof WorkspaceManagementAdmissionConflictError) {
-        throw workspaceManagementAdmissionErrorFor();
+        throw workspaceManagementAdmissionConflictError();
       }
       throw error;
     }
@@ -586,7 +588,7 @@ export class SourcesService {
       },
     }).catch((error: unknown) => {
       if (error instanceof WorkspaceManagementAdmissionConflictError) {
-        throw workspaceManagementAdmissionErrorFor();
+        throw workspaceManagementAdmissionConflictError();
       }
       throw error;
     });
@@ -614,7 +616,7 @@ export class SourcesService {
         { reason: "source_has_in_flight_run" },
       );
     }
-    throw workspaceManagementAdmissionErrorFor();
+    throw workspaceManagementAdmissionConflictError();
   }
 
   /**
@@ -1026,7 +1028,7 @@ export class SourcesService {
           await this.#captureWorkspaceManagementAuthority(stored.workspaceId);
       } catch (error) {
         if (!isWorkspaceManagementAdmissionConflict(error)) throw error;
-        workspaceManagementAdmissionError = workspaceManagementAdmissionErrorFor();
+        workspaceManagementAdmissionError = workspaceManagementAdmissionConflictError();
       }
     }
     const intent = options.intent ?? "observe";
@@ -1164,7 +1166,7 @@ export class SourcesService {
       // A known draining/released Workspace may still return exact existing
       // rows above, but must never allocate or enqueue new management work.
       throw workspaceManagementAdmissionError ??
-        workspaceManagementAdmissionErrorFor();
+        workspaceManagementAdmissionConflictError();
     }
     const runId = coordinator?.runId ?? this.#newId("ssr");
     const snapshotId = coordinator?.snapshotId ?? this.#newId("snap");
@@ -1222,7 +1224,7 @@ export class SourcesService {
       );
     } catch (error) {
       if (error instanceof WorkspaceManagementAdmissionConflictError) {
-        throw workspaceManagementAdmissionErrorFor();
+        throw workspaceManagementAdmissionConflictError();
       }
       throw error;
     }
@@ -1367,7 +1369,7 @@ export class SourcesService {
       : undefined;
     const recovered = await recover();
     if (recovered) return recovered;
-    if (!input.authority) throw workspaceManagementAdmissionErrorFor();
+    if (!input.authority) throw workspaceManagementAdmissionConflictError();
 
     const nowIso = this.#now().toISOString();
     const runningRun: Run = {
@@ -1387,7 +1389,7 @@ export class SourcesService {
       admission = await this.#store.beginCompatibilityCheckRun(runningRun, input.authority);
     } catch (error) {
       if (error instanceof WorkspaceManagementAdmissionConflictError) {
-        throw workspaceManagementAdmissionErrorFor();
+        throw workspaceManagementAdmissionConflictError();
       }
       throw error;
     }
@@ -1773,7 +1775,7 @@ export class SourcesService {
       management.workspaceId !== workspaceId ||
       management.managementState !== "active"
     ) {
-      throw workspaceManagementAdmissionErrorFor();
+      throw workspaceManagementAdmissionConflictError();
     }
     return {
       workspaceId: management.workspaceId,
@@ -1793,7 +1795,7 @@ export class SourcesService {
       return result.source;
     } catch (error) {
       if (error instanceof WorkspaceManagementAdmissionConflictError) {
-        throw workspaceManagementAdmissionErrorFor();
+        throw workspaceManagementAdmissionConflictError();
       }
       throw error;
     }
@@ -1974,20 +1976,8 @@ export class SourcesService {
   }
 }
 
-const WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_REASON =
-  "workspace_management_admission_conflict";
-const WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_MESSAGE =
-  "Workspace is not accepting this management operation.";
 const SOURCE_CONFIGURATION_CONFLICT_MESSAGE =
   "Source configuration changed before it could be persisted.";
-
-function workspaceManagementAdmissionErrorFor(): OpenTofuControllerError {
-  return new OpenTofuControllerError(
-    "failed_precondition",
-    WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_MESSAGE,
-    { reason: WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_REASON },
-  );
-}
 
 function sourceIdentityConflictError(): OpenTofuControllerError {
   return new OpenTofuControllerError(
@@ -2001,19 +1991,6 @@ function sourceConfigurationConflictError(): OpenTofuControllerError {
     "failed_precondition",
     SOURCE_CONFIGURATION_CONFLICT_MESSAGE,
     { reason: "source_configuration_conflict" },
-  );
-}
-
-function isWorkspaceManagementAdmissionConflict(error: unknown): boolean {
-  if (!(error instanceof OpenTofuControllerError)) return false;
-  const details = error.details;
-  return (
-    error.code === "failed_precondition" &&
-    typeof details === "object" &&
-    details !== null &&
-    !Array.isArray(details) &&
-    (details as { readonly reason?: unknown }).reason ===
-      WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_REASON
   );
 }
 

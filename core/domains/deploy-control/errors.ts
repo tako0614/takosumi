@@ -120,7 +120,7 @@ const WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_REASON =
 const WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_MESSAGE =
   "Workspace is not accepting this management operation.";
 
-/** Controller-level refusal shared by Run and Project admission. */
+/** Controller-level refusal for Workspace management admission. */
 export function workspaceManagementAdmissionConflictError(): OpenTofuControllerError {
   return new OpenTofuControllerError(
     "failed_precondition",
