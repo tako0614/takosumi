@@ -4464,6 +4464,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       }
 
       if (openReviewFailure) {
+        if (indeterminateOpenReview) await page.clock.install();
         await page.goto(`/apps/${ID}`, { waitUntil: "domcontentloaded" });
         await header.getByRole("button", { name: "Review", exact: true }).click();
         const review = page.getByTestId("app-review");
@@ -4479,6 +4480,11 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
         expect(failedUninstallBindingReads).toBe(0);
         expect(seenMutations).toEqual([`POST /api/v1/runs/${refusedPlan.id}/apply`]);
         if (indeterminateOpenReview) {
+          await Promise.all([
+            page.waitForRequest((request) =>
+              request.method() === "GET" && new URL(request.url()).pathname === `/api/v1/capsules/${ID}/app`),
+            page.clock.fastForward(5_000),
+          ]);
           await expect(app).toHaveAttribute("data-app-state", "needs_attention");
           await expect(choose).toHaveCount(0);
           await expect(permissionHint).toHaveCount(0);
