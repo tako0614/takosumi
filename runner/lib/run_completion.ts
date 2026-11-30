@@ -500,13 +500,7 @@ async function currentPreparationOwner(
   return undefined;
 }
 
-async function preparationReady(
-  claimPath: string,
-  owner: PreparationOwner,
-  syncFault?: LocalMutationSyncFault,
-): Promise<boolean> {
-  const path = readyPath(claimPath, owner.epoch);
-  const record = await readDurable(path, syncFault);
+function matchesPreparationReady(record: unknown, owner: PreparationOwner): boolean {
   return isRecord(record) &&
     record.kind === "takosumi.local-mutation-preparation-ready@v2" &&
     record.runId === owner.runId &&
@@ -514,6 +508,17 @@ async function preparationReady(
     record.processInstanceId === owner.processInstanceId &&
     record.attemptDigest === owner.attemptDigest &&
     record.epoch === owner.epoch;
+}
+
+async function preparationReady(
+  claimPath: string,
+  owner: PreparationOwner,
+  syncFault?: LocalMutationSyncFault,
+): Promise<boolean> {
+  return matchesPreparationReady(
+    await readDurable(readyPath(claimPath, owner.epoch), syncFault),
+    owner,
+  );
 }
 
 async function resetPreparationWorkspace(runId: string): Promise<void> {
@@ -543,12 +548,17 @@ export async function reserveLocalMutationPreparation(
     attemptDigest,
     epoch: 1,
   };
-  await createExclusive(paths.claim, initial, syncFault);
-  const value = await readDurable(paths.claim, syncFault);
+  const created = await createExclusive(paths.claim, initial, syncFault);
+  // Successful exclusive creation already synced the file and its directory.
+  // An existing claim may be visible after an interrupted or failed sync.
+  const value = created
+    ? await readBounded(paths.claim)
+    : await readDurable(paths.claim, syncFault);
   if (!isPreparationClaim(value, runId) ||
     value.action !== action || value.requestDigest !== requestDigest ||
     value.restoredProviderLockDigest !== restoredProviderLockDigest ||
     value.processInstanceId !== LOCAL_PROCESS_INSTANCE_ID ||
+    (created && value.attemptDigest !== attemptDigest) ||
     await occupied(`${paths.claim}.dispatched`)) return undefined;
   const historicalAttempts = new Set<string>();
   const current = await currentPreparationOwner(paths.claim, value, historicalAttempts, syncFault);
@@ -560,16 +570,18 @@ export async function reserveLocalMutationPreparation(
     if (!(await createExclusive(ownerPath(paths.claim, owner.epoch), owner, syncFault))) return undefined;
   }
   if (!(await preparationReady(paths.claim, owner, syncFault))) {
-    if (await occupied(readyPath(paths.claim, owner.epoch))) return undefined;
+    const ready = readyPath(paths.claim, owner.epoch);
+    if (await occupied(ready)) return undefined;
     await resetPreparationWorkspace(runId);
-    if (!(await createExclusive(readyPath(paths.claim, owner.epoch), {
+    if (!(await createExclusive(ready, {
       kind: "takosumi.local-mutation-preparation-ready@v2",
       runId, requestDigest, processInstanceId: LOCAL_PROCESS_INSTANCE_ID,
       attemptDigest: owner.attemptDigest, epoch: owner.epoch,
     }, syncFault))) return undefined;
+    if (!matchesPreparationReady(await readBounded(ready), owner)) return undefined;
   }
-  // A returned epoch is authority: re-read and sync its exact immutable files.
-  if (!(await preparationReady(paths.claim, owner, syncFault))) return undefined;
+  // The claim and ready marker are now durable. Recheck the current owner
+  // before returning the epoch, under the same-run gate.
   const verified = await currentPreparationOwner(paths.claim, value, undefined, syncFault);
   if (!verified || verified.epoch !== owner.epoch ||
     verified.attemptDigest !== owner.attemptDigest) return undefined;

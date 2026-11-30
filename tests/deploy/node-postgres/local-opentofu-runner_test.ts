@@ -1788,6 +1788,30 @@ test("a superseded v2 attempt cannot reclaim ownership through a late reservatio
   expect(stale.status).toBe(409);
 });
 
+test("a fresh v2 preparation acknowledges each record after its first successful sync", async () => {
+  const runId = `apply_sync_once_${crypto.randomUUID().replace(/-/g, "")}`;
+  const request = { applyRun: { id: runId }, planRun: { id: "plan_sync" } };
+  const attemptId = crypto.randomUUID();
+  const synced: string[] = [];
+  const response = await handleRunnerRequestWithDependencies(new Request(
+    `http://runner/runs/${runId}/mutation-preparation`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ runId, action: "apply", request, attemptId }),
+    },
+  ), {
+    mutationCustodyMode: "local-http", localPreparationV2: true,
+    runRootOwnership: v2RunRootOwner,
+    localMutationSyncFault: (step, path) => {
+      const record = path.endsWith(".claim.json") ? "claim" : "ready";
+      synced.push(`${record}:${step}`);
+    },
+  });
+  expect(response.status).toBe(201);
+  expect(await response.json()).toEqual({ epoch: 1 });
+  expect(synced).toEqual(["claim:file", "claim:directory", "ready:file", "ready:directory"]);
+});
+
 test.each([
   ["claim", "file"], ["claim", "directory"],
   ["owner-2", "file"], ["owner-2", "directory"],
