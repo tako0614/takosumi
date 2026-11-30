@@ -2018,10 +2018,64 @@ export interface ReleaseActivator {
   ): Promise<ReleaseActivationResult>;
 }
 
+type RunEngineStore = Pick<
+  OpenTofuControlStore,
+  | "appendRunningRunAuditEvent"
+  | "beginApplyRun"
+  | "beginRestoreRun"
+  | "commitRestoredState"
+  | "commitRunState"
+  | "deletePlanRunInputs"
+  | "getApplyRun"
+  | "getBackupRecord"
+  | "getBackupRun"
+  | "getCapsule"
+  | "getCapsuleCompatibilityReport"
+  | "getCapsuleExecutionAuthorityEpoch"
+  | "getCapsuleInterfaceMaterializationIntent"
+  | "getCapsuleRuntimeSafety"
+  | "getCapsuleStorageRoot"
+  | "getCompatibilityCheckRun"
+  | "getConnection"
+  | "getInstallConfig"
+  | "getLatestCapsuleCompatibilityReportForSourceSnapshot"
+  | "getLatestSourceSnapshotForLane"
+  | "getLatestStateVersion"
+  | "getOutput"
+  | "getPlanRun"
+  | "getPlanRunInputs"
+  | "getProviderBindingSetByCapsule"
+  | "getRunManagementAuthority"
+  | "getRunnerProfile"
+  | "getSecretBlob"
+  | "getSource"
+  | "getSourceSnapshot"
+  | "getSourceSyncPlanPreparation"
+  | "getSourceSyncRun"
+  | "getStateRecoveryRun"
+  | "getStateVersion"
+  | "getWorkspace"
+  | "getWorkspaceManagement"
+  | "getWorkspaceMember"
+  | "hasRetiredDependenciesForConsumer"
+  | "listCapsulesForSource"
+  | "listConnections"
+  | "listCredentialMintEventsForRun"
+  | "listOutputs"
+  | "listOwnedConnections"
+  | "listSourceSnapshots"
+  | "listStateVersions"
+  | "preparePlanRun"
+  | "putUsageEvent"
+  | "transitionRun"
+  | "updateCapsuleLifecycle"
+  | "writeSourceConfiguration"
+>;
+
 /** Shared dependencies the controller injects into its single RunEngine. */
 export interface RunEngineDependencies {
   readonly validateUninstallRequester?: import("../../capsules/uninstall_authorization.ts").UninstallRequesterValidator;
-  readonly store: OpenTofuControlStore;
+  readonly store: RunEngineStore;
   readonly appOwnership?: Pick<import("../../app-ownership/store.ts").AppOwnershipStore, "getOwnership">;
   /** Exact executor-id to runner adapter bindings supplied by the host. */
   readonly runnerExecutors: OpenTofuRunnerExecutorRegistry;
@@ -2082,7 +2136,7 @@ interface RecoveredApplyReceipt extends PreparedApplyReceiptDispatch {
 
 export class RunEngine {
   readonly #validateUninstallRequester?: import("../../capsules/uninstall_authorization.ts").UninstallRequesterValidator;
-  readonly #store: OpenTofuControlStore;
+  readonly #store: RunEngineStore;
   readonly #appOwnership?: Pick<import("../../app-ownership/store.ts").AppOwnershipStore, "getOwnership">;
   readonly #runnerExecutors: OpenTofuRunnerExecutorRegistry;
   readonly #sourcesService?: SourcesService;
@@ -9215,7 +9269,7 @@ export class RunEngine {
       // failure's existing same-lease terminal CAS.
       return undefined;
     }
-    let committed: Awaited<ReturnType<OpenTofuControlStore["commitRunState"]>>;
+    let committed: Awaited<ReturnType<RunEngineStore["commitRunState"]>>;
     try {
       // This existing unit fences the Run lease and unchanged Capsule cursor /
       // status. No state, Output, execution receipt or provider-failure result
@@ -11531,7 +11585,7 @@ export class RunEngine {
   }): Promise<Capsule | "lease_lost" | undefined> {
     const { planRun, capsule, stateVersion, output, now } = input;
     let committed: Awaited<
-      ReturnType<OpenTofuControlStore["commitRunState"]>
+      ReturnType<RunEngineStore["commitRunState"]>
     >;
     try {
       committed = await this.#store.commitRunState({
@@ -11716,7 +11770,7 @@ export class RunEngine {
       updatedAt: input.now,
     };
     let committed: Awaited<
-      ReturnType<OpenTofuControlStore["commitRunState"]>
+      ReturnType<RunEngineStore["commitRunState"]>
     >;
     try {
       committed = await this.#store.commitRunState({
@@ -13191,7 +13245,7 @@ export class RunEngine {
         updatedAt: now,
       };
       let committed: Awaited<
-        ReturnType<OpenTofuControlStore["commitRunState"]>
+        ReturnType<RunEngineStore["commitRunState"]>
       >;
       try {
         committed = await this.#store.commitRunState({
