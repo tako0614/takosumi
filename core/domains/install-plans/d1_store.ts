@@ -23,8 +23,8 @@ import {
 import {
   assertWorkspaceManagementAuthorityInput,
   WorkspaceManagementAdmissionConflictError,
-  type WorkspaceManagementAuthority,
-} from "../deploy-control/store.ts";
+} from "../workspaces/management_admission.ts";
+import type { WorkspaceManagementAuthority } from "../workspaces/management_admission.ts";
 import { SQLITE_GIT_INSTALL_PLAN_MANAGEMENT_BLOCKER_SQL } from "./management_blockers_sql.ts";
 
 interface D1Result<T> {

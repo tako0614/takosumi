@@ -6,7 +6,7 @@
  */
 import type { Workspace, WorkspaceMember } from "takosumi-contract/workspaces";
 import type { WorkspaceBillingBinding } from "takosumi-contract";
-import type { WorkspaceManagement } from "../deploy-control/store.ts";
+import type { WorkspaceManagement } from "./management_admission.ts";
 import { stableStringify } from "../../adapters/source/digest.ts";
 
 export const WORKSPACE_FINANCIAL_SOURCE_PAGE_LIMIT = 64;
