@@ -238,6 +238,8 @@ export const en: Record<keyof typeof ja, string> = {
   "installStore.planMissing": "We couldn't confirm that the review started.",
   "installStore.listingUnavailable":
     "This app is no longer available from the Store.",
+  "installStore.listingReadFailed": "Couldn't load the Store details.",
+  "installStore.retryListing": "Retry Store details",
   // --- install attempt (TASK-0115 Phase 3b) --------------------------------
   "installStore.reviewEdit": "Edit connections and settings",
   "installStore.reviewEditHint": "Changes need another review. Re-enter secret settings.",

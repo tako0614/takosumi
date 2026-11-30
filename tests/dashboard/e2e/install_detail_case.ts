@@ -1171,6 +1171,40 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       expect(f.mutations.some((mutation) => mutation.endsWith("/apply"))).toBe(false);
     });
 
+    test("retrying Store details preserves the requested configuration and source", async ({ page }) => {
+      const f = await detailFixture(page, base);
+      const git = "https://github.com/tako0614/yurucommu.git";
+      const path = "deploy/takoform";
+      const store = "https://store.example.test";
+      const id = "tako/yurucommu";
+      const detail = `${store}/tcs/v2/listings/${id}`;
+      let reads = 0;
+      await page.route(`${detail}/reviews**`, (route) => route.fulfill({ json: { items: [] } }));
+      await page.route(detail, (route) => {
+        reads += 1;
+        if (reads === 1) return route.fulfill({ status: 503 });
+        return route.fulfill({ json: {
+          id, source: { git, path }, name: { en: "Yurucommu" }, createdAt: now, updatedAt: now,
+        } });
+      });
+      await page.goto(`/new?${new URLSearchParams({
+        tcsBase: store, tcsListing: id, git, path, chooseConfiguration: "1",
+      })}`);
+      await expandDetails(page, "install-source-fields");
+      const configuration = page.locator("#install-source-configuration");
+      const sourceRef = page.locator("#install-source-ref");
+      const install = page.getByRole("button", { name: "Install", exact: true });
+      await expect(configuration).toHaveValue("choose");
+      await expect(install).toBeDisabled();
+      await sourceRef.fill(sourceCommit);
+      await page.getByRole("button", { name: "Retry Store details" }).click({ timeout: 5_000 });
+      await expect(install).toBeEnabled();
+      await expect(configuration).toHaveValue("choose");
+      await expect(sourceRef).toHaveValue(sourceCommit);
+      expect(reads).toBe(2);
+      expect(f.mutations).toEqual([]);
+    });
+
     for (const listingResponse of ["match", "unavailable", "different-repository", "no-module-hint"] as const) {
       test(`standalone Store handoff preserves its Git install with a ${listingResponse} listing`, async ({ page }) => {
         const provider = "registry.terraform.io/tako0614/takoform";
