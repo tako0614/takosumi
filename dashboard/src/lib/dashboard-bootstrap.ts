@@ -194,6 +194,10 @@ export function fetchDashboardBootstrap(
       if (res.status === 401 && (freshSignal ? !freshSignal.aborted : inflight.get(path) === request)) {
         invalidateRecentSharedAuthProbe();
       }
+      // A notification bootstrap can also revalidate an existing Home session.
+      if (res.status === 401 && options.includeNotifications) {
+        throw dashboardBootstrapFailure(res, undefined);
+      }
       if (res.status === 401 || res.status === 404) return undefined;
       if (!res.ok) {
         throw dashboardBootstrapFailure(res, await readResponseBody(res));

@@ -153,6 +153,7 @@ let sharedFeedFetchedAt = 0;
 let sharedFeedScope = "";
 let requestedSharedFeedScope = "";
 const sharedFeedInflight = new Map<string, Promise<readonly FeedEntry[]>>();
+let homeSessionFeed: Promise<readonly FeedEntry[]> | undefined;
 
 interface WorkspaceFeedSnapshot {
   readonly workspaceId: string;
@@ -167,6 +168,31 @@ const workspaceFeedInflight = new Map<string, Promise<readonly FeedEntry[]>>();
 let requestedWorkspaceId = "";
 let notificationEpoch = 0;
 
+/** The Home badge will refresh its previously loaded app feed on navigation. */
+export function shouldShareHomeNotificationRead(): boolean {
+  return requestedSharedFeedScope === "" && sharedFeedScope === "" && untrack(sharedFeed) !== undefined &&
+    Date.now() - sharedFeedFetchedAt >= NOTIF_FEED_TTL_MS &&
+    !sharedFeedInflight.has("");
+}
+
+/** While the session owner is reading the Home feed, share its settled snapshot. */
+export function shareHomeNotificationRefresh(sessionRefresh: Promise<unknown>): void {
+  const request: Promise<readonly FeedEntry[]> = sessionRefresh
+    .then(() => homeSessionFeed === request ? untrack(sharedFeed) ?? [] : [])
+    .finally(() => {
+      if (homeSessionFeed === request) homeSessionFeed = undefined;
+    });
+  homeSessionFeed = request;
+  void request.catch(() => undefined);
+}
+
+export function primeHomeNotificationFeed(entries: readonly FeedEntry[]): void {
+  if (requestedSharedFeedScope !== "") return;
+  sharedFeedFetchedAt = Date.now();
+  sharedFeedScope = "";
+  setSharedFeed(entries.slice(0, NOTIF_FEED_LIMIT));
+}
+
 /** Discard the previous session's snapshots and fence its pending reads. */
 export function clearNotificationFeeds(): void {
   notificationEpoch++;
@@ -176,6 +202,7 @@ export function clearNotificationFeeds(): void {
   sharedFeedScope = "";
   requestedSharedFeedScope = "";
   sharedFeedInflight.clear();
+  homeSessionFeed = undefined;
   setWorkspaceFeedSnapshot(undefined);
   requestedWorkspaceId = "";
   workspaceFeedInflight.clear();
@@ -275,6 +302,7 @@ export async function refreshNotificationFeed(
   } = {},
 ): Promise<readonly FeedEntry[]> {
   const scope = options.selectedWorkspaceId?.trim() ?? "";
+  if (!options.force && !scope && homeSessionFeed) return homeSessionFeed;
   // A navigation effect may call this cache accessor. Cache invalidation must
   // not subscribe that effect and restart a read during session teardown.
   const current = untrack(sharedFeed);
