@@ -116,6 +116,29 @@ test("a stalled revision command reads the same saved Plan before the overall de
   expect(jest.getTimerCount()).toBe(0);
 });
 
+test("revision recovery shares one read deadline, even between reads", async () => {
+  const methods: string[] = [];
+  const waiting = deferred<void>();
+  const resume = deferred<void>();
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    methods.push(method);
+    return Response.json({ error: "temporarily_unavailable" }, { status: method === "POST" ? 502 : 503 });
+  }) as typeof fetch;
+
+  const outcome = observe(advanceGitRevisionPlan("revision_1", {
+    pollCadence: { wait: async () => { waiting.resolve(); await resume.promise; } },
+  }));
+  await waiting.promise;
+  jest.advanceTimersByTime(30_000);
+  await flushContinuations();
+  expect(outcome()).toMatchObject({ error: { status: 0, code: "request_timeout" } });
+  resume.resolve();
+  await flushContinuations();
+  expect(methods).toEqual(["POST", "GET"]);
+  expect(jest.getTimerCount()).toBe(0);
+});
+
 // The install coordinator is followed by the install page itself (TASK-0115
 // Phase 3b); only the revision coordinator keeps the bounded client loop.
 for (const kind of ["revision"] as const) {
