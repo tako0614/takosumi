@@ -157,6 +157,7 @@ import {
   type AccountsOidcModuleVariableProfile,
 } from "../accounts_oidc_module_variable_profile.ts";
 import {
+  isWorkspaceManagementAdmissionConflict,
   isRunnerInfrastructureRequeueError,
   OpenTofuControllerError,
   isRecord,
@@ -175,6 +176,7 @@ import {
   requireNonEmptyString,
   runErrorCode,
   sourceSyncRequiredError,
+  workspaceManagementAdmissionConflictError,
 } from "../errors.ts";
 import { rootgenErrorForController } from "../rootgen_error.ts";
 import {
@@ -798,32 +800,6 @@ type MintedPrivateRunFiles = {
   readonly files: readonly PrivateRunFileDispatch[];
   readonly expiresAt: number;
 };
-const WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_REASON =
-  "workspace_management_admission_conflict";
-const WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_MESSAGE =
-  "Workspace is not accepting this management operation.";
-
-function workspaceManagementAdmissionConflictError(): OpenTofuControllerError {
-  return new OpenTofuControllerError(
-    "failed_precondition",
-    WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_MESSAGE,
-    { reason: WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_REASON },
-  );
-}
-
-function isWorkspaceManagementAdmissionConflict(error: unknown): boolean {
-  if (!(error instanceof OpenTofuControllerError)) return false;
-  const details = error.details;
-  return (
-    error.code === "failed_precondition" &&
-    typeof details === "object" &&
-    details !== null &&
-    !Array.isArray(details) &&
-    (details as { readonly reason?: unknown }).reason ===
-      WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_REASON
-  );
-}
-
 type RunRenewalTarget = "run_heartbeat" | "capsule_lease";
 type RunRenewalFailure = "lost" | "unavailable";
 type ApplyRunExecutionResponse = ApplyRunResponse & {

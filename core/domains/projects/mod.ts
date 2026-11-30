@@ -18,8 +18,10 @@
 
 import type { Project } from "takosumi-contract/projects";
 import {
+  isWorkspaceManagementAdmissionConflict,
   OpenTofuControllerError,
   requireNonEmptyString,
+  workspaceManagementAdmissionConflictError as workspaceManagementAdmissionErrorFor,
 } from "../deploy-control/errors.ts";
 import type {
   ProjectCreationInput,
@@ -255,32 +257,6 @@ export class ProjectsService {
       managementEpoch: management.managementEpoch,
     };
   }
-}
-
-const WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_REASON =
-  "workspace_management_admission_conflict";
-const WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_MESSAGE =
-  "Workspace is not accepting this management operation.";
-
-function workspaceManagementAdmissionErrorFor(): OpenTofuControllerError {
-  return new OpenTofuControllerError(
-    "failed_precondition",
-    WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_MESSAGE,
-    { reason: WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_REASON },
-  );
-}
-
-function isWorkspaceManagementAdmissionConflict(error: unknown): boolean {
-  if (!(error instanceof OpenTofuControllerError)) return false;
-  const details = error.details;
-  return (
-    error.code === "failed_precondition" &&
-    typeof details === "object" &&
-    details !== null &&
-    !Array.isArray(details) &&
-    (details as { readonly reason?: unknown }).reason ===
-      WORKSPACE_MANAGEMENT_ADMISSION_CONFLICT_REASON
-  );
 }
 
 function defaultId(prefix: string): string {
