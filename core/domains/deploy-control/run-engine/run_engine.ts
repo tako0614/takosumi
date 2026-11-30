@@ -1,5 +1,6 @@
 import { convergeOwnedSourceLane } from "../owned_source_lane.ts";
 import { readCommittedApplyReceiptCommand, readCommittedApplyReceiptProbeCommand } from "../committed_apply_receipt.ts";
+import type { CommittedApplyReceiptCommand, CommittedApplyReceiptProbeCommand } from "../committed_apply_receipt.ts";
 /**
  * Run / Capsule-lifecycle orchestration engine (P3 god-file split).
  *
@@ -18,6 +19,7 @@ import { redactedInstallConfigVariableMapping } from "../../capsules/public_inst
 import {
   planScopeSelectors,
   type JsonValue,
+  type ProviderConfigurationsEnvelope,
 } from "takosumi-contract";
 import type {
   ApplyRun,
@@ -50,10 +52,6 @@ import type {
 } from "@takosumi/internal/deploy-control-api";
 import type { CreateRestoreRequest } from "takosumi-contract/backups";
 import type { AppAccess } from "takosumi-contract/app-access";
-import type {
-  PrivateRunFileDispatch,
-  PrivateRunFileGrantMinter,
-} from "../mod.ts";
 import type {
   PrivateRunFileAuthority,
   PrivateRunFileOperation,
@@ -111,6 +109,11 @@ import {
   evaluateQuotaPolicy,
   evaluateResourceAllowlist,
   evaluateScopeBoundary,
+  type ActionPolicyResult,
+  type ProviderAllowlistResult,
+  type QuotaResult,
+  type ResourceAllowlistResult,
+  type ScopeBoundaryResult,
 } from "takosumi-policy";
 import {
   generateOpenTofuChildModuleRoot,
@@ -214,6 +217,8 @@ import {
   evaluateProviderLockfilePolicy,
   requiredProvidersFromCompatibilityReport,
   withDefaultProviderSupplyChainPolicy,
+  type ProviderInstallationPolicyResult,
+  type ProviderLockfilePolicyResult,
 } from "../provider_policy.ts";
 import {
   APPLY_BILLING_CAPTURE_COMPLETED_EVENT,
@@ -289,14 +294,34 @@ import {
   pinCapsuleInterfaceBlueprints,
   restoredCapsuleInterfaceMaterializationIntentId,
   type CapsuleInterfaceMaterializationIntent,
+  type PlanPinnedCapsuleInterfaceMaterialization,
 } from "../interface_materialization_intent.ts";
 import {
   runtimeSecretFileRetirementProfileDigest,
   type RuntimeSecretFileBundle,
   type RuntimeSecretFileMaterializer,
 } from "../runtime_secret_file_materializer.ts";
-import type { RuntimeInputMaterializer } from "../runtime_input_materializer.ts";
+import type {
+  RuntimeInputAuthority,
+  RuntimeInputMaterializer,
+} from "../runtime_input_materializer.ts";
+import type { RuntimeInputProviderInstanceWiring } from "../runtime_input_wiring.ts";
 import { runtimeInputWiringFromResolved } from "../runtime_input_wiring.ts";
+import type { RunCredentials } from "../run_credential_broker.ts";
+import type {
+  OpenTofuApplyResult,
+  OpenTofuCapsuleSourceFile,
+  OpenTofuDestroyResult,
+  OpenTofuPlanResult,
+  OpenTofuRestoreResult,
+  OpenTofuRestoreSourceState,
+  OpenTofuRunner,
+  OpenTofuRunnerExecutorRegistry,
+  PrivateRunFileDispatch,
+  RunExecutionControl,
+  RunExecutionDispatch,
+  RunModuleDispatch,
+} from "../runner_contract.ts";
 import {
   jsonRecordFromPublicOutputs,
   releaseActivationCommands,
@@ -411,36 +436,6 @@ function runtimeSecretRetirementIntentFromRun(
   };
 }
 import type { ArtifactReferenceAllocator } from "../../../adapters/storage/artifact-references.ts";
-import type {
-  CreateCapsulePlanInternal,
-  ApplyRunInternalContext,
-  DeployControlActorContext,
-  EnqueueRun,
-  GenericRootDispatchContext,
-  GenericRootPlanContext,
-  OpenTofuApplyResult,
-  OpenTofuCapsuleSourceFile,
-  OpenTofuDestroyResult,
-  OpenTofuPlanResult,
-  OpenTofuRestoreResult,
-  OpenTofuRestoreSourceState,
-  OpenTofuRunDispatch,
-  OpenTofuRunner,
-  OpenTofuRunnerExecutorRegistry,
-  PlanCompletionVerdict,
-  PlanPolicyLayers,
-  ReleaseActivationResult,
-  ReleaseActivationStatus,
-  ReleaseActivator,
-  RunClaimResult,
-  RunCredentials,
-  RunDispatchControl,
-  RunExecutionControl,
-  RunExecutionDispatch,
-  RunModuleDispatch,
-  TerminalRunPersistResult,
-} from "../mod.ts";
-
 /** Internal-only widening used by the inventory-backed pre-v1 destroy drain. */
 type InternalCreatePlanRunRequest = Omit<CreatePlanRunRequest, "source"> & {
   readonly source: OpenTofuExecutionSource;
@@ -455,6 +450,79 @@ interface CapsulePlanExecutionAuthority {
   /** Stateful destroy provenance cursor captured before request construction. */
   readonly currentStateVersionId?: string | null;
   readonly currentStateGeneration?: number;
+}
+
+export interface DeployControlActorContext {
+  readonly actor?: string;
+  /**
+   * Set only by a trusted system flow that acts as the app's owner (the
+   * scheduled sweep): the ownership epoch it read together with `actor`. Plan
+   * creation refuses with reason `app_owner_changed` unless `actor` is still
+   * the app's owner at exactly this epoch, so an ownership transfer between
+   * that read and the Run's creation never records the previous owner as
+   * `createdBy`.
+   */
+  readonly actorOwnershipEpoch?: number;
+}
+
+export interface GenericRootPlanContext {
+  readonly providerBindings: readonly RootProviderBinding[];
+  readonly outputAllowlist: InstallConfig["outputAllowlist"];
+  readonly sourceBuild?: InstallConfig["sourceBuild"];
+  readonly privateRunFileSlots?: InstallConfig["privateRunFiles"];
+  readonly lifecycleActions?: InstallConfig["lifecycleActions"];
+  readonly moduleVariableMaterialization?: CapsuleModuleVariableMaterialization;
+  readonly interfaceMaterialization?: PlanPinnedCapsuleInterfaceMaterialization;
+  /** Capsule authority for run-scoped sensitive provider inputs. */
+  readonly runtimeInputAuthority?: RuntimeInputAuthority;
+  /** The single provider instance whose recipe declares the input protocol. */
+  readonly runtimeInputWiring?: RuntimeInputProviderInstanceWiring;
+  /**
+   * Resolved bindings the generated root was compiled from. Run-scoped
+   * sensitive input wiring is attached to exactly one of them.
+   */
+  readonly resolvedProviderBindings?: readonly ResolvedCapsuleProviderBinding[];
+}
+
+export interface GenericRootDispatchContext {
+  readonly generatedRoot?: DispatchGeneratedRoot;
+  readonly operatorModule?: RunModuleDispatch["operatorModule"];
+  readonly workspaceOutputAllowlist: InstallConfig["outputAllowlist"];
+  readonly outputAllowlist: InstallConfig["outputAllowlist"];
+  readonly sourceBuild?: InstallConfig["sourceBuild"];
+  readonly lifecycleActions?: InstallConfig["lifecycleActions"];
+  readonly stateAdoption?: DispatchStateAdoption;
+  readonly priorState?: DispatchPriorState;
+  readonly moduleVariableMaterializationDigest?: string;
+  readonly interfaceMaterialization?: PlanPinnedCapsuleInterfaceMaterialization;
+  readonly runtimeInputs?: readonly DispatchRuntimeInputs[];
+  readonly privateRunFileSlots?: InstallConfig["privateRunFiles"];
+  /**
+   * Value-free notices raised while compiling the generated root. They are
+   * appended to the created PlanRun so an inert capability (a provider version
+   * that cannot accept run-scoped sensitive inputs yet) is visible instead of
+   * silent.
+   */
+  readonly diagnostics?: readonly RunDiagnostic[];
+}
+
+/**
+ * Internal creation boundary used by a lifecycle owner to checkpoint an exact
+ * predetermined ApplyRun id before the Run row is persisted or dispatched.
+ * A retry may supply the same id to reconcile a durable lifecycle checkpoint
+ * whose Run insert acknowledgement was lost.
+ */
+export interface ApplyRunInternalContext {
+  readonly applyRunId?: string;
+  /** Only automatic continuations require the app's current opt-in. */
+  readonly requireAutoUpdate?: true;
+  /**
+   * Private Workspace-management authority retained by an automatic
+   * continuation's original Plan/Source callback. It is never a public
+   * request field and must not be recaptured from the current Workspace.
+   */
+  readonly expectedWorkspaceManagementAuthority?: WorkspaceManagementAuthority;
+  readonly onPrepared?: (applyRun: ApplyRun) => Promise<void>;
 }
 
 type RunEngineGenericRootPlanContext =
@@ -1734,6 +1802,223 @@ function corePlanElapsedDiagnostic(timings: CorePlanElapsedTimings): RunDiagnost
     message: "core Plan elapsed timings (ms)",
     detail: JSON.stringify(timings),
   };
+}
+
+/**
+ * Internal options for a Capsule-driven plan. Not part of the public create
+ * request. (RunGroup membership is retired; a historical PlanRun row may still
+ * carry `runGroupId`, which reads project unchanged.)
+ */
+export interface CreateCapsulePlanInternal {
+  readonly sourceSyncPlan?: SourceSyncPlanAdmission;
+  /** Build and admit this Plan only while the Capsule has no applied state. */
+  readonly requireInitialState?: true;
+  /** Explicit selection for new destroy Plans only; never modifies app bindings. */
+  readonly destroyProviderConnectionReplacements?: readonly import("takosumi-contract/connections").DestroyProviderConnectionReplacement[];
+  /** Private management authority retained from outer configuration preparation. */
+  readonly expectedWorkspaceManagementAuthority?: WorkspaceManagementAuthority;
+  /**
+   * Operator-selected runner profile for this plan. Runner choice remains
+   * service-side and never changes the Capsule's Git Source contract.
+   */
+  readonly runnerProfileId?: string;
+  /**
+   * Reuses a pre-install CapsuleCompatibilityReport that was already produced
+   * for the exact SourceSnapshot the plan will use. Public callers may pass this
+   * as a hint; the controller still verifies existence, snapshot/source scope,
+   * and policy before using it.
+   */
+  readonly compatibilityReportId?: string;
+  /**
+   * Pins the plan to a SPECIFIC SourceSnapshot id instead of resolving the
+   * Source's latest snapshot for its default ref. Used by the §30 deployment
+   * rollback-plan path (`POST /internal/v1/state-versions/:id/rollback-plan`) to
+   * re-plan a Capsule against the snapshot recorded by a prior StateVersion's
+   * Run. An unrestricted operator may also use the latest current-ref snapshot
+   * for a bounded destroy recovery when the historical materializer cannot
+   * complete cleanup. The snapshot must belong to the Capsule's Source.
+   */
+  readonly sourceSnapshotId?: string;
+  /** Exact authority fence required for configuration-plan creation. */
+  readonly expectedCapsulePlanAuthority?: CapsulePlanCreationFence;
+  /** Server-only exact Plan Run id used for lost-ack idempotency. */
+  readonly planRunId?: string;
+  /**
+   * Server-side auto-continue (auto-update pipeline): the RunOwner dispatcher
+   * creates the apply run itself when the completed plan is CLEAN
+   * (`succeeded`). See {@link PlanRun.autoApplyRequested}.
+   */
+  readonly autoApplyRequested?: true;
+  /**
+   * Marks the resulting plan as a §19 `drift_check` (Phase 8). Set only by
+   * {@link RunEngine.createCapsuleDriftCheck}; threaded
+   * onto the created PlanRun so it projects `type: "drift_check"`, never parks
+   * `waiting_approval`, and is rejected by `createApplyRun`.
+   */
+  readonly driftCheck?: true;
+  /**
+   * The change flow creating this plan (version change, rollback or
+   * configuration change). Server entry points set it; it is recorded on the
+   * PlanRun and projected onto the Run so a retry can repeat the same flow.
+   */
+  readonly origin?: RunPlanOrigin;
+}
+
+/**
+ * The §25 layered plan-JSON policy verdict produced by
+ * {@link RunEngine}'s `#evaluatePlanPolicy`. Each field is
+ * absent when its layer was not evaluated (e.g. the runner reported no resource
+ * changes, or there was no allowlist source).
+ */
+export interface PlanPolicyLayers {
+  provider?: ProviderAllowlistResult;
+  providerLockfile?: ProviderLockfilePolicyResult;
+  resource?: ResourceAllowlistResult;
+  scope?: ScopeBoundaryResult;
+  action?: ActionPolicyResult;
+  quota?: QuotaResult;
+  providerInstallation?: ProviderInstallationPolicyResult;
+}
+
+/** The Capsule compatibility policy verdict for a plan run. */
+interface CapsuleCompatibilityPolicyResult {
+  readonly reasons: readonly string[];
+  readonly audit?: Readonly<Record<string, JsonValue>>;
+}
+
+/** The plan billing reservation verdict for a plan run. */
+interface PlanBillingPolicyResult {
+  readonly reasons: readonly string[];
+  readonly audit?: Readonly<Record<string, JsonValue>>;
+}
+
+/**
+ * The composed completion verdict for a plan run: the observed providers, each
+ * policy layer's result, the merged pass/blocked policy, its digest, and the
+ * §25 approval flag.
+ */
+export interface PlanCompletionVerdict {
+  readonly requiredProviders: readonly string[];
+  readonly layered: PlanPolicyLayers;
+  readonly compatibilityPolicy: CapsuleCompatibilityPolicyResult;
+  readonly billingPolicy: PlanBillingPolicyResult;
+  readonly passedPolicy: boolean;
+  readonly completedPolicy: PolicyDecision;
+  readonly policyDecisionDigest: string;
+  readonly requiresApproval: boolean;
+}
+
+export type RunClaimResult<R extends PlanRun | ApplyRun> =
+  | { readonly won: true; readonly run: R; readonly leaseToken: string }
+  | { readonly won: false; readonly run: R };
+
+export interface TerminalRunPersistResult<R extends PlanRun | ApplyRun> {
+  readonly won: boolean;
+  readonly run: R;
+}
+
+/**
+ * Out-of-process run dispatch seam. The controller's create path persists the
+ * run as `queued` and hands the run identity to `enqueueRun`; the actual
+ * OpenTofu execution happens later in the host dispatcher
+ * (`runQueuedPlan` / `runQueuedApply`).
+ *
+ * The GA Workers adapter schedules the per-run Durable Object directly. Tests
+ * and local / node substrates get a default inline dispatcher that runs the
+ * queued-run logic immediately, preserving create-executes-run behavior.
+ */
+export interface OpenTofuRunDispatch {
+  readonly action: "plan" | "apply" | "source_sync" | "restore";
+  readonly runId: string;
+  readonly workspaceId: string;
+  readonly cause?: "controller_retry";
+}
+
+export type EnqueueRun = (dispatch: OpenTofuRunDispatch) => Promise<void>;
+
+/**
+ * Host-side bounds for one {@link RunEngine.dispatchQueuedRun} call.
+ * Only the host that runs the dispatch knows its own invocation limit.
+ */
+export interface RunDispatchControl {
+  readonly deadlineAt?: number;
+  /** Trusted in-process adoption of one exact adapter/Run receipt; no public boolean. */
+  readonly committedApplyReceipt?: CommittedApplyReceiptCommand;
+  readonly committedApplyReceiptProbe?: CommittedApplyReceiptProbeCommand;
+}
+
+/** Host-owned signer/endpoint adapter; called only after a Run lease is won. */
+export interface PrivateRunFileGrantMinter {
+  mint(input: {
+    readonly scope: PrivateRunFileScope;
+    readonly authority: PrivateRunFileAuthority;
+    readonly operations: readonly PrivateRunFileOperation[];
+    /** Unix epoch milliseconds; bounded by the Run profile timeout. */
+    readonly expiresAt: number;
+  }): Promise<{ readonly endpoint: string; readonly grant: string }>;
+}
+
+export type ReleaseActivationStatus =
+  "skipped" | "pending" | "succeeded" | "failed";
+
+export interface ReleaseActivationInput {
+  readonly planRun: PlanRun;
+  readonly applyRun: ApplyRun;
+  readonly capsule: Capsule;
+  readonly stateVersion: StateVersion;
+  readonly output: Output;
+  /**
+   * Non-sensitive apply outputs available to an operator/Cloud release
+   * activator. This is broader than Output.publicOutputs because generic
+   * Capsules can keep public projection empty while still producing resource ids
+   * that a Cloud-only artifact publisher needs. Sensitive OpenTofu outputs and
+   * secret-shaped names/values are filtered before this seam.
+   */
+  readonly nonSensitiveOutputs: Readonly<Record<string, JsonValue>>;
+  /**
+   * Exact, Plan-fenced non-secret provider-block configuration resolved from
+   * ProviderBindings. Lifecycle commands receive this separately from the
+   * dispatch-only credential bundle.
+   */
+  readonly providerConfigurations: ProviderConfigurationsEnvelope;
+  /**
+   * Dispatch-only provider credentials for release commands.
+   * Minted immediately before activation from the same reviewed ProviderBinding
+   * set as apply/destroy; never persisted or recorded in activity.
+   */
+  readonly credentials?: RunCredentials;
+  /**
+   * Opaque host-owned runtime material. Only the runner adapter may unwrap it;
+   * operator activators and JSON projections must never receive plaintext.
+   */
+  readonly runtimeSecretFileBundle?: RuntimeSecretFileBundle;
+  /** Service-side InstallConfig actions pinned with the reviewed Plan. */
+  readonly commands: readonly ReleaseActivationAction[];
+  /** Optional InstallConfig source preparation for runner release commands. */
+  readonly sourceBuild?: InstallConfig["sourceBuild"];
+  readonly sourceSnapshot?: SourceSnapshot;
+}
+
+export interface ReleaseActivationResult {
+  /**
+   * Only `succeeded` satisfies a declared Capsule lifecycle phase. `pending`,
+   * `skipped`, and `failed` are observable adapter outcomes but fail closed at
+   * the Run boundary until a fresh reviewed plan/apply (or destroy) retries.
+   */
+  readonly status: ReleaseActivationStatus;
+  /** Operator-defined activation kind, for example `operator.release`. */
+  readonly kind?: string;
+  readonly message?: string;
+  /** Operational health evidence only; runtime URLs belong to Interfaces. */
+  readonly healthUrl?: string;
+  readonly metadata?: Readonly<Record<string, JsonValue>>;
+}
+
+export interface ReleaseActivator {
+  activate(
+    input: ReleaseActivationInput,
+    control?: RunExecutionControl,
+  ): Promise<ReleaseActivationResult>;
 }
 
 /** Shared dependencies the controller injects into its single RunEngine. */

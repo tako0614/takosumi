@@ -50,7 +50,7 @@ import {
   assertWorkspaceFreezeExpectation,
   sourceSyncRunForDrainFailure,
 } from "./store.ts";
-import type { OpenTofuRunner, OpenTofuSourceSyncResult } from "./mod.ts";
+import type { OpenTofuRunner, OpenTofuSourceSyncResult } from "./runner_contract.ts";
 import { NON_TERMINAL_RUN_STATUSES } from "./run_lifecycle.ts";
 import {
   mapVaultError,
