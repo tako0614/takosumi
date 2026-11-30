@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import type { Capsule } from "takosumi-contract";
+import { canonicalProviderSource } from "../../../contract/provider-env-rules.ts";
 import { REFERENCE_CREDENTIAL_RECIPES } from "../../../providers/credential-recipes.generated.ts";
 import {
   createInstallAttemptFixture,
@@ -1168,6 +1169,79 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       expect(f.attempts.latest()?.options.modulePath).toBe(alternateModule);
       expect(f.attempts.log.creates).toHaveLength(1);
       expect(f.mutations.some((mutation) => mutation.endsWith("/apply"))).toBe(false);
+    });
+
+    test("a Host API v2 install can save its connection settings separately from the token", async ({ page }) => {
+      const providerSource = "registry.terraform.io/tako0614/takoform";
+      const path = "deploy/takoform-v2";
+      const credentials = { id: "takoform", authMode: "host-v2-worker-token", secretPartition: "provider-credentials" };
+      const connectionId = "conn_host_v2_fixture";
+      const displayName = "Dedicated Host";
+      const makeConnection = (provider: string) => ({
+        id: connectionId, displayName, providerSource: canonicalProviderSource(provider), scope: "personal",
+        ownerAccountId: "sub_portable_e2e", status: "verified", credentialRecipe: credentials,
+      });
+      let connection: ReturnType<typeof makeConnection> | undefined;
+      let verified = false;
+      const fixture = await detailFixture(page, base, false, false, "not_applicable", {
+        modules: [{ path, providers: [providerSource], providerVersions: { [providerSource]: "5.0.0" } }],
+        requirements: [{ provider: providerSource, moduleLocalName: "takoform" }],
+        variables: [],
+        connections: () => verified && connection ? [connection] : [],
+      });
+      const saves: unknown[] = [];
+      await page.route("**/api/v1/connections", (route) => {
+        if (route.request().method() !== "POST") {
+          return route.fulfill({ json: { connections: verified && connection ? [connection] : [] } });
+        }
+        const body = route.request().postDataJSON();
+        saves.push(body);
+        connection = makeConnection(body.provider);
+        return route.fulfill({ status: 201, json: { connection: { ...connection, status: "pending" } } });
+      });
+      await page.route(`**/api/v1/connections/${connectionId}/test`, (route) => {
+        verified = true;
+        return route.fulfill({ json: { status: "verified" } });
+      });
+      const git = "https://github.com/example/yurucommu.git";
+      await page.goto(`/new?${new URLSearchParams({ git, ref: sourceCommit, path })}`);
+      await page.getByTestId("install-start").getByRole("button", { name: "Install", exact: true }).click();
+      const row = connectionRows(page);
+      await row.getByRole("button", { name: "Connect", exact: true }).click();
+      const picker = row.locator("#connection-provider");
+      await expect(picker.locator("option")).toHaveText([
+        "Takoform Service Form host — Host API v1",
+        "Takoform Service Form host — Host API v2 (Provider 5)",
+      ]);
+      await picker.selectOption({ value: "recipe:takoform:host-v2-worker-token" });
+      const token = row.locator("#connection-field-TAKOFORM_TOKEN");
+      await expect(token).toHaveAttribute("type", "password");
+      await token.fill("fixture-host-token");
+      const providerConfig = {
+        endpoint: "https://forms.example.test",
+        host_api_root: "https://forms.example.test/apis/forms.takoform.com/v2",
+        space: "fixture-space",
+        store_id: "fixture-store",
+        intent_store_slot: "fixture-slot",
+      };
+      const save = row.getByRole("button", { name: "Save connection", exact: true });
+      await save.click();
+      await expect(row.getByText(/Host endpoint.*required/i)).toBeVisible();
+      expect(saves).toHaveLength(0);
+      for (const [name, value] of Object.entries(providerConfig)) {
+        await row.locator(`[name="field:config:${name}"]`).fill(value);
+      }
+      await row.locator("#connection-display-name").fill(displayName);
+      await save.click();
+      await expect.poll(() => saves.length).toBe(1);
+      expect(saves).toEqual([{
+        provider: providerSource, credentialRecipe: credentials, displayName,
+        scopeHints: { providerConfig }, values: { TAKOFORM_TOKEN: "fixture-host-token" },
+      }]);
+      await waitForPlan(page);
+      expect(verified).toBe(true);
+      expect(fixture.mutations).not.toContain(applyMutation);
+      await expectNothingStored(page, "fixture-host-token");
     });
 
     test("a late install response cannot take over a different app's page", async ({ page }) => {

@@ -2797,6 +2797,11 @@ function providerConnectionAndRecipeSchemas(): Record<
         showInConnectionSetup: { type: "boolean" },
         displayName: ref("CredentialRecipePresentationText"),
         description: ref("CredentialRecipePresentationText"),
+        providerConfigFields: {
+          type: "object",
+          additionalProperties: ref("CredentialRecipePresentationText"),
+          description: "Required non-secret fields for scopeHints.providerConfig.",
+        },
         setupGuide: {
           type: "object",
           required: ["url"],
