@@ -80,12 +80,56 @@ import {
   resolvedProviderBindingsDigest,
   type ResolvedCapsuleProviderBinding,
 } from "../connections/mod.ts";
-import type { RunCredentials, RunCredentialRuntimeInputs } from "./mod.ts";
 import {
   providerVersionMeetsRuntimeInputFloor,
   type RunCredentialRecipeManifest,
 } from "takosumi-contract/credential-recipes";
 import { stableJsonDigest } from "../../adapters/source/digest.ts";
+
+/**
+ * Minted provider credential env/file material threaded onto the runner dispatch
+ * payload only. The controller fills this from the ProviderConnection Vault in the queue
+ * consumer just before dispatch; it is NEVER persisted to the store and NEVER
+ * logged. For provider-using runs, an absent Vault is fail-closed before runner
+ * dispatch so the runner never falls back to ambient provider credentials.
+ */
+export type RunCredentials = {
+  readonly env: Readonly<Record<string, string>>;
+  /** Run-private rotating-file projections. Values remain in env until runner entry. */
+  readonly renewable?: readonly {
+    readonly providerSource: string;
+    readonly connectionId: string;
+    readonly sourceEnvName: string;
+    readonly fileEnvName: string;
+    readonly expiresAt: string;
+  }[];
+  /** Digest of the value-free manifest, never of bearer material. */
+  readonly manifestDigest?: string;
+  readonly files?: readonly {
+    readonly path: string;
+    readonly mode: number;
+    readonly content: string;
+    readonly envName?: string;
+  }[];
+  readonly manifest: import("takosumi-contract/credential-recipes").RunCredentialRecipeManifest;
+  /**
+   * Run-scoped sensitive provider inputs for the declaring provider instance.
+   * Dispatch-only, exactly like `env` / `files`: never persisted, never logged.
+   * The runner binds each entry to the named generated-root ephemeral variable
+   * and supplies it to `tofu` out of band, so no value reaches the generated
+   * root, the plan file, `tfplan.json`, outputs, state, or the process argv.
+   */
+  readonly runtimeInputs?: readonly RunCredentialRuntimeInputs[];
+};
+
+export interface RunCredentialRuntimeInputs {
+  /** Exact generated-root ephemeral variable carrying this map. */
+  readonly variableName: string;
+  /** Exact binding names; equals the InstallConfig generatedSecrets bindings. */
+  readonly names: readonly string[];
+  /** `{}` at plan and destroy; exactly `names` at a create/update apply. */
+  readonly values: Readonly<Record<string, string>>;
+}
 
 /**
  * Ports the controller injects into {@link RunCredentialBroker}. The vault and
