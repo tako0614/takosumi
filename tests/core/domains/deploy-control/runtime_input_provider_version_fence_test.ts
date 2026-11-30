@@ -158,7 +158,7 @@ async function seedFenceModel(
     readonly installConfig?: InstallConfig;
     readonly oidcClient?: RuntimeInputOidcClientSource;
     readonly runnerEchoesPlanDiagnostics?: boolean;
-    readonly runtimeInputs?: CredentialRecipeRuntimeInputs;
+    readonly authMode?: "host-v2-worker-token";
   },
 ) {
   const config = options.installConfig ?? installConfig;
@@ -203,23 +203,19 @@ async function seedFenceModel(
   });
   const vault = new StaticSecretConnectionVault({
     store,
+    allowedProviderConfigUrls: [
+      "https://forms.example.test",
+      "https://forms.example.test/apis/forms.takoform.com/v2",
+    ],
     crypto: new PartitionedSecretBoundaryCrypto({
       globalPassphrase: "runtime-input-fence-passphrase-0123456789",
     }),
     now: () => new Date(NOW),
     newId: () => `conn_${options.capsuleId}`,
-    credentialRecipeResolver: (id) => {
-      const recipe = REFERENCE_CREDENTIAL_RECIPE_COMPOSITION.credentialRecipes.find(
+    credentialRecipeResolver: (id) =>
+      REFERENCE_CREDENTIAL_RECIPE_COMPOSITION.credentialRecipes.find(
         (recipe) => recipe.id === id,
-      );
-      const token = recipe?.authModes.token;
-      return recipe && token && options.runtimeInputs
-        ? {
-            ...recipe,
-            authModes: { ...recipe.authModes, token: { ...token, runtimeInputs: options.runtimeInputs } },
-          }
-        : recipe;
-    },
+      ),
     credentialDrivers:
       REFERENCE_CREDENTIAL_RECIPE_COMPOSITION.credentialRecipeDrivers,
   });
@@ -228,18 +224,29 @@ async function seedFenceModel(
     provider: PROVIDER,
     credentialRecipe: {
       id: "takoform",
-      authMode: "token",
+      authMode: options.authMode ?? "token",
       secretPartition: "provider-credentials",
     },
     values: {
-      TAKOFORM_ENDPOINT: "https://forms.example.test",
-      TAKOFORM_SPACE: "space_fence",
       TAKOFORM_TOKEN: "takoform-token-never-persisted",
+      ...(options.authMode ? {} : {
+        TAKOFORM_ENDPOINT: "https://forms.example.test",
+        TAKOFORM_SPACE: "space_fence",
+      }),
     },
+    ...(options.authMode ? { scopeHints: {
+      providerConfig: {
+        endpoint: "https://forms.example.test",
+        host_api_root: "https://forms.example.test/apis/forms.takoform.com/v2",
+        space: "space_fence",
+        store_id: "fence-store",
+        store_path: "/private-fixture/intent.sqlite",
+      },
+    } } : {}),
   }, undefined, null);
   // The protocol descriptor is recipe authority, pinned at registration.
   expect(connection.credentialRecipe?.runtimeInputs).toEqual(
-    options.runtimeInputs ?? LEGACY_RUNTIME_INPUTS,
+    options.authMode ? TARGET_RUNTIME_INPUTS : LEGACY_RUNTIME_INPUTS,
   );
   await vault.test(connection.id, undefined, null);
   await transitionProviderBindingSetForFixture(store, {
@@ -508,7 +515,9 @@ test.each([LEGACY_RUNTIME_INPUTS, TARGET_RUNTIME_INPUTS])("destroy keeps wiring 
   } = await seedFenceModel(store, {
     providerVersion: runtimeInputs.minimumProviderVersion,
     capsuleId: "cap_fence_destroy",
-    runtimeInputs,
+    ...(runtimeInputs.contract === "takosumi.provider-runtime-inputs/v2"
+      ? { authMode: "host-v2-worker-token" }
+      : {}),
   });
 
   const create = await controller.createCapsulePlan(
@@ -520,6 +529,11 @@ test.each([LEGACY_RUNTIME_INPUTS, TARGET_RUNTIME_INPUTS])("destroy keeps wiring 
   const hasTarget = runtimeInputs.contract === "takosumi.provider-runtime-inputs/v2";
   const planFiles = observed.plan?.generatedRoot?.files ?? {};
   expect(planFiles["main.tf"]?.includes(targetArgument)).toBe(hasTarget);
+  if (hasTarget) {
+    expect(planFiles["main.tf"]).toContain('host_api_root = "https://forms.example.test/apis/forms.takoform.com/v2"');
+    expect(planFiles["main.tf"]).toContain('store_path = "/private-fixture/intent.sqlite"');
+    expect(Object.keys(observed.plan?.credentials?.env ?? {})).toEqual(["TAKOFORM_TOKEN"]);
+  }
   const applied = await controller.createApplyRun({
     planRunId: create.planRun.id,
     expected: applyExpectedGuardFromPlanRun(create.planRun),
