@@ -214,6 +214,61 @@ test.each(["unfinished", "wrong revision", "wrong app", "continuing wrong app", 
   },
 );
 
+test.each(["start", "continue"] as const)("%s revision reads the stored review through temporary read failures", async (mode) => {
+  const calls: string[] = [];
+  const createPath = "/api/v1/capsules/capsule_1/revision-plans";
+  const revisionPath = "/api/v1/revision-plans/revision_plan_1";
+  let reads = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    const method = init?.method ?? "GET";
+    calls.push(`${method} ${path}`);
+    if (method === "POST" && path === createPath) return json(revisionResponse("reconcile"), 201);
+    if (method === "POST" && path === `${revisionPath}/reconcile`) return json({ error: { code: "bad_gateway" } }, 502);
+    expect([method, path, init?.cache]).toEqual(["GET", revisionPath, "no-store"]);
+    reads++;
+    if (reads === 1) return json({ error: { code: "unavailable" } }, 503);
+    if (reads === 2) return new Response('{"revisionPlan":', { headers: { "content-type": "application/json" } });
+    return json(revisionResponse("review_run"));
+  }) as typeof fetch;
+
+  const pollCadence = { wait: async () => {} };
+  const result = mode === "start"
+    ? createReviewableGitRevisionPlan("capsule_1", { ref: "release/v2" }, { pollCadence })
+    : advanceGitRevisionPlan("revision_plan_1", { expectedCapsuleId: "capsule_1", pollCadence });
+  await expect(result).resolves.toMatchObject({
+    nextAction: "review_run",
+    revisionPlan: { id: "revision_plan_1", planRunId: "plan_run_1" },
+  });
+  expect(calls).toEqual([
+    ...(mode === "start" ? [`POST ${createPath}`] : []),
+    `POST ${revisionPath}/reconcile`,
+    ...Array(3).fill(`GET ${revisionPath}`),
+  ]);
+});
+
+test.each([
+  { name: "read budget exhausted", refusal: false, retire: false, reads: 4, error: { status: 503 } },
+  { name: "access refused", refusal: true, retire: false, reads: 2, error: { status: 403 } },
+  { name: "app no longer current", refusal: false, retire: true, reads: 1, error: { name: "AbortError" } },
+])("revision read recovery makes no further command when $name", async ({ refusal, retire, reads, error }) => {
+  let current = true;
+  const methods: string[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    methods.push(method);
+    if (method === "POST") return json({ error: { code: "bad_gateway" } }, 502);
+    return json({ error: { code: "not_available" } }, refusal && methods.length === 3 ? 403 : 503);
+  }) as typeof fetch;
+
+  await expect(advanceGitRevisionPlan("revision_plan_1", {
+    isCurrent: () => current,
+    expectedCapsuleId: "capsule_1",
+    pollCadence: { wait: async () => { if (retire) current = false; } },
+  })).rejects.toMatchObject(error);
+  expect(methods).toEqual(["POST", ...Array(reads).fill("GET")]);
+});
+
 test("retiring the owner during the reconcile delay prevents the next command", async () => {
   let current = true;
   const calls: string[] = [];

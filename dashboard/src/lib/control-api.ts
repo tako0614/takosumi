@@ -1621,6 +1621,7 @@ export async function reconcileGitRevisionPlan(
 async function reconcileGitRevisionPlanForReview(
   revisionPlanId: string,
   options: Pick<RequestOpts, "signal" | "isCurrent">,
+  cadence: ResolvedGitPlanPollCadence,
   capsuleId?: string,
 ): Promise<GitRevisionPlanResponse> {
   try {
@@ -1639,8 +1640,34 @@ async function reconcileGitRevisionPlanForReview(
 
     // A GET is enough if this exact coordinator already settled. Pending
     // preparation still requires explicit continuation after the failure.
-    const response = await withControlDeadline("Update attempt read", { ...options, cache: "no-store" }, (scope) =>
-      controlFetch<GitRevisionPlanResponse>(`${BASE}/revision-plans/${encodeURIComponent(revisionPlanId)}`, scope));
+    const path = `${BASE}/revision-plans/${encodeURIComponent(revisionPlanId)}`;
+    const response = await withControlDeadline("Update attempt read", { ...options, cache: "no-store" }, async (scope) => {
+      // Keep the recovery of this one acknowledgement inside a single read
+      // deadline, including transient gateway failures and truncated bodies.
+      const maxReads = 4;
+      for (let read = 1; ; read += 1) {
+        throwIfAborted(scope.signal);
+        throwIfReadRetired(scope);
+        try {
+          const stored = await controlFetch<GitRevisionPlanResponse>(path, scope);
+          if (stored?.revisionPlan) return stored;
+          throw new ControlApiError(502, "invalid_revision_read_response", "The stored update attempt could not be read.");
+        } catch (readFailure) {
+          throwIfAborted(scope.signal);
+          throwIfReadRetired(scope);
+          const transient = readFailure instanceof ControlApiError
+            ? readFailure.status === 0 || readFailure.status >= 500
+            : readFailure instanceof TypeError;
+          if (!transient || read === maxReads) throw readFailure;
+        }
+        await cadence.wait(gitPlanReconcileDelayMs({
+          stalledRounds: read,
+          minDelayMs: cadence.minDelayMs,
+          maxDelayMs: cadence.maxDelayMs,
+          jitter: cadence.jitter(),
+        }));
+      }
+    });
     throwIfAborted(options.signal);
     throwIfReadRetired(options);
     const plan = response?.revisionPlan;
@@ -1870,7 +1897,7 @@ export async function createReviewableGitRevisionPlan(
       nextAction: (current) => current.nextAction,
       progress: gitPlanProgressSignature,
       reconcile: (current) =>
-        reconcileGitRevisionPlanForReview(current.revisionPlan.id, requestScope, capsuleId),
+        reconcileGitRevisionPlanForReview(current.revisionPlan.id, requestScope, cadence, capsuleId),
     });
     throwIfReadRetired(requestScope);
     options.onSettled?.(response);
@@ -2727,7 +2754,7 @@ export async function advanceGitRevisionPlan(
   const cadence = resolveGitPlanPollCadence(options.pollCadence);
   return await withGitPlanDeadline("revision", options.timeoutMs, async (signal) => {
     const requestScope = { signal, isCurrent: options.isCurrent };
-    const reconcile = () => reconcileGitRevisionPlanForReview(revisionPlanId, requestScope, options.expectedCapsuleId);
+    const reconcile = () => reconcileGitRevisionPlanForReview(revisionPlanId, requestScope, cadence, options.expectedCapsuleId);
     const first = await reconcile();
     throwIfAborted(signal);
     throwIfReadRetired(requestScope);
