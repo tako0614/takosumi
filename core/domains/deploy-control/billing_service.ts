@@ -11,7 +11,7 @@
  */
 
 import type { JsonValue } from "takosumi-contract";
-import type { ApplyRun, PlanRun } from "@takosumi/internal/deploy-control-api";
+import type { ApplyRun, OpenTofuPlanArtifact, PlanResourceChange, PlanRun } from "@takosumi/internal/deploy-control-api";
 import type {
   AppBillingIdentity,
   BillingEnforcement,
@@ -35,7 +35,12 @@ import {
   type WorkspaceManagementAuthority,
 } from "./store.ts";
 import { OpenTofuControllerError, requireNonEmptyString } from "./errors.ts";
-import type { OpenTofuPlanResult } from "./mod.ts";
+
+type PlanBillingResourceProjection = {
+  readonly planDigest: string;
+  readonly planArtifact: OpenTofuPlanArtifact;
+  readonly planResourceChanges?: readonly PlanResourceChange[];
+};
 
 export const DISABLED_BILLING_SETTINGS: BillingSettings = {
   mode: "disabled",
@@ -147,7 +152,7 @@ export class BillingService {
 
   async evaluatePlanBilling(input: {
     readonly planRun: PlanRun;
-    readonly result: OpenTofuPlanResult;
+    readonly result: PlanBillingResourceProjection;
     readonly now: number;
     readonly policyPassedBeforeBilling: boolean;
   }): Promise<{
