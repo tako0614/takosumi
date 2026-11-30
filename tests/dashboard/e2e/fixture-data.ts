@@ -12,6 +12,7 @@ import type {
   GitInstallPlanInterfaceLinkRequest,
   GitInstallPlanInterfaceRequirement,
   GitInstallPlanModuleCandidate,
+  GitInstallPlanReviewSummary,
 } from "../../../contract/install-plans.ts";
 
 const CREATED_AT = "2026-08-01T00:00:00.000Z";
@@ -481,6 +482,7 @@ interface StoredAttempt {
   source: { name: string; url: string; ref: string; path: string; authConnectionId?: string };
   capsule: { name: string; environment: string };
   options: { modulePath?: string; providerBindings?: readonly Record<string, unknown>[]; interfaceLinks?: readonly GitInstallPlanInterfaceLinkRequest[] };
+  reviewedConnections?: GitInstallPlanReviewSummary["connections"];
   /** Test-only public values and value-free presence markers for the committed settings. */
   settings?: readonly { name: string; type: InstallAttemptFixtureVariable["type"]; required: boolean; sensitive: boolean; set: boolean; value?: unknown }[];
   phase: AttemptPhase;
@@ -638,10 +640,8 @@ export function createInstallAttemptFixture(options: InstallAttemptFixtureOption
     }
   };
 
-  const reviewSummary = (attempt: StoredAttempt) => {
-    if (attempt.phase !== "planning" && attempt.phase !== "reviewable") return undefined;
-    if (!attempt.capsuleId || !attempt.planRunId) return undefined;
-    const connections = requirementRows(attempt).flatMap((row) => {
+  const committedConnections = (attempt: StoredAttempt): GitInstallPlanReviewSummary["connections"] =>
+    requirementRows(attempt).flatMap((row) => {
       const connectionId = row.selectedConnectionId;
       if (!connectionId) return [];
       const candidate = row.candidates.find((entry) => entry.id === connectionId);
@@ -652,11 +652,13 @@ export function createInstallAttemptFixture(options: InstallAttemptFixtureOption
         ...(row.rootAlias !== undefined ? { rootAlias: row.rootAlias } : {}),
         connectionId,
         displayName: candidate?.displayName ?? connectionId,
-        // Persisted provider bindings do not retain whether the person chose
-        // this row or it was the only available candidate.
-        autoSelected: null,
+        autoSelected: row.autoSelected,
       }];
     });
+
+  const reviewSummary = (attempt: StoredAttempt) => {
+    if (attempt.phase !== "planning" && attempt.phase !== "reviewable") return undefined;
+    if (!attempt.capsuleId || !attempt.planRunId) return undefined;
     const interfaces = interfaceRows(attempt).flatMap((row) => row.choice ? [{
       requirementKey: row.requirementKey,
       choice: row.choice,
@@ -669,7 +671,7 @@ export function createInstallAttemptFixture(options: InstallAttemptFixtureOption
       modulePath: attempt.options.modulePath ?? modules[0]?.path ?? ".",
       appName: attempt.capsule.name,
       environment: attempt.capsule.environment,
-      connections,
+      connections: attempt.reviewedConnections ?? [],
       interfaces,
       settings: attempt.settings ?? [],
     };
@@ -867,6 +869,7 @@ export function createInstallAttemptFixture(options: InstallAttemptFixtureOption
         if (variable.sensitive) return { ...metadata, set: true };
         return { ...metadata, set: true, value: values[variable.name] };
       });
+      attempt.reviewedConnections = committedConnections(attempt);
       move(attempt, "creating_capsule");
       move(attempt, "planning");
       return respond(attempt);
