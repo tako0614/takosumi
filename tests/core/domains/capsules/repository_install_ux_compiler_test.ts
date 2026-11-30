@@ -2,10 +2,17 @@ import { describe, expect, test } from "bun:test";
 
 import type { CapsuleCompatibilityReport } from "takosumi-contract/capsules";
 import type { RepositoryManifestDocument } from "takosumi-contract/repository-manifest";
+import { parseRepositoryManifestText } from "../../../../contract/repository-manifest.ts";
+import { defaultCapsuleInstallConfig } from "../../../../core/domains/capsules/default_install_config.ts";
 import {
   compileRepositoryInstallUx,
   DEFAULT_REPOSITORY_INSTALL_UX_ALLOWED_REQUIREMENT_KINDS,
 } from "../../../../core/domains/capsules/repository_install_ux_compiler.ts";
+import {
+  collectRootModuleOutputDeclarations,
+  collectRootModuleVariableDeclarations,
+} from "../../../../core/domains/sources/capsule_compatibility.ts";
+import { discoverOpenTofuModules } from "../../../../lib/opentofu-configuration/src/mod.ts";
 
 const document: RepositoryManifestDocument = {
   apiVersion: "takosumi.com/v1",
@@ -116,6 +123,56 @@ function compile(
 }
 
 describe("repository install UX compiler", () => {
+  test("the Hello Worker module opens its declared URL for its installer", async () => {
+    const repo = new URL("../../../../", import.meta.url);
+    const samplePath = "providers/cloudflare/modules/cloudflare-hello-worker";
+    const modulePath = `${samplePath}/web`;
+    const parsed = parseRepositoryManifestText(
+      await Bun.file(new URL(".well-known/takosumi.json", repo)).text(),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.document.install.modules[`${samplePath}/module`]).toBeUndefined();
+    const files = [{
+      path: "main.tf",
+      text: await Bun.file(new URL(`${modulePath}/main.tf`, repo)).text(),
+    }];
+    const legacyModule = `${samplePath}/module`;
+    const discovered = discoverOpenTofuModules({ files: [
+      { path: `${modulePath}/main.tf`, text: files[0]!.text },
+      { path: `${legacyModule}/main.tf`, text: await Bun.file(new URL(`${legacyModule}/main.tf`, repo)).text() },
+    ] });
+    expect(discovered.complete).toBe(true);
+    expect(discovered.modules.map(({ path }) => path)).toEqual([legacyModule, modulePath]);
+    const declarations = collectRootModuleVariableDeclarations(files);
+    expect(declarations).toContainEqual({ name: "cloudflare_account_id", type: "string", hasDefault: false });
+    expect(declarations).toContainEqual({ name: "cloudflare_workers_subdomain", type: "string", hasDefault: false });
+    const result = compile({
+      document: parsed.document,
+      modulePath,
+      capsuleName: "hello-worker-example",
+      compatibilityReport: report({
+        modulePath,
+        rootModuleVariables: declarations.map(({ name }) => name),
+        rootModuleVariableDeclarations: declarations,
+        rootModuleOutputs: collectRootModuleOutputDeclarations(files),
+      }),
+      policy: defaultCapsuleInstallConfig().policy?.repositoryInstallUx,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.compiled.variablePresentation.map(({ name }) => name)).toEqual(["appName"]);
+    expect(result.compiled.variableMapping).toEqual({ appName: "hello-worker-example" });
+    expect(result.compiled.outputAllowlist).toEqual({ url: { from: "url", type: "url", required: true } });
+    expect(result.compiled.interfaceBlueprints).toMatchObject([{
+      spec: {
+        document: { launcher: true },
+        inputs: { url: { source: "capsule_output", outputName: "url" } },
+      },
+      bindings: [{ subject: { source: "installing_principal" }, permissions: ["ui.open"], delivery: { type: "none" } }],
+    }]);
+  });
+
   test("compiles reviewed generic Accounts OIDC delivery into existing InstallConfig projections", () => {
     const oidcDocument = {
       apiVersion: "takosumi.com/v2.2",
