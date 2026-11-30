@@ -14066,6 +14066,8 @@ function d1CapsulePlanCreationFenceGuardStmt(
           expected.executionAuthorityEpoch,
         ),
         eq(schema.capsules.currentStateGeneration, expected.currentStateGeneration),
+        expected.compatibilityReportId === undefined ? undefined
+          : sql`json_extract(${schema.capsules.recordJson}, '$.compatibilityReportId') = ${expected.compatibilityReportId}`,
         expected.currentStateVersionId === undefined
           ? isNull(schema.capsules.currentStateVersionId)
           : eq(

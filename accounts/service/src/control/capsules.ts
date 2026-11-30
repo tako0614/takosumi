@@ -371,6 +371,25 @@ export async function handleCapsules(
       });
       return json({ capsule: publicCapsule(updated) });
     }
+    if (leaf === "retry-initial-plan" && segments.length === 3) {
+      if (method !== "POST") return methodNotAllowed("POST");
+      const key = request.headers.get("idempotency-key");
+      if (key === null || !validCapsuleIdempotencyKey(key)) {
+        return errorJson("invalid_argument", "Idempotency-Key must be 1-256 bytes without control characters.", 400);
+      }
+      const body = await readJsonObject(request);
+      const compatibilityReportId = stringValue(body?.compatibilityReportId);
+      if (!compatibilityReportId?.trim()) {
+        return errorJson("invalid_request", "compatibilityReportId is required.", 400);
+      }
+      if (!operations.createInitialCapsuleRetryPlan) {
+        return errorJson("not_implemented", "Initial install retry is unavailable in this control service.", 501);
+      }
+      const response = await operations.createInitialCapsuleRetryPlan(capsuleId, {
+        actor, compatibilityReportId, idempotencyKey: key,
+      });
+      return jsonStatus(await publicPlanActionResponse(operations, response), 201);
+    }
     if (leaf === "plan" && segments.length === 3) {
       if (method !== "POST") return methodNotAllowed("POST");
       const body = await readJsonObject(request.clone()).catch(() => null);
@@ -557,6 +576,7 @@ async function capsuleRouteAppAction(
     case "destroy-plan":
       return "uninstall";
     case "plan":
+    case "retry-initial-plan":
     case "revision-plans":
     case "drift-check":
     case "interface-materialization-failures":
@@ -749,8 +769,7 @@ async function deleteCapsule(
       expectedWorkspaceManagementAuthority,
     });
   }
-  if (idempotencyKey !== null && (!idempotencyKey || idempotencyKey.trim() !== idempotencyKey ||
-    /[\u0000-\u001f\u007f]/u.test(idempotencyKey) || new TextEncoder().encode(idempotencyKey).byteLength > 256)) {
+  if (idempotencyKey !== null && !validCapsuleIdempotencyKey(idempotencyKey)) {
     return errorJson("invalid_argument", "Idempotency-Key must be 1-256 bytes without control characters.", 400);
   }
   const response = await operations.createCapsuleDestroyPlan(capsuleId, {
@@ -772,6 +791,11 @@ function capsuleUninstallUnavailable(): Response {
     {},
     { reason: "capsule_uninstall_unavailable" },
   );
+}
+
+function validCapsuleIdempotencyKey(key: string): boolean {
+  return key.length > 0 && key.trim() === key && !/[\u0000-\u001f\u007f]/u.test(key) &&
+    new TextEncoder().encode(key).byteLength <= 256;
 }
 
 function capsuleHasAppliedState(capsule: Capsule): boolean {

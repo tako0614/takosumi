@@ -362,7 +362,7 @@ Takosumi の公開 JSON API はすべて `/api/v1` の下にあります。旧 `
 health/metrics、operator-only `/internal/v1` はそれぞれ独立した protocol/authority です。
 
 正本 (正とする情報) は `accounts/service/src/control-route-inventory.ts` で、公開されているのは
-次の 117 件です。 Accountsを組み込んだ構成は同じ一覧を `/openapi.json` に含め、`x-takos-public-session-endpoint-count` に件数を示します。Coreだけのプロセスには未mountのAccounts routeを載せません。
+次の 118 件です。 Accountsを組み込んだ構成は同じ一覧を `/openapi.json` に含め、`x-takos-public-session-endpoint-count` に件数を示します。Coreだけのプロセスには未mountのAccounts routeを載せません。
 
 ### アプリの所有と個人の接続・使用量
 
@@ -761,6 +761,14 @@ Run は必ず計画の作成から始まります。
 `requireInitialState: true` を指定できます。サーバーは、状態世代が 0 で現行の
 StateVersion がないことを、準備前と Plan 保存時に確認します。条件が変わった場合は
 `409` を返し、新しい Plan Run は作られません。
+
+応答を失った初回導入の再試行を続けるには、Accountsの
+`POST /api/v1/capsules/{capsuleId}/retry-initial-plan` に
+`compatibilityReportId` と `Idempotency-Key` を送ります。
+同じ利用者・アプリ・キーとレポートの再送は保存済みPlanを返します。
+同じキーを別のレポートに使うと409を返します。新しいPlanでは初回状態と
+現行レポートを準備前と保存時に照合します。再試行に未対応の構成は501を返します。
+Applyには別途明示操作が必要です。
 
 ### Interface links
 

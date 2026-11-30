@@ -921,6 +921,7 @@ export interface CapsulePlanCreationFence {
   readonly executionAuthorityEpoch: number;
   readonly currentStateGeneration: number;
   readonly currentStateVersionId: string | undefined;
+  readonly compatibilityReportId?: string;
 }
 
 /**
@@ -1129,7 +1130,8 @@ export function assertCapsulePlanCreationFence(
     executionAuthorityEpoch !== expected.executionAuthorityEpoch ||
     capsule.installConfigId !== expected.installConfigId ||
     capsule.currentStateGeneration !== expected.currentStateGeneration ||
-    capsule.currentStateVersionId !== expected.currentStateVersionId
+    capsule.currentStateVersionId !== expected.currentStateVersionId ||
+    (expected.compatibilityReportId !== undefined && capsule.compatibilityReportId !== expected.compatibilityReportId)
   ) {
     throw new CapsulePlanCreationFenceConflictError(capsule?.id ?? "unknown");
   }

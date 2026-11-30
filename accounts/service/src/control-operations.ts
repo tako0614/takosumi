@@ -725,6 +725,10 @@ export interface ControlPlaneOperations {
    * Read-only Core preflight for the complete value-free ProviderBinding set
    * proposed by a Configuration Plan. It must succeed before any successor CAS.
    */
+  createInitialCapsuleRetryPlan?(
+    capsuleId: string,
+    request: { readonly actor: string; readonly compatibilityReportId: string; readonly idempotencyKey: string },
+  ): Promise<PlanRunResponse>;
   validateCapsuleConfigurationProviderBindings(input: {
     readonly capsule: Capsule;
     readonly installConfig: InstallConfig;

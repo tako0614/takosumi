@@ -173,6 +173,7 @@ async function fixture(options: { readonly owned?: boolean; readonly legacy?: bo
     createCapsuleDestroyPlan: async () => reached(),
     createStateVersionRollbackPlan: async () => reached(),
     createCurrentStateVersionRollbackPlan: async () => reached(),
+    createInitialCapsuleRetryPlan: async () => reached(),
     approveRun: async () => reached(),
     cancelRun: async () => reached(),
     patchSource: async () => reached(),
@@ -348,6 +349,9 @@ describe("per-app authorization after the ownership row exists", () => {
       }
       const recovery = await h.call("POST", "/state-versions/sv_authz/rollback-plan-if-current", principal.credential(h));
       assertOutcome(recovery, principal.expect("rollback"), "current state recovery");
+      const initial = await h.call("POST", `/capsules/${CAPSULE}/retry-initial-plan`, principal.credential(h),
+        { compatibilityReportId: "caprep_authz" }, { "idempotency-key": "initial-retry" });
+      assertOutcome(initial, principal.expect("update"), "initial plan retry");
     }, 180_000);
   }
 

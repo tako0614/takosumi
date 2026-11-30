@@ -1720,6 +1720,22 @@ test("current state recovery refuses a legacy facade that only creates ordinary 
   expect(ordinaryRollbacks).toBe(0);
 });
 
+test("initial install retry refuses a legacy facade that only creates ordinary Plans", async () => {
+  let ordinaryPlans = 0;
+  const operations = {
+    ...workspaceAuthorizationOperations(),
+    capsules: { getCapsule: async () => ({ id: "app_actor", workspaceId: workspace.id }) },
+    createCapsulePlan: async () => { ordinaryPlans += 1; throw new Error("ordinary plan reached"); },
+  } as unknown as ControlPlaneOperations;
+  const request = new Request("https://app.example.test/api/v1/capsules/app_actor/retry-initial-plan", {
+    method: "POST", headers: { "content-type": "application/json", "idempotency-key": "initial-test" },
+    body: JSON.stringify({ compatibilityReportId: "caprep_initial" }),
+  });
+  const response = await handleCapsules(context(operations, request), ["capsules", "app_actor", "retry-initial-plan"], "POST");
+  expect(response?.status).toBe(501);
+  expect(ordinaryPlans).toBe(0);
+});
+
 function workspaceCreateFixture() {
   const createCalls: Parameters<
     ControlPlaneOperations["workspaces"]["createWorkspace"]

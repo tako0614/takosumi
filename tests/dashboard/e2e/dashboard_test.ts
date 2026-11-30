@@ -1313,7 +1313,7 @@ test.describe("Takosumi dashboard browser surface", () => {
             },
           });
         }
-        if (path === `/api/v1/capsules/${capsuleId}/plan`) {
+        if (path === `/api/v1/capsules/${capsuleId}/retry-initial-plan`) {
           return route.fulfill({
             status: 201,
             json: { run: { id: nextRunId } },
@@ -1394,8 +1394,8 @@ test.describe("Takosumi dashboard browser surface", () => {
       } else {
         await expect(page).toHaveURL(new RegExp(`/runs/${nextRunId}$`, "u"));
         expect(mutations).toEqual([{
-          path: `/api/v1/capsules/${capsuleId}/plan`,
-          body: { compatibilityReportId, requireInitialState: true },
+          path: `/api/v1/capsules/${capsuleId}/retry-initial-plan`,
+          body: { compatibilityReportId },
         }]);
       }
       await assertNoPageErrors(errors);
