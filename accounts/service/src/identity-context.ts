@@ -15,8 +15,8 @@ import {
   IdentityMergeConflict,
   consumedProofReceipts,
   eligibleEvidence,
-  type IdentityMergeReconciler,
-} from "./identity-merge.ts";
+} from "./identity-merge-proof-policy.ts";
+import type { IdentityMergeReconciler } from "./identity-merge.ts";
 
 /** Both original operation proofs precede every peer Workspace inventory read. */
 export async function assertIdentityContextPlanning(
