@@ -26,7 +26,7 @@ import {
   clampActivityLimit,
   type ActivityLedgerPageInput,
 } from "./ledger_policy.ts";
-import type { OpenTofuControlStore } from "../deploy-control/store.ts";
+import type { ActivityServiceStore } from "./store.ts";
 import { log } from "../../shared/log.ts";
 import { redactRecord } from "../../shared/redaction.ts";
 
@@ -96,17 +96,6 @@ export type ActivityLedger = ActivityRecorder &
 export const NOOP_ACTIVITY_RECORDER: ActivityRecorder = {
   record: () => Promise.resolve(undefined),
 };
-
-type ActivityServiceStore = Pick<
-  OpenTofuControlStore,
-  | "putActivityEvent"
-  | "listActivityEvents"
-  | "listActivityEventsForWorkspaces"
-  | "getActivityEvent"
-  | "listActivityEventsAfter"
-  | "listActivityEventsForWorkspacesPage"
-  | "listActivityEventsForTargetPage"
->;
 
 export class ActivityService implements ActivityLedger {
   readonly #store: ActivityServiceStore;
