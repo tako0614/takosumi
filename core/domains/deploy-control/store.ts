@@ -223,7 +223,7 @@ import { log } from "../../shared/log.ts";
 import {
   stableJsonDigest,
   stableStringify,
-} from "../../adapters/source/digest.ts";
+} from "../../shared/runtime/digest.ts";
 import {
   committedPostApplyRecoveryProofMatches,
   exactCommittedPostApplyRecoveryRowsMatch,

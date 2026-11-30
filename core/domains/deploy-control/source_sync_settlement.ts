@@ -1,7 +1,7 @@
 import type { ActivityEvent } from "takosumi-contract/activity";
 import type { Capsule } from "takosumi-contract/capsules";
 import type { SourceSnapshot, SourceSyncRun } from "takosumi-contract/sources";
-import { stableStringify } from "../../adapters/source/digest.ts";
+import { stableStringify } from "../../shared/runtime/digest.ts";
 import {
   getCapsuleAdoptedSourceSnapshot,
   type CapsuleSourceRevisionReader,

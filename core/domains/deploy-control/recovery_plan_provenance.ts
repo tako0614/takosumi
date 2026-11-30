@@ -4,7 +4,7 @@ import type { Capsule } from "takosumi-contract/capsules";
 import type { Run } from "takosumi-contract/runs";
 import type { SourceSnapshot } from "takosumi-contract/sources";
 import type { StateVersion } from "takosumi-contract/state-versions";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 
 export type RecoveryPlanProvenanceReader = {
   getStateRecoveryRun(id: string): Promise<Run | undefined>;

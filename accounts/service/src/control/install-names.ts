@@ -1,5 +1,5 @@
 import type { InstallConfig } from "takosumi-contract/install-configs";
-import { stableJsonDigest } from "../../../../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../../../../core/shared/runtime/digest.ts";
 
 const GENERATED_NAME = /^app-[0-9a-f]{8}-[0-9a-f]{4}-[48][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 

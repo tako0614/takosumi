@@ -15,7 +15,7 @@ import type { Run } from "takosumi-contract/runs";
 import type { SourceSnapshot } from "takosumi-contract/sources";
 import type { StateVersion } from "takosumi-contract/state-versions";
 import type { ActivityEvent } from "takosumi-contract/activity";
-import { stableJsonDigest, stableStringify } from "../../adapters/source/digest.ts";
+import { stableJsonDigest, stableStringify } from "../../shared/runtime/digest.ts";
 import type { StoredSource } from "../sources/stored_source.ts";
 import type { WorkspaceManagement, WorkspaceManagementAuthority } from "../workspaces/management_admission.ts";
 import type { StoredRunRecord } from "./stored_run_record.ts";

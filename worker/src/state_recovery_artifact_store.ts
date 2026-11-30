@@ -13,7 +13,7 @@ import {
   type VerifiedRecoveryArtifact,
 } from "../../core/domains/deploy-control/operator_state_recovery.ts";
 import type { OpenTofuControlStore } from "../../core/domains/deploy-control/store.ts";
-import { stableJsonDigest } from "../../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../../core/shared/runtime/digest.ts";
 import type { R2Bucket, R2Object, R2ObjectBody } from "./bindings.ts";
 import { storedServiceUsageBucket, type StoredObjectOwner, type StoredServiceComposition } from "./stored-service-usage.ts";
 import {

@@ -14,7 +14,7 @@ import type {
   InterfaceSpec,
   JsonValue,
 } from "takosumi-contract";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 import { redactString } from "../../shared/redaction.ts";
 import type { OpenTofuControlStore } from "../deploy-control/store.ts";
 import { InterfaceService, InterfaceServiceError } from "./service.ts";

@@ -44,7 +44,7 @@ import type {
   InstallConfig,
   PolicyConfig,
 } from "@takosumi/internal/deploy-control-api";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 import {
   bakeWorkspacePolicy,
   canonicalPolicyJson,

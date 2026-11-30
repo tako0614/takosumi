@@ -12,7 +12,7 @@ import type {
 } from "@takosumi/internal/deploy-control-api";
 import type { CapsuleCompatibilityReport } from "takosumi-contract/capsules";
 import type { SourceSnapshot } from "takosumi-contract/sources";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 import type { OpenTofuControlStore } from "./store.ts";
 import { OpenTofuControllerError } from "./errors.ts";
 import type { ArtifactReferenceAllocator } from "../../adapters/storage/artifact-references.ts";

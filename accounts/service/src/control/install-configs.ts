@@ -120,7 +120,7 @@ import {
 } from "./parse.ts";
 import { defaultCapsuleOutputAllowlist } from "../../../../core/domains/capsules/default_install_config.ts";
 import { publicInstallConfigRecord } from "../../../../core/domains/capsules/public_install_config.ts";
-import { stableJsonDigest } from "../../../../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../../../../core/shared/runtime/digest.ts";
 import { decodeCursor, pageSorted } from "takosumi-contract/pagination";
 import { base64UrlEncodeBytes } from "../encoding.ts";
 import { requireAppAccess } from "./app-authorization.ts";

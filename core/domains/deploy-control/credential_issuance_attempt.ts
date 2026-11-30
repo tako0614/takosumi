@@ -1,4 +1,4 @@
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 
 /**
  * Value-free identity for one credential mint under the winning Run lease.

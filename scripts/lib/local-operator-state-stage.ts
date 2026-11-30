@@ -1,6 +1,6 @@
 /** Explicit local capture staging; it never authorizes or commits recovery. */
 import { isAbsolute, join } from "node:path";
-import { sha256Digest, stableStringify } from "../../core/adapters/source/digest.ts";
+import { sha256Digest, stableStringify } from "../../core/shared/runtime/digest.ts";
 import type { OpenTofuControlStore } from "../../core/domains/deploy-control/store.ts";
 import { observeInitialStateRecoveryFailure } from "../../core/domains/deploy-control/state_recovery_stage_admission.ts";
 import { assertVerifiedRecoveryArtifact } from "../../core/domains/deploy-control/operator_state_recovery.ts";

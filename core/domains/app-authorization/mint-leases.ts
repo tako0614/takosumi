@@ -1,7 +1,7 @@
 import type { SqlClient, SqlTransaction } from "../../adapters/storage/sql.ts";
 import type { D1Like } from "../../adapters/storage/d1.ts";
 import { InMemoryOpenTofuControlStore } from "../deploy-control/store.ts";
-import { stableStringify } from "../../adapters/source/digest.ts";
+import { stableStringify } from "../../shared/runtime/digest.ts";
 
 /** A value-free, short-lived fence around an external credential driver call. */
 export interface AppMintLease {

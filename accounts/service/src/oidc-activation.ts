@@ -1,7 +1,7 @@
 import type { InstallConfig } from "takosumi-contract/install-configs";
 import { installExperienceOidcClient } from "takosumi-contract";
 
-import { stableJsonDigest } from "../../../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../../../core/shared/runtime/digest.ts";
 
 export const OIDC_ACTIVATION_DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/u;
 

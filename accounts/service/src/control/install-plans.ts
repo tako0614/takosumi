@@ -38,7 +38,7 @@ import type {
   SourceSyncRun,
 } from "takosumi-contract/sources";
 
-import { stableJsonDigest } from "../../../../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../../../../core/shared/runtime/digest.ts";
 import { InterfaceServiceError } from "../../../../core/domains/interfaces/service.ts";
 import {
   OpenTofuControllerError,

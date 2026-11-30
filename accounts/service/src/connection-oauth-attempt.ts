@@ -1,5 +1,5 @@
 import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
-import { stableJsonDigest } from "../../../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../../../core/shared/runtime/digest.ts";
 
 /** Credential setup transactions are never authorization codes or login grants. */
 export const connectionOAuthAttemptPurpose = "connection-credential-oauth@v1";

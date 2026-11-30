@@ -31,7 +31,7 @@ import type {
   RootProviderRequirement,
 } from "takosumi-rootgen";
 import type { ResolvedCapsuleProviderBinding } from "../connections/mod.ts";
-import { stableStringify } from "../../adapters/source/digest.ts";
+import { stableStringify } from "../../shared/runtime/digest.ts";
 import {
   OpenTofuControllerError,
   RUNTIME_INPUT_MATERIALIZER_UNAVAILABLE_REASON,

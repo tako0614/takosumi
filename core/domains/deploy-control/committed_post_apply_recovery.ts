@@ -7,7 +7,7 @@ import type { StateVersion } from "takosumi-contract/state-versions";
 import {
   stableJsonDigest,
   stableStringify,
-} from "../../adapters/source/digest.ts";
+} from "../../shared/runtime/digest.ts";
 
 export const COMMITTED_POST_APPLY_RECOVERY_EVIDENCE_CONTRACT =
   "takosumi.capsule-install-config-committed-post-apply-recovery/v1" as const;

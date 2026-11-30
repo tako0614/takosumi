@@ -1,4 +1,4 @@
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 import { log } from "../../shared/log.ts";
 import type { ActivityRecorder } from "../activity/mod.ts";
 import { NOOP_ACTIVITY_RECORDER } from "../activity/mod.ts";

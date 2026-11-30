@@ -19,7 +19,7 @@
  * second run finds nothing to do. It only writes `metadata.createdUnder`.
  */
 import type { Interface } from "takosumi-contract";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 import type { OpenTofuControlStore } from "../deploy-control/store.ts";
 import type { InterfaceStore } from "./stores.ts";
 
