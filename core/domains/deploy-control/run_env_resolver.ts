@@ -27,9 +27,9 @@ import {
   type ResolvedCapsuleProviderBinding,
   validateRequiredProviderBindingIdentities,
 } from "../connections/mod.ts";
-import type { RunCredentials } from "./mod.ts";
 import type {
   PlanCredentialBrokerTimings,
+  RunCredentials,
   RunCredentialBroker,
 } from "./run_credential_broker.ts";
 import {
