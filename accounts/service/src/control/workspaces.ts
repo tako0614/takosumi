@@ -131,7 +131,7 @@ import {
   parseLimit,
   workspaceTypeValue,
 } from "./parse.ts";
-import { stableJsonDigest } from "../../../../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../../../../core/shared/runtime/digest.ts";
 import {
   clampPageLimit,
   decodeCursor,

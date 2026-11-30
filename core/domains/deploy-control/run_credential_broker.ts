@@ -84,7 +84,7 @@ import {
   providerVersionMeetsRuntimeInputFloor,
   type RunCredentialRecipeManifest,
 } from "takosumi-contract/credential-recipes";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 
 /**
  * Minted provider credential env/file material threaded onto the runner dispatch

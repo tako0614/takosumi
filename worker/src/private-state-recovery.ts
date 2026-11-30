@@ -1,5 +1,5 @@
 /** Explicit private composition only; no session/admin permission or default mount. */
-import { sha256Digest, stableStringify } from "../../core/adapters/source/digest.ts";
+import { sha256Digest, stableStringify } from "../../core/shared/runtime/digest.ts";
 import { ObjectKeyArtifactReferenceAllocator } from "../../core/adapters/storage/artifact-references.ts";
 import { SECRET_STORE_KEY_ENV_KEYS, SECRET_STORE_PARTITION_KEYS_ENV, type SecretCryptoEnvLike } from "../../core/adapters/secret-store/memory.ts";
 import { assertVerifiedRecoveryArtifact, recoverFailedInitialCreateState, type VerifiedRecoveryArtifact } from "../../core/domains/deploy-control/operator_state_recovery.ts";

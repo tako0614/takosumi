@@ -123,7 +123,7 @@ import {
 import {
   stableJsonDigest,
   stableStringify,
-} from "../../../adapters/source/digest.ts";
+} from "../../../shared/runtime/digest.ts";
 import { credentialIssuanceAttemptRef } from "../credential_issuance_attempt.ts";
 import { log } from "../../../shared/log.ts";
 import {

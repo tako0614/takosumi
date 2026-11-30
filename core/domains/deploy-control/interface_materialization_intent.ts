@@ -2,7 +2,7 @@ import type { CapsuleInterfaceBlueprint } from "takosumi-contract";
 import {
   stableJsonDigest,
   stableStringify,
-} from "../../adapters/source/digest.ts";
+} from "../../shared/runtime/digest.ts";
 import { validateCapsuleInterfaceBlueprints } from "../interfaces/blueprint_validation.ts";
 
 /** Hard ceiling for the complete, canonical blueprint snapshot persisted per Apply. */

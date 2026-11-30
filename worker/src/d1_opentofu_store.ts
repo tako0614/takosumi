@@ -416,7 +416,7 @@ import {
 import {
   stableJsonDigest,
   stableStringify,
-} from "../../core/adapters/source/digest.ts";
+} from "../../core/shared/runtime/digest.ts";
 import {
   committedPostApplyRecoveryProofMatches,
   exactRecoveryProofsEqual,

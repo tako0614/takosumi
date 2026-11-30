@@ -1,5 +1,5 @@
 /** Shared read-only stage admission; the commit primitive retains full ledger CAS. */
-import { stableStringify } from "../../adapters/source/digest.ts";
+import { stableStringify } from "../../shared/runtime/digest.ts";
 import type { OpenTofuControlStore } from "./store.ts";
 
 export interface InitialStateRecoverySelection {

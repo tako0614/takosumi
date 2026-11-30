@@ -401,7 +401,7 @@ import {
   stableJsonDigest,
   sha256Hex,
   stableStringify,
-} from "../../adapters/source/digest.ts";
+} from "../../shared/runtime/digest.ts";
 import {
   committedPostApplyRecoveryProofMatches,
   exactRecoveryProofsEqual,

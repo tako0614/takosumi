@@ -80,7 +80,7 @@ import {
 } from "takosumi-contract/interfaces";
 import { materializeInstallContextVariables } from "../deploy-control/validation.ts";
 import { parseInstallConfigPatchV1 } from "./install_config_patch.ts";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 import { deriveCommittedPostApplyRecoveryProof } from "../deploy-control/committed_post_apply_recovery.ts";
 import { isOpenTofuBuiltinProviderSource } from "takosumi-contract/provider-env-rules";
 import { validateCapsuleProviderBindings } from "../connections/mod.ts";

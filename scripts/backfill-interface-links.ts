@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /** Operator-run, API-fenced backfill of pre-link required Interface bindings. */
 import type { Interface, InterfaceBinding, InterfaceLink } from "takosumi-contract/interfaces";
-import { stableJsonDigest } from "../core/adapters/source/digest.ts";
+import { stableJsonDigest } from "../core/shared/runtime/digest.ts";
 
 export interface LegacyLinkBackfillEntry {
   readonly workspaceId: string;

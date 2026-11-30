@@ -21,7 +21,7 @@ import {
   providerConfigurationsEnvelope,
   type ProviderConfigurationsEnvelope,
 } from "takosumi-contract";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 import {
   resolvedProviderBindingsDigest,
   type ResolvedCapsuleProviderBinding,

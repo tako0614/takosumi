@@ -87,7 +87,7 @@ import type {
   SourceSyncRun,
 } from "takosumi-contract/sources";
 import type { PageParams } from "takosumi-contract/pagination";
-import { stableJsonDigest, stableStringify } from "../../adapters/source/digest.ts";
+import { stableJsonDigest, stableStringify } from "../../shared/runtime/digest.ts";
 import { log } from "../../shared/log.ts";
 import {
   capsuleLifecycleExpected,

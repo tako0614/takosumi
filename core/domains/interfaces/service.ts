@@ -27,7 +27,7 @@ import type {
   UpdateInterfaceRequest,
 } from "takosumi-contract";
 import { TAKOSUMI_API_VERSION } from "takosumi-contract/capabilities";
-import { stableJsonDigest } from "../../adapters/source/digest.ts";
+import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 import { log } from "../../shared/log.ts";
 import {
   NOOP_ACTIVITY_RECORDER,

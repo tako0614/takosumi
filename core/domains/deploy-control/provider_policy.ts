@@ -20,7 +20,7 @@ import {
   canonicalProviderSource,
   isOpenTofuBuiltinProviderSource,
 } from "takosumi-contract/provider-env-rules";
-import { stableStringify } from "../../adapters/source/digest.ts";
+import { stableStringify } from "../../shared/runtime/digest.ts";
 import { providerMatches } from "./policy.ts";
 import { normalizeProviders } from "./validation.ts";
 import {
