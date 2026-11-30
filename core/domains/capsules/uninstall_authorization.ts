@@ -1,6 +1,6 @@
 import type { Capsule, CapsuleUninstallRequester } from "takosumi-contract/capsules";
 import type { OpenTofuControlStore } from "../deploy-control/store.ts";
-import { workspaceAccountAuthorityAllowed } from "../deploy-control/store.ts";
+import { workspaceAccountAuthorityAllowed } from "../workspaces/membership_authority.ts";
 import type { AppOwnershipStore } from "../app-ownership/store.ts";
 
 /** PATs need a six-hour buffer beyond the scheduled uninstall deadline. */

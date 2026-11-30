@@ -27,13 +27,13 @@ import {
   OpenTofuControllerError,
   requireNonEmptyString,
 } from "../deploy-control/errors.ts";
+import type { OpenTofuControlStore } from "../deploy-control/store.ts";
 import {
   assertWorkspaceManagementAdmission,
   assertWorkspaceManagementAuthorityInput,
   WorkspaceManagementAdmissionConflictError,
-  type OpenTofuControlStore,
   type WorkspaceManagementAuthority,
-} from "../deploy-control/store.ts";
+} from "./management_admission.ts";
 import type { Page, PageParams } from "takosumi-contract/pagination";
 import { runIsInFlight } from "takosumi-contract/runs";
 import { WorkspaceBillingBindingsService } from "../workspace-billing-bindings/mod.ts";

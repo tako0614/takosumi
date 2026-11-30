@@ -45,13 +45,13 @@ import type {
   CapsuleLifecycleMutation,
   CapsuleListPageParams,
   OpenTofuControlStore,
-  WorkspaceManagementAuthority,
 } from "../deploy-control/store.ts";
 import {
   assertWorkspaceManagementAdmission,
   assertWorkspaceManagementAuthorityInput,
   WorkspaceManagementAdmissionConflictError,
-} from "../deploy-control/store.ts";
+  type WorkspaceManagementAuthority,
+} from "../workspaces/management_admission.ts";
 import {
   capsuleLifecycleExpected,
   providerBindingSetTargetsCapsule,

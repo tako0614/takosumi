@@ -3,6 +3,15 @@ import {
   type WorkspaceFinancialRegistration, type WorkspaceFinancialMaterializationInput,
   type WorkspaceFinancialReceipt, type WorkspaceFinancialEnrollmentOriginalQuery,
 } from "../workspaces/financial-source.ts";
+import {
+  parseWorkspaceMemberRecord,
+  type WorkspaceAccountAuthority,
+  workspaceAccountAuthorityAllowed,
+} from "../workspaces/membership_authority.ts";
+export {
+  type WorkspaceAccountAuthority,
+  workspaceAccountAuthorityAllowed,
+} from "../workspaces/membership_authority.ts";
 import type {
   FreezeWorkspaceManagementExpectation,
   WorkspaceManagement,
@@ -140,7 +149,7 @@ import {
   type AppOwnershipTransferRecord,
   type CapsuleOwnershipTransferRow,
 } from "./app_payer_history.ts";
-import { coerceRunRowStatus, parseWorkspaceMemberRecord } from "./store_row_mappers.ts";
+import { coerceRunRowStatus } from "./store_row_mappers.ts";
 import type { Project } from "takosumi-contract/projects";
 import type { ProviderBindingSet } from "takosumi-contract/connections";
 import type {
@@ -645,25 +654,8 @@ export interface WorkspaceReplacementInput {
 }
 
 /** Accounts mutation; absence of a member only authorizes the namespace owner. */
-export interface WorkspaceAccountReplacementInput extends WorkspaceReplacementInput {
-  readonly actorAccountId: string;
-  readonly expectedActor?: WorkspaceMember;
-  /** Trusted shared-account policy; namespace ownership alone grants nothing. */
-  readonly requireCurrentMembership?: boolean;
-}
-
-export type WorkspaceAccountAuthority = Pick<WorkspaceAccountReplacementInput,
-  "actorAccountId" | "expectedWorkspace" | "expectedActor" | "requireCurrentMembership">;
-
-/** Existing namespace-owner / active owner-admin policy, without a target mutation. */
-export function workspaceAccountAuthorityAllowed(input: WorkspaceAccountAuthority): boolean {
-  if (!input.actorAccountId) return false;
-  if (!input.requireCurrentMembership && input.expectedWorkspace.ownerUserId === input.actorAccountId) return true;
-  const actor = input.expectedActor;
-  if (actor) parseWorkspaceMemberRecord(actor);
-  return actor?.accountId === input.actorAccountId && actor.workspaceId === input.expectedWorkspace.id &&
-    actor.status === "active" && (actor.roles.includes("owner") || actor.roles.includes("admin"));
-}
+export interface WorkspaceAccountReplacementInput
+  extends WorkspaceReplacementInput, WorkspaceAccountAuthority {}
 
 export function workspaceAccountReplacementAllowed(input: WorkspaceAccountReplacementInput): boolean {
   return input.workspace.id === input.expectedWorkspace.id && workspaceAccountAuthorityAllowed(input);
