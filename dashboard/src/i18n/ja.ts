@@ -1393,6 +1393,7 @@ export const ja = {
     "この値は再表示できません。今すぐ安全な場所へ保存してください。",
   "account.apiKeys.issuanceUnconfirmed":
     "キーの発行結果を確認できませんでした。「あなたのキー」を確認し、値を保存できなかった新しいキーがあれば、作り直す前に無効にしてください。",
+  "account.apiKeys.refreshList": "キー一覧を更新",
   "account.apiKeys.copy": "コピー",
   "account.apiKeys.copied": "コピーしました",
   "account.apiKeys.copyFailed":
