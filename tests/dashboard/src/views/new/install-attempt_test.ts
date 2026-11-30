@@ -577,6 +577,9 @@ describe("answers kept when the install is prepared again", () => {
       { provider: CLOUDFLARE, moduleLocalName: "cloudflare", childAlias: "dns", rootAlias: "dns", connectionId: "conn_b" },
     ]);
     expect(retainedBindings(rows)).toHaveLength(1);
+    expect(retainedBindings(shown, false)).toEqual([
+      { provider: CLOUDFLARE, moduleLocalName: "cloudflare", childAlias: "dns", rootAlias: "dns", connectionId: "conn_b" },
+    ]);
   });
 
   test("the new attempt reads the same repository with the person's name, version, module and connections", () => {
