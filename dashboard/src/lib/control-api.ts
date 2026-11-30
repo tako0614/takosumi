@@ -3549,9 +3549,8 @@ function isAbortError(error: unknown): boolean {
  */
 export async function createApplyRun(
   plan: ApplyReviewRun,
-  input: {
+  input: Pick<RequestOpts, "isCurrent" | "beforeDispatch"> & {
     readonly timeoutMs?: number;
-    readonly isCurrent?: () => boolean;
   } = {},
 ): Promise<{ readonly run: Run }> {
   if (!applyRunTypeForReview(plan)) {
@@ -3569,7 +3568,10 @@ export async function createApplyRun(
         method: "POST",
         signal: controller?.signal,
         isCurrent: input.isCurrent,
-        beforeDispatch: () => { dispatched = true; },
+        beforeDispatch: () => {
+          input.beforeDispatch?.();
+          dispatched = true;
+        },
         acceptResponseAfterAbort: true,
         body: {},
       },
