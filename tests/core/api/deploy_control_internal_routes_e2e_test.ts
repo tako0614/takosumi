@@ -738,13 +738,15 @@ test("Capsule routes omit reservation and uninstall requester from detail and li
 
 test("deployControl e2e exposes OpenTofu plan and apply runs", async () => {
   const { app, capsuleId, store } = await seedCapsuleViaRoutes(fakeRunner());
+  const guardedPlan = () => app.request(`/internal/v1/capsules/${capsuleId}/plan`, {
+    method: "POST",
+    headers: headers({ "content-type": "application/json" }),
+    body: JSON.stringify({ requireInitialState: true }),
+  });
 
   // Capsule-driven plan (spec §23): resolves the latest SourceSnapshot and
   // dispatches with Capsule state scope.
-  const planRes = await app.request(`/internal/v1/capsules/${capsuleId}/plan`, {
-    method: "POST",
-    headers: headers(),
-  });
+  const planRes = await guardedPlan();
   expect(planRes.status).toEqual(201);
   const planRun = ((await planRes.json()) as { run: Run }).run;
   expect(planRun.status).toEqual("waiting_approval");
@@ -787,6 +789,9 @@ test("deployControl e2e exposes OpenTofu plan and apply runs", async () => {
   expect(apply.capsule?.status).toEqual("active");
   // A successful apply advances the Capsule to a durable StateVersion.
   expect(apply.capsule?.currentStateVersionId).toBeTruthy();
+  const superseded = await guardedPlan();
+  expect(superseded.status).toBe(409);
+  expect((await superseded.json()).error.details.reason).toBe("state_generation_mismatch");
 
   const capsule = await store.getCapsule(capsuleId);
   const output = capsule?.currentOutputId

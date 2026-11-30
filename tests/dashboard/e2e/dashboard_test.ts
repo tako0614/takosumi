@@ -1395,7 +1395,7 @@ test.describe("Takosumi dashboard browser surface", () => {
         await expect(page).toHaveURL(new RegExp(`/runs/${nextRunId}$`, "u"));
         expect(mutations).toEqual([{
           path: `/api/v1/capsules/${capsuleId}/plan`,
-          body: { compatibilityReportId },
+          body: { compatibilityReportId, requireInitialState: true },
         }]);
       }
       await assertNoPageErrors(errors);

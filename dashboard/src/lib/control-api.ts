@@ -3207,6 +3207,7 @@ export async function planCapsule(
   capsuleId: string,
   options: {
     readonly compatibilityReportId?: string;
+    readonly requireInitialState?: true;
     readonly timeoutMs?: number;
     readonly isCurrent?: () => boolean;
   } = {},
@@ -3226,9 +3227,10 @@ export async function planCapsule(
         method: "POST",
         signal: controller?.signal,
         isCurrent: options.isCurrent,
-        body: options.compatibilityReportId
-          ? { compatibilityReportId: options.compatibilityReportId }
-          : {},
+        body: {
+          ...(options.compatibilityReportId ? { compatibilityReportId: options.compatibilityReportId } : {}),
+          ...(options.requireInitialState ? { requireInitialState: true } : {}),
+        },
       },
     );
   } catch (error) {

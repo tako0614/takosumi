@@ -230,7 +230,7 @@ describe("retryPlanForRun", () => {
     ["removal", run({ type: "destroy_plan" }), capsule(), "destroy-plan", undefined],
     ["first install", run({ type: "plan", baseStateGeneration: 0, sourceSnapshotId: "snap_initial", compatibilityReportId: "rep_initial" }),
       capsule({ currentStateGeneration: 0, currentStateVersionId: undefined, status: "pending", compatibilityReportId: "rep_initial" }),
-      "plan", '{"compatibilityReportId":"rep_initial"}'],
+      "plan", '{"compatibilityReportId":"rep_initial","requireInitialState":true}'],
     ["tracked update", run({ type: "plan", origin: { kind: "update" } }), capsule(), "plan", "{}"],
   ] as const)(
     "a %s retry checks its view after the Hosted session probe",

@@ -70,6 +70,7 @@ interface PatchCapsuleRequest {
 
 interface CapsulePlanRouteRequest {
   readonly compatibilityReportId?: unknown;
+  readonly requireInitialState?: unknown;
   readonly recoverySourceSnapshotId?: unknown;
   readonly runnerId?: string;
 }
@@ -728,6 +729,9 @@ export function mountDeployControlCapsuleRoutes(
         );
         const runnerProfileId = runnerIdFromBody(body);
         const compatibilityReportId = compatibilityReportIdFromBody(body);
+        if (body.requireInitialState !== undefined && body.requireInitialState !== true) {
+          throw new OpenTofuControllerError("invalid_argument", "requireInitialState must be true when supplied");
+        }
         ensureOperationPermission(
           principal,
           capsuleHasAppliedState(capsule.capsule) ? "update" : "create",
@@ -741,6 +745,7 @@ export function mountDeployControlCapsuleRoutes(
           {
             ...(runnerProfileId ? { runnerProfileId } : {}),
             ...(compatibilityReportId ? { compatibilityReportId } : {}),
+            ...(body.requireInitialState === true ? { requireInitialState: true } : {}),
           },
         );
         return c.json(
