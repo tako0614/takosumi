@@ -33,12 +33,14 @@ RUN bun install --frozen-lockfile --production
 # Built in an isolated stage; only the static `dist` directory is copied into
 # the runtime image. If this build is removed/fails, the server auto-detects the
 # missing build and disables static serving (it does not crash).
-# The dashboard is not a root workspace: it installs from its own lockfile and
-# only reads the two contract trees its vite aliases point at.
+# The dashboard installs from its own lockfile. Its source imports the
+# contract trees and the browser-safe Provider settings used by install and removal.
 FROM oven/bun:1.3.14 AS dashboard
 WORKDIR /work
 COPY contract /work/contract
 COPY accounts/contract /work/accounts/contract
+COPY providers/install-settings.ts /work/providers/install-settings.ts
+COPY providers/cloudflare/settings.ts /work/providers/cloudflare/settings.ts
 COPY dashboard /work/dashboard
 RUN cd dashboard && bun install --frozen-lockfile
 RUN cd dashboard && bun run build

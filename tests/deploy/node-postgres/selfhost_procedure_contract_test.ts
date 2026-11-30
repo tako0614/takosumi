@@ -63,13 +63,13 @@ function covered(path: string, copied: readonly string[]): boolean {
   return copied.some((entry) => path === entry || path.startsWith(`${entry}/`));
 }
 
-async function repoLocalRuntimeInputs(
+async function bundleInputs(
   entrypoint: string,
-  dependencyDirectory = new URL("node_modules/", ROOT),
+  options: Omit<Parameters<typeof Bun.build>[0], "entrypoints">,
 ): Promise<string[]> {
   const result = await Bun.build({
     entrypoints: [new URL(entrypoint, ROOT).pathname],
-    target: "bun",
+    ...options,
     metafile: true,
     throw: false,
   } as Parameters<typeof Bun.build>[0] & { metafile: true; throw: false });
@@ -79,10 +79,18 @@ async function repoLocalRuntimeInputs(
   const metafile = (result as unknown as {
     metafile: { inputs: Record<string, unknown> };
   }).metafile;
+  return Object.keys(metafile.inputs);
+}
+
+async function repoLocalRuntimeInputs(
+  entrypoint: string,
+  dependencyDirectory = new URL("node_modules/", ROOT),
+): Promise<string[]> {
+  const inputs = await bundleInputs(entrypoint, { target: "bun" });
   // Bun may report a shared dependency under its physical path outside ROOT.
   // Match the actual dependency roots, never a filename containing node_modules.
   const dependencyRoots = [fileURLToPath(dependencyDirectory), await realpath(dependencyDirectory)];
-  return Object.keys(metafile.inputs).filter((input) =>
+  return inputs.filter((input) =>
     !isAbsolute(input) && !dependencyRoots.some((root) => {
       const fromRoot = relative(root, resolve(input));
       return fromRoot === "" ||
@@ -172,6 +180,18 @@ test("node-postgres dashboard stage builds from the dashboard lockfile alone", a
   );
   expect(aliasTargets.length).toBeGreaterThan(0);
   expect(aliasTargets.filter((target) => !covered(target, copied))).toEqual([]);
+
+  // Relative imports can leave the dashboard without going through Vite's aliases.
+  const inputs = await bundleInputs("dashboard/src/index.tsx", {
+    target: "browser",
+    packages: "external",
+    external: ["*.css"],
+  });
+  expect(inputs).toContain("dashboard/src/index.tsx");
+  const missingInputs = inputs.filter((path) =>
+    !isAbsolute(path) && !covered(path, copied)
+  );
+  expect(missingInputs).toEqual([]);
 });
 
 test("node-postgres runtime copies its import graph and migration SQL without the Cloudflare distribution", async () => {
