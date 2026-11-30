@@ -22,3 +22,13 @@ Install it by selecting this repository, a pinned ref/commit, and this module
 path. Takosumi snapshots those Git bytes and generates a root module that wires
 the selected child through `source = "./module"`. The runner image contains no
 copy of this module.
+
+For the guided web install, choose **Install from Git**, select this repository
+and a ref with the launcher declaration, and leave the Git source path at `.`.
+Choose `providers/cloudflare/modules/cloudflare-hello-worker/web` as the module
+path. The Takosumi instance must be configured to require a Cloudflare Workers
+Connection for this provider. The selected Connection supplies the verified
+account ID and workers.dev subdomain. The app's deployment name becomes the
+Worker name.
+Review the Worker and subdomain in the plan and apply. **Open** launches the
+resulting workers.dev page from the install result or the home screen.
