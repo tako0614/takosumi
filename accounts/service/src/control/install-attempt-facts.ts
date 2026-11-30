@@ -73,16 +73,24 @@ export function moduleCandidates(
   const recommendation = install && "defaultModule" in install
     ? install.defaultModule
     : undefined;
-  return index.modules.slice(0, MAX_FACT_MODULES).map((module) => ({
-    path: module.path,
-    providers: [
-      ...new Set(module.providerPackages.map((provider) => provider.source)),
-    ].sort(),
-    ...(recommendation !== undefined &&
-        declaredRepositoryManifestModulePath(snapshot, module.path) === recommendation
-      ? { recommended: true as const }
-      : {}),
-  }));
+  return index.modules.slice(0, MAX_FACT_MODULES).map((module) => {
+    const pinnedPackages = module.providerPackages.flatMap(({ source, version }) =>
+      version === undefined ? [] : [[source, version] as const]
+    );
+    return {
+      path: module.path,
+      providers: [
+        ...new Set(module.providerPackages.map((provider) => provider.source)),
+      ].sort(),
+      ...(pinnedPackages.length > 0
+        ? { providerVersions: Object.fromEntries(pinnedPackages) }
+        : {}),
+      ...(recommendation !== undefined &&
+          declaredRepositoryManifestModulePath(snapshot, module.path) === recommendation
+        ? { recommended: true as const }
+        : {}),
+    };
+  });
 }
 
 export type AttemptInputFactsResult =
