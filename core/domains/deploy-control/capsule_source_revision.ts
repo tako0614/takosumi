@@ -10,23 +10,24 @@
 
 import type { ApplyRun, PlanRun } from "@takosumi/internal/deploy-control-api";
 import type { Capsule, CapsuleAppVersion } from "takosumi-contract/capsules";
+import type { Run } from "takosumi-contract/runs";
 import type { StateVersion } from "takosumi-contract/state-versions";
-import { isCanonicalRepositoryDirectoryPath, type SourceSnapshot } from "takosumi-contract/sources";
+import { isCanonicalRepositoryDirectoryPath, type SourceSnapshot, type SourceSyncRun } from "takosumi-contract/sources";
+import type { StoredSource } from "../sources/stored_source.ts";
 import { OpenTofuControllerError } from "./errors.ts";
-import { recoveryPlanForStateVersion } from "./recovery_plan_provenance.ts";
-import type { OpenTofuControlStore } from "./store.ts";
+import { recoveryPlanForStateVersion, type RecoveryPlanProvenanceReader } from "./recovery_plan_provenance.ts";
 
 /** The provenance reader, reusable inside a storage transaction/observation. */
-export type CapsuleSourceRevisionReader = Pick<
-  OpenTofuControlStore,
-  | "getSource"
-  | "getStateVersion"
-  | "getApplyRun"
-  | "getBackupRun"
-  | "getStateRecoveryRun"
-  | "getPlanRun"
-  | "getSourceSnapshot"
->;
+export type CapsuleSourceRevisionReader = RecoveryPlanProvenanceReader & {
+  getSource(id: string): Promise<StoredSource | undefined>;
+  getStateVersion(id: string): Promise<StateVersion | undefined>;
+  getBackupRun(id: string): Promise<Run | undefined>;
+};
+
+type DestroyedCapsuleReinstallReader = CapsuleSourceRevisionReader & {
+  /** Read the unique producing Run even after its Source and Snapshot retire. */
+  findSourceSyncRunForSnapshot(workspaceId: string, sourceId: string, snapshotId: string): Promise<SourceSyncRun | undefined>;
+};
 
 export const CAPSULE_SOURCE_REVISION_LINEAGE_MISMATCH_REASON =
   "capsule_source_revision_lineage_mismatch" as const;
@@ -111,7 +112,7 @@ export async function getCapsuleAdoptedSourceSnapshot(
 
 /** Read the exact pre-destroy Git inputs. Source retirement may have removed the archive and snapshot. */
 export async function getDestroyedCapsuleReinstallSource(
-  store: CapsuleSourceRevisionReader & Pick<OpenTofuControlStore, "findSourceSyncRunForSnapshot">,
+  store: DestroyedCapsuleReinstallReader,
   capsule: Capsule,
 ): Promise<CapsuleAppVersion["reinstall"]> {
   if (capsule.status !== "destroyed" || !capsule.currentStateVersionId) return undefined;
