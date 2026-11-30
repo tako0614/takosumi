@@ -40,8 +40,8 @@ import type { LegacyOutputInterfaceMigrationService } from "../domains/interface
 import {
   OpenTofuControllerError,
   type OpenTofuControllerErrorCode,
-  type OpenTofuController,
-} from "../domains/deploy-control/mod.ts";
+} from "../domains/deploy-control/errors.ts";
+import type { OpenTofuController } from "../domains/deploy-control/mod.ts";
 import { log } from "../shared/log.ts";
 import { constantTimeEqualsString } from "../shared/constant_time.ts";
 import { isRecord } from "../shared/mod.ts";

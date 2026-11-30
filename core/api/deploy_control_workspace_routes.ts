@@ -5,7 +5,7 @@
  */
 
 import type { CreateWorkspaceRequest } from "../domains/workspaces/mod.ts";
-import { OpenTofuControllerError } from "../domains/deploy-control/mod.ts";
+import { OpenTofuControllerError } from "../domains/deploy-control/errors.ts";
 import {
   defineRoute,
   type DeployControlEndpoint,

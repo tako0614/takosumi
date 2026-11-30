@@ -16,7 +16,7 @@ import {
 } from "takosumi-contract/sources";
 import type { CreateSourceCompatibilityCheckRequest } from "takosumi-contract/capsules";
 import { isAbsolute, normalize } from "node:path";
-import { OpenTofuControllerError } from "../domains/deploy-control/mod.ts";
+import { OpenTofuControllerError } from "../domains/deploy-control/errors.ts";
 import {
   authorizeDeployControl,
   defineRoute,

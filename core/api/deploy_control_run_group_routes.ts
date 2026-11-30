@@ -8,7 +8,7 @@
  * slice of the {@link DEPLOY_CONTROL_INTERNAL_ENDPOINTS} descriptor inventory.
  */
 
-import { OpenTofuControllerError } from "../domains/deploy-control/mod.ts";
+import { OpenTofuControllerError } from "../domains/deploy-control/errors.ts";
 import {
   defineRoute,
   type DeployControlEndpoint,
