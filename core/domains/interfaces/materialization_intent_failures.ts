@@ -14,6 +14,13 @@ import type { OpenTofuControlStore } from "../deploy-control/store.ts";
 
 const SHA256_DIGEST = /^sha256:[0-9a-f]{64}$/u;
 
+type MaterializationFailureStore = Pick<OpenTofuControlStore,
+  | "getCapsuleInterfaceMaterializationIntent"
+  | "listDeadLetteredCapsuleInterfaceMaterializationIntents"
+  | "listDeadLetteredCapsuleInterfaceMaterializationIntentsForCapsule"
+  | "retryCapsuleInterfaceMaterializationIntent"
+>;
+
 /** Workspace-scoped, value-free projection of one ledger dead letter. */
 export interface CapsuleInterfaceMaterializationFailure {
   readonly id: string;
@@ -53,7 +60,7 @@ export interface CapsuleInterfaceMaterializationRetryReceipt {
 }
 
 export interface CapsuleInterfaceMaterializationFailureServiceOptions {
-  readonly store: OpenTofuControlStore;
+  readonly store: MaterializationFailureStore;
   readonly activity?: ActivityRecorder;
   readonly observability?: Pick<ObservabilitySink, "recordMetric">;
   readonly now?: () => string;
@@ -62,7 +69,7 @@ export interface CapsuleInterfaceMaterializationFailureServiceOptions {
 
 /** Query/retry seam over the existing intent ledger; it owns no second DLQ. */
 export class CapsuleInterfaceMaterializationFailureService {
-  readonly #store: OpenTofuControlStore;
+  readonly #store: MaterializationFailureStore;
   readonly #activity: ActivityRecorder;
   readonly #observability?: Pick<ObservabilitySink, "recordMetric">;
   readonly #now: () => string;
