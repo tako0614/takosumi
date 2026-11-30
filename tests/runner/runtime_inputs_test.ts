@@ -6,6 +6,7 @@ import { inflateRawSync } from "node:zlib";
 
 import { generateOpenTofuChildModuleRoot } from "../../lib/rootgen/src/mod.ts";
 import { workspaceForRun, planJsonPath } from "../../runner/lib/artifacts.ts";
+import { handleRunnerRequest } from "../../runner/lib/http_server.ts";
 import { runPlan, runReviewedPlanApply } from "../../runner/lib/plan_apply.ts";
 import {
   runtimeInputRedactionValues,
@@ -20,6 +21,27 @@ import {
 const SECRET = "runtime-input-secret-8f3b2a17c94e6d05b1a7f28c3d4e5f60";
 const OTHER_SECRET = "runtime-input-secret-11223344556677889900aabbccddeeff";
 const VARIABLE = "takosumi_runtime_inputs__probe";
+
+test.each([
+  ["malformed body", "["],
+  ["invalid Plan inputs", JSON.stringify({
+    action: "plan", request: { credentials: { runtimeInputs: SECRET } },
+  })],
+  ["invalid Apply inputs", JSON.stringify({
+    action: "apply", request: { credentials: { runtimeInputs: SECRET } },
+  })],
+])("invalid dispatch is refused before execution without disclosing its body (%s)", async (_label, body) => {
+  const runId = "invalid-dispatch-fixture";
+  const response = await handleRunnerRequest(new Request(`http://localhost/runs/${runId}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  }));
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    runId, status: "failed", exitCode: 1, errorCode: "runner_dispatch_invalid", retryable: false,
+  });
+});
 
 /**
  * A provider-free generated root shaped exactly like rootgen's output for a

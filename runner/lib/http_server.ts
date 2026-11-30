@@ -154,6 +154,13 @@ function rootOwnershipUnavailable(): Response {
   );
 }
 
+function invalidRunDispatch(runId: string): Response {
+  return Response.json({
+    runId, status: "failed", exitCode: 1,
+    errorCode: "runner_dispatch_invalid", retryable: false,
+  }, { status: 400 });
+}
+
 async function handleRunnerRequestBody(
   request: Request,
   dependencies: RunnerRequestDependencies,
@@ -536,8 +543,13 @@ async function handleRunnerRequestBody(
 
     // Bound every command of this run by the host's forwarded budget, if any.
     registerRunBudget(request.signal, request.headers.get(RUNNER_RUN_BUDGET_MS_HEADER));
-    const body = (await readJsonObject(request)) as RunRequest;
     const runId = decodeURIComponent(match[1]);
+    let body: RunRequest;
+    try {
+      body = (await readJsonObject(request)) as RunRequest;
+    } catch {
+      return invalidRunDispatch(runId);
+    }
     const action = parseAction(body.action);
     if ((action === "plan" || action === "apply" || action === "destroy") &&
       hasRetiredDependencyInputs(body.request)) {
@@ -556,9 +568,16 @@ async function handleRunnerRequestBody(
     // credential manifest. Keep this redaction boundary source-aware so a
     // malformed source-sync failure can never echo minted git material while
     // the provider-only parser rejects an undeclared credential map.
-    const requestRedactionValues = isSourceSyncRequest(body.request)
-      ? sourceCredentialRedactionValuesFromRequest(body.request)
-      : redactionValuesFromRequest(body.request);
+    let requestRedactionValues: string[];
+    try {
+      requestRedactionValues = isSourceSyncRequest(body.request)
+        ? sourceCredentialRedactionValuesFromRequest(body.request)
+        : redactionValuesFromRequest(body.request);
+    } catch {
+      // Credential parsing has not produced a trustworthy redaction set.
+      // Reply before admission without echoing the request or the exception.
+      return invalidRunDispatch(runId);
+    }
     if (isSourceSyncRequest(body.request)) {
       return await withRunDeadlineMarker(await guardedNonMutationPost(runId, async () => { try {
         const result = await runSourceSync(runId, body.request, request.signal);
