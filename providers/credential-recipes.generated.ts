@@ -1460,6 +1460,24 @@ export const REFERENCE_CREDENTIAL_RECIPES: readonly CredentialRecipe[] = [
           "mapArgument": "runtime_inputs",
           "minimumProviderVersion": "4.0.0"
         }
+      },
+      "host-v2-worker-token": {
+        "env": {
+          "TAKOFORM_TOKEN": {
+            "from": "secret",
+            "name": "token"
+          }
+        },
+        "runtimeInputs": {
+          "contract": "takosumi.provider-runtime-inputs/v2",
+          "nonceArgument": "runtime_input_nonce",
+          "mapArgument": "runtime_inputs",
+          "minimumProviderVersion": "5.0.0",
+          "target": {
+            "argument": "runtime_input_resource",
+            "moduleOutput": "worker_version_name"
+          }
+        }
       }
     }
   },
