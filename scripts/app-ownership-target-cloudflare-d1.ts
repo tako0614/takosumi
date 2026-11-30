@@ -42,6 +42,7 @@ import { APP_OWNERSHIP_MUTATIONS_ENV, parseAppOwnershipMutationsFrozen } from ".
 import { WORKSPACE_MUTATIONS_FROZEN_ENV, parseWorkspaceMutationsFrozen } from "../accounts/service/src/workspace-mutations-freeze.ts";
 import { D1AppOwnershipStore } from "../core/domains/app-ownership/store.ts";
 import type { OwnershipBackfillContext } from "../core/domains/app-ownership/backfill.ts";
+import type { OpenTofuControlStore } from "../core/domains/deploy-control/store.ts";
 import { CloudflareD1RestTransport } from "../deploy/cloudflare/d1-rest-transport.ts";
 import type { D1Database, D1PreparedStatement, D1Result } from "../worker/src/bindings.ts";
 import { CloudflareD1OpenTofuControlStore } from "../worker/src/d1_opentofu_store.ts";
@@ -472,7 +473,10 @@ function setting(
 
 export async function openCloudflareD1OwnershipTarget(
   options: CloudflareD1OwnershipTargetOptions,
-): Promise<OwnershipBackfillContext & { close(): Promise<void> }> {
+): Promise<Omit<OwnershipBackfillContext, "control"> & {
+  readonly control: OpenTofuControlStore;
+  close(): Promise<void>;
+}> {
   const mode = options.env.TAKOSUMI_OWNERSHIP_TARGET_MODE?.trim() || "read-only";
   if (mode !== "read-only" && mode !== "apply") refuse("ownership_target_mode_invalid");
   const accountId = setting(options, "TAKOSUMI_OWNERSHIP_D1_ACCOUNT_ID", true)!;

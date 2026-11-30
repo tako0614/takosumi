@@ -1,10 +1,26 @@
-import type { OpenTofuControlStore } from "../deploy-control/store.ts";
+import type { WorkspaceBillingBinding } from "takosumi-contract";
+import type { UsageEvent } from "takosumi-contract/billing";
+import type { Capsule } from "takosumi-contract/capsules";
+import type { ProviderConnection } from "takosumi-contract/connections";
+import type { Workspace, WorkspaceMember } from "takosumi-contract/workspaces";
+import type { StoredSource } from "../sources/stored_source.ts";
 import type { AccountBillingBinding, AppOwnershipStore, CapsuleMember, CapsuleOwnership } from "./store.ts";
 import { stableJsonDigest } from "../../shared/runtime/digest.ts";
 import { capsuleScopeRef } from "takosumi-contract/capsules";
 
+interface OwnershipInventoryReader {
+  getCapsule(id: string): Promise<Capsule | undefined>;
+  getWorkspaceBillingBinding(workspaceId: string): Promise<WorkspaceBillingBinding | undefined>;
+  listCapsules(workspaceId?: string): Promise<readonly Capsule[]>;
+  listConnections(workspaceId: string): Promise<readonly ProviderConnection[]>;
+  listSources(workspaceId?: string): Promise<readonly StoredSource[]>;
+  listUsageEvents(workspaceId: string): Promise<readonly UsageEvent[]>;
+  listWorkspaceMembers(workspaceId: string): Promise<readonly WorkspaceMember[]>;
+  listWorkspaces(): Promise<readonly Workspace[]>;
+}
+
 export interface OwnershipBackfillContext {
-  readonly control: OpenTofuControlStore;
+  readonly control: OwnershipInventoryReader;
   readonly ownership: AppOwnershipStore;
   /** Set only after the operator adapter verifies the target's mutation freeze. */
   readonly workspaceMutationsFrozen?: true;
