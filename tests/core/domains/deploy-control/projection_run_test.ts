@@ -7,6 +7,7 @@ import {
   projectSourceSyncRun,
 } from "../../../../core/domains/deploy-control/projection_run.ts";
 import { RunQueryService } from "../../../../core/domains/deploy-control/run_query.ts";
+import { coerceRunRowStatus } from "../../../../core/domains/deploy-control/store_row_mappers.ts";
 import type { ApplyRun, PlanRun } from "@takosumi/internal/deploy-control-api";
 import type { SourceSyncRun } from "takosumi-contract/sources";
 import type { RunStatus } from "takosumi-contract/runs";
@@ -93,6 +94,18 @@ test("plan status legacy blocked coerces to failed", () => {
     { awaitingApproval: false },
   );
   expect(run.status).toBe("failed");
+});
+
+test("persisted legacy Plan and Apply statuses normalize without changing canonical rows", () => {
+  const canonicalPlan = planRun();
+  const canonicalApply = applyRun();
+  expect(coerceRunRowStatus(canonicalPlan)).toBe(canonicalPlan);
+  expect(coerceRunRowStatus(canonicalApply)).toBe(canonicalApply);
+
+  const legacyPlan = { ...canonicalPlan, status: "blocked" as const };
+  const legacyApply = { ...canonicalApply, status: "blocked" as const };
+  expect(coerceRunRowStatus(legacyPlan)).toEqual({ ...legacyPlan, status: "failed" });
+  expect(coerceRunRowStatus(legacyApply)).toEqual({ ...legacyApply, status: "failed" });
 });
 
 test("projectPlanRun maps a destroy plan to destroy_plan", () => {

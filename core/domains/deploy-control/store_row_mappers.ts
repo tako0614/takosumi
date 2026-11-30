@@ -85,11 +85,27 @@ export function normalizeSourceSnapshotRecord(
  * `failed` on read so old rows read back in the new model. Undefined passes
  * through.
  */
-export function coerceRunRowStatus<R extends PlanRun | ApplyRun>(
-  run: R | undefined,
-): R | undefined {
-  if (!run || run.status !== ("blocked" as unknown as R["status"])) return run;
-  return { ...run, status: coerceRunStatus(run.status) } as R;
+type PersistedPlanRun = Omit<PlanRun, "status"> & {
+  readonly status: PlanRun["status"] | "blocked";
+};
+
+type PersistedApplyRun = Omit<ApplyRun, "status"> & {
+  readonly status: ApplyRun["status"] | "blocked";
+};
+
+export function coerceRunRowStatus(run: PersistedPlanRun | undefined): PlanRun | undefined;
+export function coerceRunRowStatus(run: PersistedApplyRun | undefined): ApplyRun | undefined;
+export function coerceRunRowStatus(
+  run: PersistedPlanRun | PersistedApplyRun | undefined,
+): PlanRun | ApplyRun | undefined {
+  if (!run || hasCanonicalRunStatus(run)) return run;
+  return { ...run, status: coerceRunStatus(run.status) };
+}
+
+function hasCanonicalRunStatus(
+  run: PersistedPlanRun | PersistedApplyRun,
+): run is PlanRun | ApplyRun {
+  return run.status !== "blocked";
 }
 
 export function normalizeUsageEvent(event: UsageEvent): UsageEvent {
