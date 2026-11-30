@@ -1471,6 +1471,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       }
     });
     test("two Install clicks: prepare, then apply; the app stays on the same screen", async ({ page, context }) => {
+      await page.clock.install();
       const f = await detailFixture(page, base);
       const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
       const launcherReads: string[] = [];
@@ -1518,6 +1519,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       await page.getByText("Progress and logs", { exact: true }).click();
       await expect(page.getByTestId("install-run-logs")).toContainText("Installing fixture resources");
       f.finish();
+      await advanceInstallRunPoll(page, `/api/v1/runs/${applyId}`);
       // Installed: the same screen offers Open and the app's own page.
       const complete = page.getByTestId("install-complete");
       await expect(complete.getByRole("heading", { name: "Installed", exact: true })).toBeVisible({ timeout: 20_000 });
