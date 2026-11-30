@@ -18,8 +18,20 @@ import { OpenTofuControllerError, requireNonEmptyString } from "./errors.ts";
 
 export type PublicCapsuleProjector = (capsule: Capsule) => PublicCapsule;
 
+type CapsuleQueryStore = Pick<
+  OpenTofuControlStore,
+  | "getApplyRun"
+  | "getCapsule"
+  | "getOutput"
+  | "getStateVersion"
+  | "getStateVersionsByIds"
+  | "listCapsulesForScheduledSweep"
+  | "listStateVersionsByWorkspace"
+  | "listStateVersionsPage"
+>;
+
 export async function requireCapsule(
-  store: OpenTofuControlStore,
+  store: Pick<OpenTofuControlStore, "getCapsule">,
   id: string,
 ): Promise<Capsule> {
   requireNonEmptyString(id, "capsuleId");
@@ -31,11 +43,11 @@ export async function requireCapsule(
 }
 
 export class CapsuleQuery {
-  readonly #store: OpenTofuControlStore;
+  readonly #store: CapsuleQueryStore;
   readonly #publicCapsule: PublicCapsuleProjector;
 
   constructor(
-    store: OpenTofuControlStore,
+    store: CapsuleQueryStore,
     publicCapsule: PublicCapsuleProjector,
   ) {
     this.#store = store;
