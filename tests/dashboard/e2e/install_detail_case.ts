@@ -1171,6 +1171,80 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       expect(f.mutations.some((mutation) => mutation.endsWith("/apply"))).toBe(false);
     });
 
+    for (const listingResponse of ["match", "unavailable", "different-repository", "no-module-hint"] as const) {
+      test(`standalone Store handoff preserves its Git install with a ${listingResponse} listing`, async ({ page }) => {
+        const provider = "registry.terraform.io/tako0614/takoform";
+        const path = "deploy/takoform";
+        const v2 = "deploy/takoform-v2";
+        const f = await detailFixture(page, base, false, false, "not_applicable", {
+          modules: [
+            { path, providers: [provider], providerVersions: { [provider]: "4.1.0" }, recommended: true },
+            { path: v2, providers: [provider], providerVersions: { [provider]: "5.0.0" } },
+          ],
+        });
+        const git = "https://github.com/tako0614/yurucommu.git";
+        const tcsBase = "https://store.example.test";
+        const tcsListing = "tako/yurucommu";
+        const detail = `${tcsBase}/tcs/v2/listings/${tcsListing}`;
+        await page.route(`${detail}/reviews**`, (route) => route.fulfill({ json: { items: [] } }));
+        await page.route(detail, (route) => listingResponse === "unavailable"
+          ? route.fulfill({ status: 503 })
+          : route.fulfill({ json: {
+            id: tcsListing, source: {
+              git: listingResponse === "different-repository" ? "https://github.com/example/other.git" : git, path,
+            },
+            name: { en: "Yurucommu" }, createdAt: now, updatedAt: now,
+          } }));
+        const link = new URLSearchParams({ git, name: "yurucommu" });
+        if (listingResponse !== "no-module-hint") link.set("path", path);
+        await page.goto(`/install?${link}#${new URLSearchParams({ tcsBase, tcsListing })}`);
+        await expandDetails(page, "install-source-fields");
+        const configuration = page.locator("#install-source-configuration");
+        if (listingResponse === "match") {
+          await configuration.selectOption("choose");
+        } else {
+          await expect(configuration).toHaveCount(0);
+        }
+        expect(f.attempts.log.creates).toHaveLength(0);
+        await page.getByRole("button", { name: "Install", exact: true }).click();
+        if (listingResponse === "match" || listingResponse === "no-module-hint") {
+          await installSheet(page).getByTestId("install-module-chooser")
+            .getByRole("button", { name: /deploy\/takoform-v2.*5\.0\.0/u }).click();
+        }
+        await waitForPlan(page);
+        expect(f.attempts.log.creates).toHaveLength(1);
+        expect(f.attempts.log.creates[0]?.source).toEqual({ url: git });
+        expect(f.attempts.log.creates[0]?.options?.modulePath).toBe(
+          listingResponse === "match" || listingResponse === "no-module-hint" ? undefined : path,
+        );
+        expect(f.attempts.latest()?.options.modulePath).toBe(
+          listingResponse === "match" || listingResponse === "no-module-hint" ? v2 : path,
+        );
+        expect(f.mutations.some((mutation) => mutation.endsWith("/apply"))).toBe(false);
+      });
+    }
+
+    test("standalone Store handoff cannot replace a rejected external Git URL", async ({ page }) => {
+      const f = await detailFixture(page, base);
+      const tcsBase = "https://store.example.test";
+      const tcsListing = "tako/yurucommu";
+      let reads = 0;
+      await page.route(`${tcsBase}/tcs/v2/listings/${tcsListing}`, (route) => {
+        reads += 1;
+        return route.fulfill({ status: 503 });
+      });
+      const link = new URLSearchParams({
+        git: "http://not-an-https-source.example.test/yurucommu",
+        path: "deploy/takoform",
+        name: "yurucommu",
+      });
+      await page.goto(`/install?${link}#${new URLSearchParams({ tcsBase, tcsListing })}`);
+      await expect(page.locator("#install-source-configuration")).toHaveCount(0);
+      await expect(page.getByTestId("install-start")).toHaveCount(0);
+      expect(reads).toBe(0);
+      expect(f.attempts.log.creates).toEqual([]);
+    });
+
     test("a Host API v2 install can save its connection settings separately from the token", async ({ page }) => {
       const providerSource = "registry.terraform.io/tako0614/takoform";
       const path = "deploy/takoform-v2";
