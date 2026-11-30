@@ -431,7 +431,7 @@ describe("following the coordinator", () => {
   });
 });
 
-describe("the URL holds only the attempt id", () => {
+describe("the URL holds the attempt id and app context", () => {
   test("the locator is one well-formed id", () => {
     expect(installAttemptId(`?installPlan=${ID}`)).toBe(ID);
     expect(installAttemptId(`?installPlan=${ID}&installPlan=${ID}`)).toBeUndefined();
@@ -440,7 +440,7 @@ describe("the URL holds only the attempt id", () => {
   });
 
   test("setting and removing it keeps the app's own link", () => {
-    const store = "?tcsBase=https%3A%2F%2Fstore.example&tcsListing=office&git=https%3A%2F%2Fgithub.com%2Fexample%2Foffice.git&name=office";
+    const store = "?tcsBase=https%3A%2F%2Fstore.example&tcsListing=office&git=https%3A%2F%2Fgithub.com%2Fexample%2Foffice.git&name=office&chooseConfiguration=1";
     const withAttempt = withInstallAttempt(store, ID);
     expect(installAttemptId(withAttempt)).toBe(ID);
     expect(withInstallAttempt(withAttempt, undefined)).toBe(store);
