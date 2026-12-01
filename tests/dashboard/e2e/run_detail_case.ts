@@ -1177,9 +1177,11 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
       expect(writes).toEqual([`${path}/approve`]);
     });
 
-    for (const recoveryCase of ["transport", "read-refused", "server-error", "wrong-ack", "post-retired-401", "pending", "stale"] as const) {
+    for (const recoveryCase of ["transport", "read-interrupted", "read-refused", "server-error", "wrong-ack", "post-retired-401", "pending", "stale"] as const) {
     test(recoveryCase === "read-refused"
       ? "an individual Run refusal keeps a lost Apply unconfirmed without another mutation"
+      : recoveryCase === "read-interrupted"
+      ? "an accepted Apply opens its Run after both recovery reads are interrupted"
       : recoveryCase === "server-error"
       ? "an Apply gateway error recovers the exact existing Run with one POST"
       : recoveryCase === "wrong-ack"
@@ -1289,6 +1291,7 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           if (path === `/api/v1/runs/${planId}` || path === `/api/v1/runs/${applyPathId}`) {
             if (path === `/api/v1/runs/${applyPathId}`) {
               applyReads += 1;
+              if (outcome === "read-interrupted" && applyReads === 1) return route.abort("failed");
               if (outcome === "read-refused") return route.fulfill({ status: 403, json: { error: "forbidden" } });
             }
             return route.fulfill({ json: { run: path.endsWith(`/${planId}`) ? { ...plan, status: planStatus } : apply } });
@@ -1330,6 +1333,9 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
             if (attempts === 0 || url.searchParams.get("type") !== "apply") return route.fulfill({ json: { runs: [] } });
             expect(reviewId).toBe(planId);
             historyAfterApply.push(url.search);
+            if (outcome === "read-interrupted" && historyAfterApply.length === 1) {
+              return route.fulfill({ status: 503, json: { error: "gateway_unavailable" } });
+            }
             if (outcome === "pending" || outcome === "retired") {
               await new Promise<void>((resolve) => {
                 held.release = async () => {
@@ -1462,18 +1468,18 @@ export function registerRunDetailCases(mode: DashboardE2EMode) {
           expect(historyAfterApply).toEqual([]);
         } else {
           await expect.poll(() => attempts).toBe(1);
-          const pages = outcome === "accepted" || outcome === "incomplete" ? 2 : 1;
+          const pages = outcome === "accepted" || outcome === "incomplete" || outcome === "read-interrupted" ? 2 : 1;
           await expect.poll(() => historyAfterApply.length).toBe(pages);
-          if (outcome === "accepted" || outcome === "server-error" || outcome === "wrong-ack") {
+          if (outcome === "accepted" || outcome === "server-error" || outcome === "wrong-ack" || outcome === "read-interrupted") {
             await expect(page).toHaveURL(new URL(`/runs/${applyPathId}`, page.url()).href);
-            await expect.poll(() => applyReads).toBeGreaterThan(0);
+            await expect.poll(() => applyReads).toBeGreaterThan(outcome === "read-interrupted" ? 1 : 0);
             await expect(page.locator(".av-run-summary")).toBeVisible();
             expect(historyAfterApply).toEqual(outcome === "accepted"
               ? [
                 `?limit=100&type=apply&planRunId=${planId}`,
                 `?limit=100&cursor=older&type=apply&planRunId=${planId}`,
               ]
-              : [`?limit=100&type=apply&planRunId=${planId}`]);
+              : Array.from({ length: pages }, () => `?limit=100&type=apply&planRunId=${planId}`));
           } else if (outcome === "retired") {
             await page.evaluate((id) => {
               history.pushState(null, "", `/runs/${id}`);
