@@ -898,7 +898,9 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     const forAccount = props.accountId;
     const forPrincipal = props.principalId;
     const forEpoch = reviewScopeEpoch;
-    const forWorkspace = app()?.workspaceId;
+    // A rollback from version history uses the ordinary "apply" review.
+    const isRollback = section === "version" && purpose === "apply";
+    const rollbackWorkspace = isRollback ? capsule()?.workspaceId : undefined;
     const heldStarting = { section, ...(options.action ? { action: options.action } : {}) };
     setReservedReviewCheck(undefined);
     setStarting(heldStarting);
@@ -934,8 +936,6 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
       if (isCurrent()) {
         const uninstallConnectionRefused = purpose === "uninstall" && cause instanceof ControlApiError &&
           cause.status === 409 && cause.code === "failed_precondition" && cause.reason === "provider_connection_not_ready";
-        // A rollback from version history uses the ordinary "apply" review.
-        const isRollback = section === "version" && purpose === "apply";
         const isConfigurationChange = section === "settings" && purpose === "apply";
         const isOrdinaryUninstall = purpose === "uninstall" && options.action === "uninstall_now" &&
           !options.replaceReview && !options.submittedRemoval;
@@ -994,7 +994,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
         } else if (isRollback && responseUncertain) {
           // The Plan may already be saved. Retry only the app read and let the
           // normal pending-review action open it.
-          void Promise.resolve(refetchApp({ isCurrent, workspaceId: forWorkspace, retryTransient: true })).catch(() => {});
+          void Promise.resolve(refetchApp({ isCurrent, workspaceId: rollbackWorkspace, retryTransient: true })).catch(() => {});
         } else if (uninstallConnectionRefused || replacementRefused || responseUncertain) {
           if (replacementRefused) hold.release();
           // The app view can report unavailable connections or work accepted
