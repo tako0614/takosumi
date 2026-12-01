@@ -5,7 +5,7 @@ import {
   WorkspaceManagementAdmissionConflictError,
 } from "../workspaces/management_admission.ts";
 import type { WorkspaceManagementAuthority } from "../workspaces/management_admission.ts";
-import { pgWorkspaceManagementForTransaction } from "../deploy-control/store_sql.ts";
+import { pgWorkspaceManagementForTransaction } from "../workspaces/management_admission_sql.ts";
 import {
   assertCompletionGeneration,
   assertGitInstallPlanDrainFailureInput,

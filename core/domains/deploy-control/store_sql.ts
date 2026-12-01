@@ -374,6 +374,8 @@ import {
   validateCommitRestoredStateInterfaceMaterialization,
   validateCommitRunStateInterfaceMaterializationIntent,
 } from "./store.ts";
+import { pgWorkspaceManagementForTransaction } from "../workspaces/management_admission_sql.ts";
+export { pgWorkspaceManagementForTransaction };
 import {
   PG_GIT_INSTALL_PLAN_MANAGEMENT_BLOCKER_SQL,
 } from "../install-plans/management_blockers_sql.ts";
@@ -12384,32 +12386,6 @@ function workspaceMemberExpectedMatches(
   return expected === undefined
     ? current === undefined
     : current !== undefined && workspaceMemberLogicalEquals(current, expected);
-}
-
-/** Lock the shared Workspace row before dependent management writes. */
-export async function pgWorkspaceManagementForTransaction(
-  transaction: SqlTransaction,
-  workspaceId: string,
-): Promise<WorkspaceManagement | undefined> {
-  const rows = await transaction.query<{
-    readonly managementState: string | null;
-    readonly managementEpoch: number | string | null;
-  }>(
-    `select management_state as "managementState",
-            management_epoch as "managementEpoch"
-       from takosumi_workspaces
-      where id = $1
-      for update`,
-    [workspaceId],
-  );
-  const row = rows.rows[0];
-  return row
-    ? normalizeWorkspaceManagement(
-        workspaceId,
-        row.managementState,
-        row.managementEpoch,
-      )
-    : undefined;
 }
 
 interface PgCompatibilityAdmissionRow extends Record<string, unknown> {

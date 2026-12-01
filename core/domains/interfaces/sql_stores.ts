@@ -15,8 +15,8 @@ import {
   assertWorkspaceManagementAdmission,
   assertWorkspaceManagementAuthorityInput,
   type WorkspaceManagementAuthority,
-} from "../deploy-control/store.ts";
-import { pgWorkspaceManagementForTransaction } from "../deploy-control/store_sql.ts";
+} from "../workspaces/management_admission.ts";
+import { pgWorkspaceManagementForTransaction } from "../workspaces/management_admission_sql.ts";
 import type {
   InterfaceAuthorizationPageInput,
   InterfaceAuthorizationQuery,
