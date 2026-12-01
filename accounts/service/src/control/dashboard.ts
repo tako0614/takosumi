@@ -99,28 +99,10 @@ async function dashboardBootstrap(
   const selectedWorkspaceId = stringValue(
     url.searchParams.get("workspaceId") ?? undefined,
   );
-  if (
-    selectedWorkspaceId !== undefined &&
-    session.workspaceId !== undefined &&
-    selectedWorkspaceId !== session.workspaceId
-  ) {
-    return errorJson(
-      "forbidden",
-      "The authenticated credential cannot select this Workspace.",
-      403,
-    );
-  }
-  const workspaceLimit = parseLimitOrDefault(
-    url.searchParams.get("workspaceLimit"),
-    DEFAULT_WORKSPACE_BOOTSTRAP_LIMIT,
-  );
-  if (workspaceLimit === "invalid") {
-    return errorJson(
-      "invalid_request",
-      "workspaceLimit must be a positive integer",
-      400,
-    );
-  }
+  const workspaceScopeError = dashboardWorkspaceScopeError(session, selectedWorkspaceId);
+  if (workspaceScopeError) return workspaceScopeError;
+  const workspaceLimit = dashboardWorkspaceLimit(url.searchParams.get("workspaceLimit"));
+  if (typeof workspaceLimit !== "number") return workspaceLimit;
   // Notifications come from the caller's apps. Only a host without the
   // app-ownership read ports (or a legacy Workspace-scoped credential) still
   // builds them from its Workspaces.
@@ -182,31 +164,13 @@ async function dashboardOverview(
   const requestedWorkspaceId = stringValue(
     url.searchParams.get("workspaceId") ?? undefined,
   );
-  if (
-    requestedWorkspaceId !== undefined &&
-    session.workspaceId !== undefined &&
-    requestedWorkspaceId !== session.workspaceId
-  ) {
-    return errorJson(
-      "forbidden",
-      "The authenticated credential cannot select this Workspace.",
-      403,
-    );
-  }
+  const workspaceScopeError = dashboardWorkspaceScopeError(session, requestedWorkspaceId);
+  if (workspaceScopeError) return workspaceScopeError;
   const includeWorkspaces =
     url.searchParams.get("includeWorkspaces") !== "false" ||
     requestedWorkspaceId === undefined;
-  const workspaceLimit = parseLimitOrDefault(
-    url.searchParams.get("workspaceLimit"),
-    DEFAULT_WORKSPACE_BOOTSTRAP_LIMIT,
-  );
-  if (workspaceLimit === "invalid") {
-    return errorJson(
-      "invalid_request",
-      "workspaceLimit must be a positive integer",
-      400,
-    );
-  }
+  const workspaceLimit = dashboardWorkspaceLimit(url.searchParams.get("workspaceLimit"));
+  if (typeof workspaceLimit !== "number") return workspaceLimit;
   const workspaceList = includeWorkspaces
     ? await listActiveWorkspaceProjectionForSession(
         operations,
@@ -224,15 +188,7 @@ async function dashboardOverview(
     workspaces.find((workspace) => !isArchivedWorkspace(workspace))?.id;
 
   if (!selectedWorkspaceId) {
-    return json({
-      workspaces,
-      workspaceList: workspaceList.meta,
-      workspace: null,
-      capsules: [],
-      currentStateVersions: [],
-      activity: [],
-      installConfigs: [],
-    } satisfies DashboardOverviewResponse);
+    return emptyDashboardOverview(workspaces, workspaceList.meta);
   }
 
   let selectedWorkspace =
@@ -256,15 +212,7 @@ async function dashboardOverview(
       (workspace) => !isArchivedWorkspace(workspace),
     );
     if (!fallback) {
-      return json({
-        workspaces,
-        workspaceList: workspaceList.meta,
-        workspace: null,
-        capsules: [],
-        currentStateVersions: [],
-        activity: [],
-        installConfigs: [],
-      } satisfies DashboardOverviewResponse);
+      return emptyDashboardOverview(workspaces, workspaceList.meta);
     }
     selectedWorkspace = fallback;
   }
@@ -366,6 +314,21 @@ async function dashboardOverview(
     ...(capsulePage.nextCursor !== undefined
       ? { nextCapsuleCursor: capsulePage.nextCursor }
       : {}),
+  } satisfies DashboardOverviewResponse);
+}
+
+function emptyDashboardOverview(
+  workspaces: readonly Workspace[],
+  workspaceList: DashboardWorkspaceListMeta,
+): Response {
+  return json({
+    workspaces,
+    workspaceList,
+    workspace: null,
+    capsules: [],
+    currentStateVersions: [],
+    activity: [],
+    installConfigs: [],
   } satisfies DashboardOverviewResponse);
 }
 
@@ -901,6 +864,36 @@ function orderedReferencedInstallConfigIds(
     ids.push(id);
   }
   return ids;
+}
+
+function dashboardWorkspaceScopeError(
+  session: ControlSession,
+  workspaceId: string | undefined,
+): Response | undefined {
+  if (
+    workspaceId !== undefined &&
+    session.workspaceId !== undefined &&
+    workspaceId !== session.workspaceId
+  ) {
+    return errorJson(
+      "forbidden",
+      "The authenticated credential cannot select this Workspace.",
+      403,
+    );
+  }
+  return undefined;
+}
+
+function dashboardWorkspaceLimit(raw: string | null): number | Response {
+  const limit = parseLimitOrDefault(raw, DEFAULT_WORKSPACE_BOOTSTRAP_LIMIT);
+  if (limit === "invalid") {
+    return errorJson(
+      "invalid_request",
+      "workspaceLimit must be a positive integer",
+      400,
+    );
+  }
+  return limit;
 }
 
 function parseLimitOrDefault(
