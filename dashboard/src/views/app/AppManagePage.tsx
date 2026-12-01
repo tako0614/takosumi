@@ -225,6 +225,7 @@ type AppReadOptions = {
   readonly isCurrent?: () => boolean;
   readonly cache?: "no-store";
   readonly workspaceId?: string;
+  readonly retryTransient?: true;
 };
 type AppReadTrigger = AbortSignal | AppReadOptions;
 
@@ -897,6 +898,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     const forAccount = props.accountId;
     const forPrincipal = props.principalId;
     const forEpoch = reviewScopeEpoch;
+    const forWorkspace = app()?.workspaceId;
     const heldStarting = { section, ...(options.action ? { action: options.action } : {}) };
     setReservedReviewCheck(undefined);
     setStarting(heldStarting);
@@ -989,6 +991,10 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
           }
         } else if (isOrdinaryUninstall && responseUncertain) {
           void readUninstallPreflight(async (scope) => await refetchApp(scope), { isCurrent }).catch(() => {});
+        } else if (isRollback && responseUncertain) {
+          // The Plan may already be saved. Retry only the app read and let the
+          // normal pending-review action open it.
+          void Promise.resolve(refetchApp({ isCurrent, workspaceId: forWorkspace, retryTransient: true })).catch(() => {});
         } else if (uninstallConnectionRefused || replacementRefused || responseUncertain) {
           if (replacementRefused) hold.release();
           // The app view can report unavailable connections or work accepted

@@ -1617,6 +1617,35 @@ export async function reconcileGitRevisionPlan(
   );
 }
 
+/** Retry a read without repeating the write that prompted it. The caller owns the deadline. */
+async function retryTransientControlRead<T>(
+  scope: ControlReadScope,
+  read: () => Promise<T>,
+  cadence: ResolvedGitPlanPollCadence,
+): Promise<T> {
+  const maxReads = 4;
+  for (let attempt = 1; ; attempt += 1) {
+    throwIfAborted(scope.signal);
+    throwIfReadRetired(scope);
+    try {
+      return await read();
+    } catch (failure) {
+      throwIfAborted(scope.signal);
+      throwIfReadRetired(scope);
+      const transient = failure instanceof ControlApiError
+        ? failure.status === 0 || failure.status >= 500
+        : failure instanceof TypeError;
+      if (!transient || attempt === maxReads) throw failure;
+    }
+    await cadence.wait(gitPlanReconcileDelayMs({
+      stalledRounds: attempt,
+      minDelayMs: cadence.minDelayMs,
+      maxDelayMs: cadence.maxDelayMs,
+      jitter: cadence.jitter(),
+    }));
+  }
+}
+
 /** A lost acknowledgement or concurrent reconciler can leave a settled Plan. */
 async function reconcileGitRevisionPlanForReview(
   revisionPlanId: string,
@@ -1641,33 +1670,12 @@ async function reconcileGitRevisionPlanForReview(
     // A GET is enough if this exact coordinator already settled. Pending
     // preparation still requires explicit continuation after the failure.
     const path = `${BASE}/revision-plans/${encodeURIComponent(revisionPlanId)}`;
-    const response = await withControlDeadline("Update attempt read", { ...options, cache: "no-store" }, async (scope) => {
-      // Keep the recovery of this one acknowledgement inside a single read
-      // deadline, including transient gateway failures and truncated bodies.
-      const maxReads = 4;
-      for (let read = 1; ; read += 1) {
-        throwIfAborted(scope.signal);
-        throwIfReadRetired(scope);
-        try {
-          const stored = await controlFetch<GitRevisionPlanResponse>(path, scope);
-          if (stored?.revisionPlan) return stored;
-          throw new ControlApiError(502, "invalid_revision_read_response", "The stored update attempt could not be read.");
-        } catch (readFailure) {
-          throwIfAborted(scope.signal);
-          throwIfReadRetired(scope);
-          const transient = readFailure instanceof ControlApiError
-            ? readFailure.status === 0 || readFailure.status >= 500
-            : readFailure instanceof TypeError;
-          if (!transient || read === maxReads) throw readFailure;
-        }
-        await cadence.wait(gitPlanReconcileDelayMs({
-          stalledRounds: read,
-          minDelayMs: cadence.minDelayMs,
-          maxDelayMs: cadence.maxDelayMs,
-          jitter: cadence.jitter(),
-        }));
-      }
-    });
+    const response = await withControlDeadline("Update attempt read", { ...options, cache: "no-store" }, (scope) =>
+      retryTransientControlRead(scope, async () => {
+        const stored = await controlFetch<GitRevisionPlanResponse>(path, scope);
+        if (stored?.revisionPlan) return stored;
+        throw new ControlApiError(502, "invalid_revision_read_response", "The stored update attempt could not be read.");
+      }, cadence));
     throwIfAborted(options.signal);
     throwIfReadRetired(options);
     const plan = response?.revisionPlan;
@@ -2583,16 +2591,27 @@ export function getCapsuleApp(capsuleId: string): Promise<CapsuleAppView> {
 export async function getCapsuleAppWithSignal(
   capsuleId: string,
   signal?: AbortSignal,
-  options: Pick<ControlReadScope, "isCurrent" | "cache"> & { readonly workspaceId?: string } = {},
+  options: Pick<ControlReadScope, "isCurrent" | "cache"> & {
+    readonly workspaceId?: string;
+    readonly retryTransient?: true;
+  } = {},
 ): Promise<CapsuleAppView> {
   let responseStatus: number | undefined;
-  const body = await withControlDeadline("App read", { signal, ...options }, (scope) =>
-    controlFetch<{ app?: CapsuleAppView }>(`${BASE}/capsules/${encodeURIComponent(capsuleId)}/app`, {
+  const path = `${BASE}/capsules/${encodeURIComponent(capsuleId)}/app`;
+  const read = async (scope: ControlReadScope) => {
+    const body = await controlFetch<{ app?: CapsuleAppView }>(path, {
       ...scope,
       onResponseStatus: (status) => {
         if (status === 403 || status === 404) responseStatus = status;
       },
-    }),
+    });
+    if (!body) throw new ControlApiError(502, "invalid_capsule_app_response", "App read returned an invalid response.");
+    return body;
+  };
+  const body = await withControlDeadline("App read", { signal, ...options }, (scope) =>
+    options.retryTransient
+      ? retryTransientControlRead(scope, () => read({ ...scope, cache: "no-store" }), resolveGitPlanPollCadence(undefined))
+      : read(scope),
   ).catch((failure: unknown) => {
     throwIfReadRetired({ signal, ...options });
     throw clientRejectionOnDeadline(responseStatus, failure) ?? failure;
