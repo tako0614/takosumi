@@ -979,6 +979,58 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       });
     }
 
+    test("an ordinary uninstall recovers the saved Plan through interrupted app reads", async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
+      const base = `/api/v1/capsules/${CAPSULE_ID}`;
+      const plan = lifecycleRun("plan_uninstall_readback", "destroy_plan", "waiting_approval", "2026-11-26T00:00:00.000Z", {
+        policyStatus: "pass", requiresApproval: true,
+        summary: { add: 0, change: 0, destroy: 1 },
+        planResources: [{ address: "test_resource.removal_readback", type: "test_resource", actions: ["delete"] }],
+      });
+      const runPath = `/api/v1/runs/${plan.id}`;
+      const writes: string[] = [];
+      let saved = false;
+      let appReads = 0;
+      let planReads = 0;
+      await page.route("**/api/v1/**", async (route) => {
+        const req = route.request();
+        const { pathname, search } = new URL(req.url());
+        if (req.method() !== "GET") writes.push(`${req.method()} ${pathname}${search}`);
+        if (req.method() === "DELETE" && pathname === base && search === "?immediate=true") {
+          saved = true;
+          return route.abort("failed");
+        }
+        if (pathname === `${base}/app`) {
+          if (saved) {
+            appReads += 1;
+            if (appReads === 1) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+            if (appReads === 2) return route.abort("failed");
+          }
+          return route.fulfill({ json: { app: appView(CAPSULE_ID, "Repository Office", {
+            uninstall: { mode: "none", impact: { usedBy: [] } },
+            ...(saved ? {
+              latestRun: plan,
+              progress: { revisionPreparing: false, review: { runId: plan.id, runType: plan.type } },
+            } : {}),
+          }) } });
+        }
+        if (pathname === runPath && req.method() === "GET") {
+          planReads += 1;
+          return route.fulfill({ json: { run: plan } });
+        }
+        return route.fallback();
+      });
+
+      await page.goto(`/apps/${CAPSULE_ID}`, { waitUntil: "domcontentloaded" });
+      await openAppPane(page, "danger");
+      await page.getByTestId("app-uninstall").getByRole("button", { name: "Uninstall now", exact: true }).click();
+      await expect.poll(() => appReads).toBe(3);
+      await page.locator('[data-problem="review-waiting"]').getByRole("button", { name: "Review", exact: true }).click();
+      await expect(page.getByTestId("app-review").getByRole("heading", { name: "What uninstalling removes" })).toBeVisible();
+      expect(planReads).toBeGreaterThan(0);
+      expect(writes).toEqual([`DELETE ${base}?immediate=true`]);
+    });
+
     test("an explicit immediate uninstall retry reuses its key after reloading", async ({ page }) => {
       await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
       const base = `/api/v1/capsules/${CAPSULE_ID}`;
