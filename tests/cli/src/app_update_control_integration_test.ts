@@ -1069,9 +1069,14 @@ test.each(["preparing", "reviewable", "reviewable with interrupted reads"] as co
 test("actual coordinator replays the retained create key and lost Apply ACK observes one Core execution", async () => {
   const h = await fixture(); const originalFetch = globalThis.fetch;
   const requests: Request[] = []; let loseCreate = true; let loseApply = true; let createdId: string | undefined; let revokeAfterHistory = false; let revoked = false; let currentReadStatus: number | undefined;
+  let interruptedObservationPlan: string | undefined;
   globalThis.fetch = (async (input, init) => {
     const req = new Request(input, init); requests.push(req.clone());
     const response = await h.dispatch(req); const path = new URL(req.url).pathname;
+    if (req.method === "GET" && path === interruptedObservationPlan && response.ok) {
+      interruptedObservationPlan = undefined;
+      return new Response(null, { status: 503 });
+    }
     if (req.method === "POST" && path.endsWith("/revision-plans") && loseCreate && response.ok) {
       loseCreate = false; createdId = (await response.clone().json()).revisionPlan.id;
       throw Error("synthetic lost create response after actual commit");
@@ -1114,10 +1119,14 @@ test("actual coordinator replays the retained create key and lost Apply ACK obse
       .filter(url => url.pathname === `/api/v1/capsules/${h.appId}/runs`);
     expect(history.map(url => url.searchParams.get("planRunId"))).toEqual([planId, planId]);
     const beforeObservation = requests.length;
+    interruptedObservationPlan = `/api/v1/runs/${planId}`;
     output.length = 0;
     expect(await main(["apps", "apply", h.appId, "--plan", planId, "--observe-only", "--url", ORIGIN, "--token", TOKEN, "--json"], io)).toBe(0);
     expect(JSON.parse(output[0]!).runId).toBe(runId);
-    expect(requests.slice(beforeObservation).every(r => r.method === "GET")).toBe(true);
+    expect(requests.slice(beforeObservation).map(r => [r.method, new URL(r.url).pathname])).toEqual([
+      ["GET", `/api/v1/runs/${planId}`], ["GET", `/api/v1/runs/${planId}`],
+      ["GET", `/api/v1/capsules/${h.appId}/runs`], ["GET", `/api/v1/runs/${runId}`],
+    ]);
     expect(h.runnerCalls.apply - before.apply).toBe(1);
 
     // Listing a completed Apply is only its locator. Current individual Run
