@@ -175,7 +175,6 @@ import {
   resolvedProviderBindingsDigest,
   type ResolvedCapsuleProviderBinding,
 } from "../connections/mod.ts";
-import { SourceManagement } from "./source_management.ts";
 import { SourceLifecycleService } from "./source_lifecycle.ts";
 import type {
   CapsuleModuleVariableMaterializer,
@@ -531,7 +530,6 @@ export class OpenTofuController {
   readonly #seededProfiles: Promise<void>;
   readonly #configuredRunnerProfileIds: ReadonlySet<string>;
   readonly #mutationChains = new Map<string, Promise<void>>();
-  readonly #sources: SourceManagement;
   readonly #sourceLifecycle: SourceLifecycleService;
   readonly #connections: ConnectionManagement;
   readonly #capsules: CapsuleQuery;
@@ -585,7 +583,6 @@ export class OpenTofuController {
     );
     this.#sourcesService = dependencies.sourcesService;
     this.#artifactReferenceAllocator = dependencies.artifactReferenceAllocator;
-    this.#sources = new SourceManagement(dependencies.sourcesService);
     this.#connections = new ConnectionManagement(this.#store, this.#vault);
     this.#capsules = new CapsuleQuery(this.#store, publicCapsule);
     this.#runQuery = new RunQueryService(this.#store);
@@ -1522,13 +1519,24 @@ export class OpenTofuController {
 
   // --- Sources (Core Specification §6) --------------------------------------
 
+  // Keep the inner await so Source operations retain their settlement order.
+  async #withSources<T>(call: (service: SourcesService) => Promise<T>): Promise<T> {
+    const service = this.#sourcesService;
+    if (!service) {
+      throw new OpenTofuControllerError(
+        "not_implemented",
+        "sources service is not configured",
+      );
+    }
+    return await call(service);
+  }
+
   async createSource(
     request: CreateSourceRequest,
     expectedWorkspaceManagementAuthority?: WorkspaceManagementAuthority,
   ): Promise<CreateSourceResponse> {
-    return await this.#sources.createSource(
-      request,
-      expectedWorkspaceManagementAuthority,
+    return await this.#withSources((service) =>
+      service.createSource(request, expectedWorkspaceManagementAuthority),
     );
   }
 
@@ -1536,7 +1544,9 @@ export class OpenTofuController {
     request: EnsureOwnedSourceRequest,
     expectedWorkspaceManagementAuthority?: WorkspaceManagementAuthority,
   ): Promise<SourceResponse> {
-    return await this.#sources.ensureOwnedSource(request, expectedWorkspaceManagementAuthority);
+    return await this.#withSources((service) =>
+      service.ensureOwnedSource(request, expectedWorkspaceManagementAuthority),
+    );
   }
 
   async listSources(
@@ -1544,26 +1554,28 @@ export class OpenTofuController {
     params?: PageParams,
     viewer?: AppListViewer,
   ): Promise<ListSourcesResponse> {
-    return await this.#sources.listSources(workspaceId, params, viewer);
+    return await this.#withSources((service) => service.listSources(workspaceId, params, viewer));
   }
 
   async getSource(id: string): Promise<SourceResponse> {
-    return await this.#sources.getSource(id);
+    return await this.#withSources((service) => service.getSource(id));
   }
 
   async patchSource(
     id: string,
     patch: PatchSourceRequest,
   ): Promise<SourceResponse> {
-    return await this.#sources.patchSource(id, patch);
+    return await this.#withSources((service) => service.patchSource(id, patch));
   }
 
   async rotateSourceHookSecret(id: string, actorId?: string): Promise<RotateSourceHookSecretResponse> {
-    return await this.#sources.rotateSourceHookSecret(id, actorId);
+    return await this.#withSources((service) => service.rotateSourceHookSecret(id, actorId));
   }
 
   async deleteSource(id: string, actorId?: string, expectedWorkspaceManagementAuthority?: WorkspaceManagementAuthority): Promise<SourceResponse> {
-    return await this.#sources.deleteSource(id, actorId, expectedWorkspaceManagementAuthority);
+    return await this.#withSources((service) =>
+      service.deleteSource(id, actorId, expectedWorkspaceManagementAuthority),
+    );
   }
 
   async createSourceSync(
@@ -1572,34 +1584,36 @@ export class OpenTofuController {
     expectedWorkspaceManagementAuthority?: WorkspaceManagementAuthority,
     actorAccountId?: string,
   ): Promise<CreateSourceSyncResponse> {
-    return await this.#sources.createSourceSync(
-      sourceId,
-      options,
-      expectedWorkspaceManagementAuthority,
-      actorAccountId,
+    return await this.#withSources((service) =>
+      service.createSync(
+        sourceId,
+        options,
+        expectedWorkspaceManagementAuthority,
+        actorAccountId,
+      ),
     );
   }
 
   async convergeOwnedSourceLane(sourceId: string): Promise<SourceResponse> {
-    return await this.#sources.convergeOwnedSourceLane(sourceId);
+    return await this.#withSources((service) => service.convergeOwnedSourceLane(sourceId));
   }
 
   async createSourceReconciliationSyncs(
     sourceId: string,
     options: { readonly scheduled?: boolean } = {},
   ): Promise<readonly CreateSourceSyncResponse[]> {
-    return await this.#sources.createSourceReconciliationSyncs(sourceId, options);
+    return await this.#withSources((service) => service.createReconciliationSyncs(sourceId, options));
   }
 
   async listSourceSnapshots(
     sourceId: string,
     params?: PageParams,
   ): Promise<ListSourceSnapshotsResponse> {
-    return await this.#sources.listSourceSnapshots(sourceId, params);
+    return await this.#withSources((service) => service.listSnapshots(sourceId, params));
   }
 
   async getSourceSnapshot(id: string): Promise<SourceSnapshot> {
-    return await this.#sources.getSourceSnapshot(id);
+    return await this.#withSources((service) => service.getSourceSnapshot(id));
   }
 
   /**
@@ -1618,8 +1632,8 @@ export class OpenTofuController {
         "SourceSnapshot file inspection is not configured",
       );
     }
-    const snapshot = await this.#sources.getSourceSnapshot(id);
-    const { source } = await this.#sources.getSource(snapshot.sourceId);
+    const snapshot = await this.#withSources((service) => service.getSourceSnapshot(id));
+    const { source } = await this.#withSources((service) => service.getSource(snapshot.sourceId));
     const workspace = await this.#requireWorkspace(source.workspaceId);
     return await this.#sourcesService.readCapsuleSourceFiles(snapshot, {
       ...options,
@@ -1665,21 +1679,23 @@ export class OpenTofuController {
     request: CreateSourceCompatibilityCheckRequest = {},
     context: CompatibilityCheckManagementContext = { kind: "fresh" },
   ): Promise<CapsuleCompatibilityReportResponse> {
-    return await this.#sources.createSourceCompatibilityCheck(
-      sourceId,
-      request,
-      context,
+    return await this.#withSources((service) =>
+      service.createCompatibilityCheck(
+        sourceId,
+        request,
+        context,
+      ),
     );
   }
 
   async getCompatibilityReport(
     reportId: string,
   ): Promise<CapsuleCompatibilityReportResponse> {
-    return await this.#sources.getCompatibilityReport(reportId);
+    return await this.#withSources((service) => service.getCompatibilityReport(reportId));
   }
 
   async getSourceSyncRun(id: string): Promise<SourceSyncRun> {
-    return await this.#sources.getSourceSyncRun(id);
+    return await this.#withSources((service) => service.getSyncRun(id));
   }
 
   // --- Unified Run facade (Core Specification §6.8) -------------------------
@@ -1765,17 +1781,14 @@ export class OpenTofuController {
   }
 
   async listAutoSyncSourcesDue(limit: number): Promise<readonly Source[]> {
-    return await this.#sources.listAutoSyncSourcesDue(limit);
+    return await this.#withSources((service) => service.listAutoSyncSourcesDue(limit));
   }
 
   async verifySourceHookSecret(
     sourceId: string,
     presentedSecret: string,
   ): Promise<boolean> {
-    return await this.#sources.verifySourceHookSecret(
-      sourceId,
-      presentedSecret,
-    );
+    return await this.#withSources((service) => service.verifyHookSecret(sourceId, presentedSecret));
   }
 
   async #requireWorkspace(workspaceId: string) {
