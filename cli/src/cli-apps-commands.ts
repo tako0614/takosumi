@@ -1,15 +1,17 @@
 import { randomUUID } from "node:crypto";
+import process from "node:process";
 import type { GitInstallPlanPhase, GitInstallPlanUserAction } from "takosumi-contract";
 import { isJapaneseCli } from "./cli-help.ts";
 import type { CliIo } from "./cli-io.ts";
 import { booleanOption, optionalStringOption, parseOptions } from "./cli-options.ts";
 import {
   DeployControlApiError,
+  deployControlApiBase,
   requestDeployControlApi,
   type CliOptions,
 } from "./cli-deploy-control-api.ts";
 import { isRecord, stringValue } from "./cli-util.ts";
-import { parseObservationTimeout, withinAppObservation } from "./cli-observation.ts";
+import { parseObservationTimeout, retryAppObservationRead, withinAppObservation } from "./cli-observation.ts";
 import {
   runAppApply,
   runAppHistory,
@@ -306,17 +308,23 @@ async function runAppInstallStatus(args: readonly string[], options: CliOptions,
 
   let responseStatus: number | undefined;
   try {
-    const response = await withinAppObservation(timeoutMs, signal => requestDeployControlApi({
-      path: `${INSTALL_PLANS_PATH}/${encodeURIComponent(attemptId)}`,
-      options,
-      auth: "accounts",
-      redirect: "error",
-      extraHeaders: { "cache-control": "no-cache" },
-      signal,
-      onResponseStatus: status => {
-        if (!signal.aborted) responseStatus = status;
-      },
-    }));
+    const token = optionalStringOption(options, "token") ?? process.env.TAKOSUMI_ACCOUNT_TOKEN;
+    if (!token) throw new Error("Accounts PAT required: pass --token or set TAKOSUMI_ACCOUNT_TOKEN");
+    const target = { ...options, url: deployControlApiBase(options), token };
+    const response = await withinAppObservation(timeoutMs, signal => retryAppObservationRead(signal, () => {
+      responseStatus = undefined;
+      return requestDeployControlApi({
+        path: `${INSTALL_PLANS_PATH}/${encodeURIComponent(attemptId)}`,
+        options: target,
+        auth: "accounts",
+        redirect: "error",
+        extraHeaders: { "cache-control": "no-cache" },
+        signal,
+        onResponseStatus: status => {
+          if (!signal.aborted) responseStatus = status;
+        },
+      });
+    }, () => responseStatus));
     const attempt = readAppInstallAttempt(response, { attemptId });
     const userAction = isRecord(response) && isRecord(response.userAction) ? response.userAction : undefined;
     const action = userAction?.kind;

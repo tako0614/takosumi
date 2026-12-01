@@ -7,7 +7,12 @@ const quietIo = {
   stderr: (_line: string) => {},
 };
 
-test("apps install reads a saved attempt on the canonical route without resending creation", async () => {
+test.each([
+  [200, 1, 0],
+  [503, 2, 0],
+  [403, 1, 1],
+  [404, 1, 1],
+])("apps install status keeps the same read route after HTTP %i", async (firstStatus, readCount, exitCode) => {
   const receipt = {
     installPlan: { id: "ip_saved", operation: "install", mode: "attempt", phase: "awaiting_input" },
     userAction: { kind: "provide_inputs" },
@@ -24,6 +29,9 @@ test("apps install reads a saved attempt on the canonical route without resendin
         key: request.headers.get("idempotency-key"),
         cache: request.headers.get("cache-control"),
       });
+      if (requests.length === 1 && firstStatus !== 200) {
+        return Response.json({error: {code: "fixture_response", message: "fixture response"}}, {status: firstStatus});
+      }
       return Response.json(receipt);
     },
   });
@@ -32,12 +40,12 @@ test("apps install reads a saved attempt on the canonical route without resendin
   try {
     expect(await main([
       "apps", "install", "--status", "ip_saved", "--url", server.url.origin, "--token", "fixture-read-pat", "--json",
-    ], { stdout: (line) => stdout.push(line), stderr: (line) => stderr.push(line) })).toBe(0);
-    expect(requests).toEqual([{
+    ], { stdout: (line) => stdout.push(line), stderr: (line) => stderr.push(line) })).toBe(exitCode);
+    expect(requests).toEqual(Array.from({length: readCount}, () => ({
       method: "GET", path: "/api/v1/install-plans/ip_saved", auth: "Bearer fixture-read-pat", key: null, cache: "no-cache",
-    }]);
-    expect(stdout.map((line) => JSON.parse(line))).toEqual([receipt]);
-    expect(stderr).toEqual([]);
+    })));
+    expect(stdout.map((line) => JSON.parse(line))).toEqual(exitCode === 0 ? [receipt] : []);
+    expect(stderr).toEqual(exitCode === 0 ? [] : ["fixture response"]);
   } finally { await server.stop(true); }
 });
 
