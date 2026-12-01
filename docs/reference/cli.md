@@ -49,6 +49,15 @@ CLI は応答本文と旧経路への切り替えを含めて最大120秒待ち�
 新経路に送った試行を再実行する場合は `--workspace` を省略します。同じ経路・キー・要求は保存済み試行を返します。同じ経路とキーで異なる要求を送ると409です。
 期限切れattemptも同じkeyでは新規に置き換えません。元attemptと現在の状態を確認し、不明なまま新keyで始め直さないでください。
 
+受付応答の試行 ID が分かっていれば、同じ接続先と Accounts ID で保存済みの状態を読めます。
+`--status` はフェーズと次の操作を表示します。読み取りには `read` スコープを使い、
+試行の作成、入力の送信、Runの開始は行いません。入力や変更確認は、同じ接続先の
+`/new?installPlan=<試行ID>` をDashboardで開いて続けられます。
+
+```bash
+takosumi apps install --status gip_0123456789abcdef --url https://takosumi.example.com --json
+```
+
 ## アプリのGit版更新を確認・実行する
 
 `apps update`は、既存revision coordinatorで指定refの保存Planを作り、変更内容を表示します。承認・Applyは行いません。
