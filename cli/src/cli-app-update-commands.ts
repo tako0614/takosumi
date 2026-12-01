@@ -10,8 +10,11 @@ import { isJapaneseCli } from "./cli-help.ts";
 import { DeployControlApiError, deployControlApiBase, requestDeployControlApi, type CliOptions } from "./cli-deploy-control-api.ts";
 import { canonicalJson, isRecord } from "./cli-util.ts";
 import {
+  interruptedSavedRead,
   MAX_APP_OBSERVATION_MS as MAX_WAIT_MS,
+  pauseAppObservation as pause,
   Refusal,
+  retryAppObservationRead,
   withinAppObservation as within,
 } from "./cli-observation.ts";
 
@@ -79,15 +82,6 @@ function selectTarget(options: CliOptions): CliOptions {
 function bounded(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length > 0 && value.trim() === value &&
     new TextEncoder().encode(value).length <= max && !/[\u0000-\u001f\u007f]/u.test(value);
-}
-
-async function pause(ms: number, signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    const aborted = () => { clearTimeout(timer); reject(new Refusal("observation_timeout")); };
-    const timer = setTimeout(() => { signal.removeEventListener("abort", aborted); resolve(); }, ms);
-    signal.addEventListener("abort", aborted, { once: true });
-  });
 }
 
 function client(options: CliOptions, signal: AbortSignal, onResponseStatus?: (status: number) => void) {
@@ -196,14 +190,6 @@ function errorCode(error: unknown): string {
   return "request_not_confirmed";
 }
 
-function interruptedSavedRead(error: unknown, httpStatus: number | undefined): boolean {
-  if (httpStatus !== undefined && httpStatus >= 400) {
-    return httpStatus === 408 || httpStatus === 429 || httpStatus >= 500;
-  }
-  return error instanceof TypeError ||
-    (error instanceof Refusal && error.code === "observation_timeout");
-}
-
 function savedPlanReader(options: CliOptions, signal: AbortSignal, onStatus: (status: number | undefined) => void): ReadClient {
   let responseStatus: number | undefined;
   const markStatus = (status: number | undefined) => {
@@ -211,20 +197,10 @@ function savedPlanReader(options: CliOptions, signal: AbortSignal, onStatus: (st
     onStatus(status);
   };
   const request = client(options, signal, markStatus);
-  return async path => {
-    for (let attempt = 1; ; attempt++) {
-      signal.throwIfAborted();
-      markStatus(undefined);
-      try {
-        return await request(path);
-      } catch (error) {
-        signal.throwIfAborted();
-        const httpStatus = error instanceof DeployControlApiError ? error.status : responseStatus;
-        if (attempt === 3 || !interruptedSavedRead(error, httpStatus)) throw error;
-      }
-      await pause(250 * attempt, signal);
-    }
-  };
+  return path => retryAppObservationRead(signal, () => {
+    markStatus(undefined);
+    return request(path);
+  }, () => responseStatus);
 }
 
 function failedPreconditionDetails(error: unknown) {
