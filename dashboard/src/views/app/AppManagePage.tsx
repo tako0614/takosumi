@@ -900,7 +900,9 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     const forEpoch = reviewScopeEpoch;
     // A rollback from version history uses the ordinary "apply" review.
     const isRollback = section === "version" && purpose === "apply";
-    const rollbackWorkspace = isRollback ? capsule()?.workspaceId : undefined;
+    const isOrdinaryUninstall = purpose === "uninstall" && options.action === "uninstall_now" &&
+      !options.replaceReview && !options.submittedRemoval;
+    const readbackWorkspace = isRollback || isOrdinaryUninstall ? capsule()?.workspaceId : undefined;
     const heldStarting = { section, ...(options.action ? { action: options.action } : {}) };
     setReservedReviewCheck(undefined);
     setStarting(heldStarting);
@@ -937,8 +939,6 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
         const uninstallConnectionRefused = purpose === "uninstall" && cause instanceof ControlApiError &&
           cause.status === 409 && cause.code === "failed_precondition" && cause.reason === "provider_connection_not_ready";
         const isConfigurationChange = section === "settings" && purpose === "apply";
-        const isOrdinaryUninstall = purpose === "uninstall" && options.action === "uninstall_now" &&
-          !options.replaceReview && !options.submittedRemoval;
         const hold = purpose === "uninstall" ? options.replaceReview?.hold() : undefined;
         const removalSubmitted = Boolean(hold || options.submittedRemoval?.());
         const details = (isRollback || isOrdinaryUninstall || removalSubmitted) && cause instanceof ControlApiError
@@ -989,12 +989,10 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
           } catch {
             // Keep the approval held when the readback also fails.
           }
-        } else if (isOrdinaryUninstall && responseUncertain) {
-          void readUninstallPreflight(async (scope) => await refetchApp(scope), { isCurrent }).catch(() => {});
-        } else if (isRollback && responseUncertain) {
+        } else if ((isOrdinaryUninstall || isRollback) && responseUncertain) {
           // The Plan may already be saved. Retry only the app read and let the
           // normal pending-review action open it.
-          void Promise.resolve(refetchApp({ isCurrent, workspaceId: rollbackWorkspace, retryTransient: true })).catch(() => {});
+          void Promise.resolve(refetchApp({ isCurrent, workspaceId: readbackWorkspace, retryTransient: true })).catch(() => {});
         } else if (uninstallConnectionRefused || replacementRefused || responseUncertain) {
           if (replacementRefused) hold.release();
           // The app view can report unavailable connections or work accepted
