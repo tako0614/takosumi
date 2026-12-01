@@ -11,7 +11,7 @@ import {
 import { deployControlD1TableNames as names } from "../../adapters/storage/drizzle/schema/logical.ts";
 import type { D1Like } from "../../adapters/storage/d1.ts";
 import type { InterfaceMaterializationWriteAuthority } from "../deploy-control/interface_materialization_intent.ts";
-import { WorkspaceManagementAdmissionConflictError, assertWorkspaceManagementAuthorityInput, type WorkspaceManagementAuthority } from "../deploy-control/store.ts";
+import { WorkspaceManagementAdmissionConflictError, assertWorkspaceManagementAuthorityInput, type WorkspaceManagementAuthority } from "../workspaces/management_admission.ts";
 import type {
   InterfaceAuthorizationPageInput,
   InterfaceAuthorizationQuery,

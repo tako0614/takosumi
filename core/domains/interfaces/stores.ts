@@ -12,7 +12,7 @@ import {
   assertWorkspaceManagementAuthorityInput,
   type WorkspaceManagementAdmissionValidator,
   type WorkspaceManagementAuthority,
-} from "../deploy-control/store.ts";
+} from "../workspaces/management_admission.ts";
 import { interfaceOAuth2ResourceUri } from "./oauth_resource.ts";
 import {
   bindingServesRuntimeConsumer,

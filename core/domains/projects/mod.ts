@@ -26,10 +26,13 @@ import {
 import type {
   ProjectCreationInput,
   ProjectCreationResult,
-  WorkspaceManagement,
-  WorkspaceManagementAuthority,
 } from "../deploy-control/store.ts";
-import { assertWorkspaceManagementAuthorityInput, WorkspaceManagementAdmissionConflictError } from "../deploy-control/store.ts";
+import {
+  assertWorkspaceManagementAuthorityInput,
+  WorkspaceManagementAdmissionConflictError,
+  type WorkspaceManagement,
+  type WorkspaceManagementAuthority,
+} from "../workspaces/management_admission.ts";
 
 /**
  * Deterministic default Project id scoped by its owning Workspace.

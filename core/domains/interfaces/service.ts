@@ -35,7 +35,7 @@ import {
 } from "../activity/mod.ts";
 import type { InterfaceMaterializationWriteAuthority } from "../deploy-control/interface_materialization_intent.ts";
 import { OpenTofuControllerError } from "../deploy-control/errors.ts";
-import { WorkspaceManagementAdmissionConflictError, type WorkspaceManagementAuthority } from "../deploy-control/store.ts";
+import { WorkspaceManagementAdmissionConflictError, type WorkspaceManagementAuthority } from "../workspaces/management_admission.ts";
 import type {
   InterfaceListFilter,
   InterfaceStores,
