@@ -372,6 +372,42 @@ test("retiring an app read settles immediately even if fetch ignores abort", asy
   await flushContinuations();
 });
 
+test("recovering an app read stops at a refusal after a transient gateway failure", async () => {
+  const fetchApp = jest.fn()
+    .mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ error: "forbidden" }, { status: 403 }));
+  globalThis.fetch = fetchApp as unknown as typeof fetch;
+  const outcome = observe(getCapsuleAppWithSignal(appId, undefined, { retryTransient: true }));
+  await flushContinuations();
+  expect(fetchApp).toHaveBeenCalledTimes(1);
+
+  jest.advanceTimersByTime(250);
+  await flushContinuations();
+  expect(outcome()).toMatchObject({ error: { status: 403, code: "forbidden" } });
+  expect(fetchApp).toHaveBeenCalledTimes(2);
+  for (const [url, init] of fetchApp.mock.calls) {
+    expect(url).toBe(`${appPath}/app`);
+    expect(init).toMatchObject({ method: "GET", cache: "no-store", credentials: "include" });
+  }
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+test("an app recovery read does not dispatch again when its owner leaves during the wait", async () => {
+  const fetchApp = jest.fn(async () => Response.json({ error: "unavailable" }, { status: 503 }));
+  globalThis.fetch = fetchApp as unknown as typeof fetch;
+  let current = true;
+  const outcome = observe(getCapsuleAppWithSignal(appId, undefined, { isCurrent: () => current, retryTransient: true }));
+  await flushContinuations();
+  expect(fetchApp).toHaveBeenCalledTimes(1);
+
+  current = false;
+  jest.advanceTimersByTime(250);
+  await flushContinuations();
+  expect(outcome()).toMatchObject({ error: { name: "AbortError" } });
+  expect(fetchApp).toHaveBeenCalledTimes(1);
+  expect(jest.getTimerCount()).toBe(0);
+});
+
 test("a settings read discards a response decoded after its caller retires", async () => {
   const body = deferred<unknown>();
   const decode = jest.fn(() => body.promise);

@@ -2205,19 +2205,21 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       expect(errors).toEqual([]);
     });
 
-    for (const action of ["update", "retireUpdate", "reloadUpdate", "rollback", "rollbackDeadline"] as const) test({
+    for (const action of ["update", "retireUpdate", "reloadUpdate", "rollback", "rollbackDeadline", "rollbackReadback"] as const) test({
       update: "a lost Update response reads the same app once and recovers only its existing review",
       retireUpdate: "leaving a version check lets the user continue its accepted request from the app",
       reloadUpdate: "a lost revision create response keeps the same request after reload",
       rollback: "a lost rollback response recovers the same review from history after reload",
       rollbackDeadline: "a stalled rollback response body respects the deadline and preserves the decision",
+      rollbackReadback: "an uncertain rollback with two interrupted app reads recovers its saved Plan",
     }[action], async ({ page }) => {
       await page.addInitScript(() => localStorage.setItem("tg_lang", "en"));
       const errors = pageErrors(page);
       const now = "2026-10-01T00:00:00.000Z";
       const retireUpdate = action === "retireUpdate";
       const rollbackDeadline = action === "rollbackDeadline";
-      const rollback = action === "rollback" || rollbackDeadline;
+      const rollbackReadback = action === "rollbackReadback";
+      const rollback = action === "rollback" || rollbackDeadline || rollbackReadback;
       const reloadUpdate = action === "reloadUpdate";
       if (rollbackDeadline) {
         await page.clock.install();
@@ -2271,6 +2273,11 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
         }
         if (path === `/api/v1/capsules/${CAPSULE_ID}/app`) {
           if (submitted) appReadsAfterSubmit += 1;
+          if (rollbackReadback && submitted && appReadsAfterSubmit <= 2) {
+            return appReadsAfterSubmit === 1
+              ? route.fulfill({ status: 503, json: { error: "fixture_unavailable" } })
+              : route.fulfill({ contentType: "application/json", body: "{" });
+          }
           if (submitted && holdReadback) {
             return await new Promise<void>((resolve) => {
               releaseReadback = async () => { await route.abort("failed"); resolve(); };
@@ -2438,6 +2445,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       const scenes = rollbackDeadline
         ? ["rollback-body-saved", "rollback-body-conflict", "rollback-body-refused",
           "rollback-body-truncated", "rollback-conflict-truncated"] as const
+        : rollbackReadback ? ["accepted"] as const
         : ["accepted", "not-accepted", "definite-rejection", "readback-pending", "rollback-save-timeout"] as const;
       for (const scene of scenes) {
         rollbackSaveTimeout = scene === "rollback-save-timeout";
@@ -2476,10 +2484,10 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
           await expect(start).toBeEnabled();
           expect(appReadsAfterSubmit).toBe(0);
         } else {
-          await expect.poll(() => appReadsAfterSubmit).toBe(1);
+          await expect.poll(() => appReadsAfterSubmit).toBe(rollbackReadback ? 3 : 1);
           if (holdReadback) {
-            // The recovery read has no new deadline and cannot keep the
-            // original action's busy state locked while it remains pending.
+            // The background recovery read leaves the original action usable
+            // while it remains pending.
             await expect(start).toBeEnabled();
           }
         }
@@ -2505,7 +2513,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
           await expect(page.getByTestId("app-header").getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
         }
         expect(mutations).toEqual([`POST ${actionPath}`]);
-        expect(appReadsAfterSubmit).toBe(definiteRejection ? 0 : 1);
+        expect(appReadsAfterSubmit).toBe(definiteRejection ? 0 : rollbackReadback ? 3 : 1);
         await (releaseReadback as (() => Promise<void>) | undefined)?.();
         if (rollback) {
           expect(requestKeys).toHaveLength(1);
