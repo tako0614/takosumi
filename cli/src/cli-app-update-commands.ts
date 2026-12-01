@@ -457,15 +457,10 @@ export async function runAppRollback(args: string[], io: CliIo): Promise<number>
     planRunId = savedPlanId;
     const selectedApp = appId;
     const plan = await within(parsed.wait, async signal => {
-      const request = client(options, signal, savedPlanId === undefined ? undefined : status => {
-        savedReadStatus = status;
-      });
-      const read = (path: string) => {
-        savedReadStatus = undefined;
-        return request(path);
-      };
+      const request = client(options, signal);
+      const read = savedPlanReader(options, signal, status => { savedReadStatus = status; });
       const path = `/api/v1/state-versions/${encodeURIComponent(target)}`;
-      const body = await read(path);
+      const body = await (savedPlanId === undefined ? request(path) : read(path));
       const version = isRecord(body) ? body.stateVersion : undefined;
       if (!isRecord(version) || version.id !== target || version.capsuleId !== selectedApp ||
         !bounded(version.workspaceId, 256) || !bounded(version.environment, 256) ||
@@ -503,10 +498,11 @@ export async function runAppRollback(args: string[], io: CliIo): Promise<number>
     // A save deadline may expire before the store durably accepts this Plan.
     const httpStatus = error instanceof DeployControlApiError ? error.status : savedReadStatus;
     // A refusal already received in the headers survives an interrupted body.
-    const savedReadInterrupted = !submitted && planRunId !== undefined && interruptedSavedRead(error, httpStatus);
-    const refused = !savedReadInterrupted &&
+    const interruptedRead = planRunId !== undefined && interruptedSavedRead(error, httpStatus);
+    const refusedPlanRead = planRunId !== undefined && httpStatus !== undefined && httpStatus >= 400 && !interruptedRead;
+    const refused = refusedPlanRead || (!interruptedRead &&
       (!submitted || (!planRunId && !planSaveTimeoutDetails(error) &&
-        httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500));
+        httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500)));
     let recovery: string | undefined;
     if (!refused) {
       if (planRunId) {

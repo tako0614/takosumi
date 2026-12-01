@@ -639,6 +639,7 @@ test("CLI app history finds the rollback target and the exact Plan survives a lo
   const io = { stdout: (line: string) => output.push(line), stderr: () => {} };
   const rollbackPath = `/api/v1/state-versions/${previousVersion}/rollback-plan`;
   let lostPlan: string | undefined;
+  let interruptRunRead = false;
   globalThis.fetch = (async (input, init) => {
     const request = new Request(input, init);
     requests.push(request.clone());
@@ -647,6 +648,12 @@ test("CLI app history finds the rollback target and the exact Plan survives a lo
       expect(response.status).toBe(201);
       lostPlan = (await response.json()).run.id;
       throw new TypeError("fixture dropped the rollback acknowledgement");
+    }
+    if (interruptRunRead && request.method === "GET" && new URL(request.url).pathname === `/api/v1/runs/${lostPlan}`) {
+      expect(response.status).toBe(200);
+      await response.body?.cancel();
+      interruptRunRead = false;
+      return new Response(null, { status: 503 });
     }
     return response;
   }) as typeof fetch;
@@ -684,6 +691,7 @@ test("CLI app history finds the rollback target and the exact Plan survives a lo
     expect(requests.filter(request => request.method === "POST")).toHaveLength(1);
     expect(lostPlan).toMatch(/^plan_/u);
 
+    interruptRunRead = true;
     const recovered = await run(...args);
     expect(recovered).toMatchObject({ code: 0, result: { status: "review_required", appId: h.appId,
       stateVersionId: target, planRunId: lostPlan, plan: { stateVersionId: target, baseStateGeneration: 2 } } });
@@ -701,9 +709,10 @@ test("CLI app history finds the rollback target and the exact Plan survives a lo
     expect(requests.map(request => request.method)).toEqual(["GET"]);
     requests.length = 0;
     const stable = { ...h.runnerCalls };
+    interruptRunRead = true;
     expect(await invokeCli(readToken, observedArgs)).toEqual(recovered);
     expect(requests.map(request => `${request.method} ${new URL(request.url).pathname}`)).toEqual([
-      `GET /api/v1/state-versions/${target}`, `GET /api/v1/runs/${lostPlan}`,
+      `GET /api/v1/state-versions/${target}`, `GET /api/v1/runs/${lostPlan}`, `GET /api/v1/runs/${lostPlan}`,
     ]);
     expect(h.runnerCalls).toEqual(stable);
     expect(await h.ledger.getCapsule(h.appId)).toMatchObject({ currentStateGeneration: 2 });
