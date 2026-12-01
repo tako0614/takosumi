@@ -73,15 +73,18 @@ export interface AppActivityPageRequest {
   readonly after?: PageCursor;
 }
 
+interface ScannedActivityEntry {
+  readonly event: ActivityEvent;
+  attributed: readonly string[] | undefined;
+  visible: boolean;
+}
+
 interface ScanInput {
   readonly ctx: ControlDispatchContext;
   readonly partitions: readonly string[];
   readonly request: AppActivityPageRequest;
-  /** Called once per scanned store page with the attributed app ids. */
-  readonly keep: (
-    events: readonly ActivityEvent[],
-    attributed: readonly (readonly string[] | undefined)[],
-  ) => Promise<readonly boolean[]>;
+  /** Marks the visible entries once per scanned store page, after attribution. */
+  readonly markVisible: (entries: readonly ScannedActivityEntry[]) => Promise<void>;
 }
 
 async function scanAppActivity(input: ScanInput): Promise<AppActivityPage | undefined> {
@@ -127,30 +130,33 @@ async function scanAppActivity(input: ScanInput): Promise<AppActivityPage | unde
       reserved += cost;
       admitted++;
     }
-    const consumed = rows.slice(0, admitted);
-    const byPartition = new Map<string, number[]>();
-    consumed.forEach((event, index) => {
-      byPartition.set(event.workspaceId, [...(byPartition.get(event.workspaceId) ?? []), index]);
+    const consumed: ScannedActivityEntry[] = rows.slice(0, admitted).map((event) => ({
+      event,
+      attributed: undefined,
+      visible: false,
+    }));
+    const byPartition = new Map<string, ScannedActivityEntry[]>();
+    consumed.forEach((entry) => {
+      const { event } = entry;
+      byPartition.set(event.workspaceId, [...(byPartition.get(event.workspaceId) ?? []), entry]);
     });
-    const attributed: (readonly string[] | undefined)[] = consumed.map(() => undefined);
-    await Promise.all([...byPartition].map(async ([workspaceId, indexes]) => {
+    await Promise.all([...byPartition].map(async ([workspaceId, entries]) => {
       if (!input.partitions.includes(workspaceId)) return;
       const result = await attributeActivityEvents({
         operations: ctx.operations,
         capsules: await capsulesOf(workspaceId),
-        events: indexes.map((index) => consumed[index]!),
+        events: entries.map(({ event }) => event),
         lookups,
       });
-      indexes.forEach((index, at) => {
-        attributed[index] = result[at];
+      entries.forEach((entry, index) => {
+        entry.attributed = result[index];
       });
     }));
-    const kept = await input.keep(consumed, attributed);
-    for (let index = 0; index < consumed.length; index++) {
-      const event = consumed[index]!;
+    await input.markVisible(consumed);
+    for (const [index, { event, visible }] of consumed.entries()) {
       examinedAny = true;
       last = { createdAt: event.createdAt, id: event.id };
-      if (!kept[index]) continue;
+      if (!visible) continue;
       events.push(event);
       if (events.length === limit) {
         const more = index < consumed.length - 1 || admitted < rows.length || page.nextCursor !== undefined;
@@ -243,10 +249,12 @@ export async function listAccountActivity(
     ctx,
     partitions,
     request,
-    keep: async (_events, attributed) =>
-      attributed.map((ids) =>
-        ids !== undefined && ids.length > 0 && ids.every((id) => scope.appIds.has(id))
-      ),
+    markVisible: async (entries) => {
+      entries.forEach((entry) => {
+        const { attributed: ids } = entry;
+        entry.visible = ids !== undefined && ids.length > 0 && ids.every((id) => scope.appIds.has(id));
+      });
+    },
   });
   if (!page) return { ok: false, response: controlPlaneUnavailable() };
   const incomplete = !scope.complete || allPartitions.length > partitions.length;
@@ -295,15 +303,16 @@ export async function handleCapsuleActivity(
     ctx,
     partitions: [capsule.workspaceId],
     request: request.request,
-    keep: async (_events, attributed) => {
-      const needsOthers = attributed.some((ids) =>
+    markVisible: async (entries) => {
+      const needsOthers = entries.some(({ attributed: ids }) =>
         ids?.includes(capsule.id) === true && ids.some((id) => id !== capsule.id)
       );
       const viewable = needsOthers ? await otherViewableApps() : new Set<string>();
-      return attributed.map((ids) =>
-        ids !== undefined && ids.includes(capsule.id) &&
-        ids.every((id) => id === capsule.id || viewable.has(id))
-      );
+      entries.forEach((entry) => {
+        const { attributed: ids } = entry;
+        entry.visible = ids !== undefined && ids.includes(capsule.id) &&
+          ids.every((id) => id === capsule.id || viewable.has(id));
+      });
     },
   });
   if (!page) return controlPlaneUnavailable();
