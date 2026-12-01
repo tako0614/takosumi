@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { GitInstallPlanPhase } from "takosumi-contract";
+import type { GitInstallPlanPhase, GitInstallPlanUserAction } from "takosumi-contract";
 import { isJapaneseCli } from "./cli-help.ts";
 import type { CliIo } from "./cli-io.ts";
 import { booleanOption, optionalStringOption, parseOptions } from "./cli-options.ts";
 import {
   DeployControlApiError,
   requestDeployControlApi,
+  type CliOptions,
 } from "./cli-deploy-control-api.ts";
 import { isRecord, stringValue } from "./cli-util.ts";
 import { parseObservationTimeout, withinAppObservation } from "./cli-observation.ts";
@@ -30,6 +31,15 @@ const installPlanPhases = {
   failed: true,
   discarded: true,
 } satisfies Record<GitInstallPlanPhase, true>;
+
+const installPlanActions = {
+  wait: true,
+  choose_module: true,
+  provide_inputs: true,
+  review_run: true,
+  retry: true,
+  none: true,
+} satisfies Record<GitInstallPlanUserAction["kind"], true>;
 
 function isMissingAppRoute(error: unknown, allowUnclassified = false): error is DeployControlApiError {
   const bodyError = error instanceof DeployControlApiError && isRecord(error.body)
@@ -143,6 +153,7 @@ export async function runAppInstall(args: string[], io: CliIo): Promise<number> 
     io.stdout(appsInstallHelpText());
     return 0;
   }
+  if (options.status !== undefined) return await runAppInstallStatus(args, options, io);
   const gitUrl = optionalStringOption(options, "git");
   if (!gitUrl) {
     io.stderr("--git is required");
@@ -235,7 +246,8 @@ export async function runAppInstall(args: string[], io: CliIo): Promise<number> 
         return await post(signal);
       }
     });
-    io.stdout(formatAppInstall(response, booleanOption(options, "json"), legacyAttemptWorkspaceId));
+    const attempt = readAppInstallAttempt(response, { workspaceId: legacyAttemptWorkspaceId });
+    io.stdout(booleanOption(options, "json") ? JSON.stringify(response, null, 2) : appInstallAttemptText(attempt));
     return 0;
   } catch (error) {
     if (!legacyAttemptWorkspaceId && isMissingAppRoute(error)) {
@@ -260,6 +272,75 @@ export async function runAppInstall(args: string[], io: CliIo): Promise<number> 
           : "Omit --workspace when retrying this attempt to keep the original app route.");
       }
     }
+    return 1;
+  }
+}
+
+function validAppInstallStatusArguments(args: readonly string[]): boolean {
+  const valuedFlags = new Set(["--status", "--url", "--deploy-control-url", "--token", "--timeout-ms"]);
+  const seen = new Set<string>();
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index]!;
+    const equals = argument.indexOf("=");
+    const flag = equals === -1 ? argument : argument.slice(0, equals);
+    if (seen.has(flag)) return false;
+    seen.add(flag);
+    if (argument === "--json") continue;
+    if (!valuedFlags.has(flag)) return false;
+    const value = equals === -1 ? args[++index] : argument.slice(equals + 1);
+    if (!value || value !== value.trim() || (equals === -1 && value.startsWith("--"))) return false;
+  }
+  return !(seen.has("--url") && seen.has("--deploy-control-url"));
+}
+
+async function runAppInstallStatus(args: readonly string[], options: CliOptions, io: CliIo): Promise<number> {
+  const attemptId = options.status;
+  if (!isInstallAttemptId(attemptId) || !validAppInstallStatusArguments(args)) {
+    io.stderr(isJapaneseCli()
+      ? "--status <試行ID> と、使用する読取りオプションをそれぞれ一度だけ指定してください。"
+      : "Pass --status <attempt-id> and any read options once each.");
+    return 2;
+  }
+  const timeoutMs = parseObservationTimeout(options.timeoutMs, io);
+  if (timeoutMs === undefined) return 2;
+
+  let responseStatus: number | undefined;
+  try {
+    const response = await withinAppObservation(timeoutMs, signal => requestDeployControlApi({
+      path: `${INSTALL_PLANS_PATH}/${encodeURIComponent(attemptId)}`,
+      options,
+      auth: "accounts",
+      redirect: "error",
+      extraHeaders: { "cache-control": "no-cache" },
+      signal,
+      onResponseStatus: status => {
+        if (!signal.aborted) responseStatus = status;
+      },
+    }));
+    const attempt = readAppInstallAttempt(response, { attemptId });
+    const userAction = isRecord(response) && isRecord(response.userAction) ? response.userAction : undefined;
+    const action = userAction?.kind;
+    const invalidated = isRecord(response) ? response.invalidated : undefined;
+    if (
+      typeof action !== "string" || !Object.hasOwn(installPlanActions, action) ||
+      (invalidated !== undefined && (
+        (invalidated !== "install_attempt_expired" && invalidated !== "workspace_management_changed") ||
+        action !== "retry" || userAction?.code !== invalidated || userAction.restart !== true
+      ))
+    ) {
+      throw new Error(isJapaneseCli() ? "導入試行の次の操作を確認できませんでした。" : "Unable to confirm the install attempt's next action.");
+    }
+    if (booleanOption(options, "json")) {
+      io.stdout(JSON.stringify(response, null, 2));
+    } else {
+      const label = appInstallAttemptText(attempt);
+      io.stdout(isJapaneseCli()
+        ? `${label}\n${invalidated ? "この導入試行は無効です。\n" : ""}次の操作: ${action}`
+        : `${label}\n${invalidated ? "This install attempt is invalidated.\n" : ""}Next action: ${action}`);
+    }
+    return 0;
+  } catch (error) {
+    reportAppRequestFailure(error, responseStatus, io);
     return 1;
   }
 }
@@ -349,20 +430,31 @@ function formatAppsList(value: unknown, json: boolean): string {
   }).join("\n");
 }
 
-function formatAppInstall(value: unknown, json: boolean, legacyWorkspaceId?: string): string {
+function isInstallAttemptId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,256}$/u.exec(value)?.[0] === value;
+}
+
+function readAppInstallAttempt(
+  value: unknown,
+  expected: { readonly workspaceId?: string; readonly attemptId?: string },
+): { readonly id: string; readonly phase: string } {
   const plan = isRecord(value) && isRecord(value.installPlan) ? value.installPlan : undefined;
   const id = plan?.id;
   const phase = plan?.phase;
-  if (typeof id !== "string" || /^[A-Za-z0-9_-]{1,256}$/u.exec(id)?.[0] !== id ||
+  if (!isInstallAttemptId(id) ||
       typeof phase !== "string" || !Object.hasOwn(installPlanPhases, phase) ||
       (plan?.operation !== undefined && plan.operation !== "install") ||
       (plan?.mode !== undefined && plan.mode !== "attempt") ||
-      (legacyWorkspaceId !== undefined && plan?.workspaceId !== legacyWorkspaceId)) {
+      (expected.workspaceId !== undefined && plan?.workspaceId !== expected.workspaceId) ||
+      (expected.attemptId !== undefined && (id !== expected.attemptId || plan?.mode !== "attempt"))) {
     throw new Error(isJapaneseCli()
       ? "接続先から有効な導入の試行を確認できませんでした。"
       : "The server did not confirm an install attempt.");
   }
-  if (json) return JSON.stringify(value, null, 2);
+  return { id, phase };
+}
+
+function appInstallAttemptText({ id, phase }: { readonly id: string; readonly phase: string }): string {
   return isJapaneseCli()
     ? `アプリの導入試行: ${id} (${phase})`
     : `App install attempt: ${id} (${phase})`;
@@ -452,7 +544,8 @@ export function appsHelpText(): string {
   if (isJapaneseCli()) return [
     "takosumi apps <command>", "", "コマンド:",
     "  list                         自分が管理できるアプリを表示",
-    "  install --git <url>          Git からアプリをインストール",
+    "  install --git <url>          Git からアプリの導入試行を作成",
+    "  install --status <試行ID>    保存済みの導入試行を読み取る",
     "  uninstall <app-id>           アプリをアンインストール",
     "  recover-uninstall <app-id>   代替接続を使う削除Planを準備、または保存Planを確認",
     "  update <app-id>              Git更新のPlanを準備、または保存済みの更新を続行",
@@ -465,7 +558,8 @@ export function appsHelpText(): string {
   return [
     "takosumi apps <command>", "", "Commands:",
     "  list                         List apps you can manage",
-    "  install --git <url>          Install an app from Git",
+    "  install --git <url>          Start an install attempt from Git",
+    "  install --status <attempt-id> Read a saved install attempt",
     "  uninstall <app-id>           Uninstall an app",
     "  recover-uninstall <app-id>   Prepare or review an uninstall recovery Plan",
     "  update <app-id>              Prepare a Git update Plan or continue an existing update",
@@ -485,7 +579,9 @@ export function appsListHelpText(): string {
 
 export function appsInstallHelpText(): string {
   const lines = [
-    "takosumi apps install --git <url>", "",
+    "takosumi apps install --git <url>",
+    "takosumi apps install --status <attempt-id>", "",
+    "--status reads the saved attempt and its next action.",
     "Options: --ref <ref>, --path <path>, --name <source-name>,",
     "         --app-name <name>, --environment <name>, --workspace <id>",
     "--workspace is used only when an older server returns 404.",
@@ -497,7 +593,9 @@ export function appsInstallHelpText(): string {
     "Environment: TAKOSUMI_ACCOUNT_TOKEN",
   ];
   if (isJapaneseCli()) return [
-    "takosumi apps install --git <url>", "",
+    "takosumi apps install --git <url>",
+    "takosumi apps install --status <試行ID>", "",
+    "--status は保存済みの導入試行と次の操作を表示します。",
     "オプション: --ref <ref>、--path <path>、--name <source-name>,",
     "          --app-name <name>、--environment <name>、--workspace <id>",
     "--workspace は旧サーバーが 404 を返した場合だけ使います。",

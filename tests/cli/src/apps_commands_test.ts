@@ -7,6 +7,123 @@ const quietIo = {
   stderr: (_line: string) => {},
 };
 
+test("apps install reads a saved attempt on the canonical route without resending creation", async () => {
+  const receipt = {
+    installPlan: { id: "ip_saved", operation: "install", mode: "attempt", phase: "awaiting_input" },
+    userAction: { kind: "provide_inputs" },
+  };
+  const requests: Array<{ method: string; path: string; auth: string | null; key: string | null; cache: string | null }> = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      requests.push({
+        method: request.method,
+        path: new URL(request.url).pathname,
+        auth: request.headers.get("authorization"),
+        key: request.headers.get("idempotency-key"),
+        cache: request.headers.get("cache-control"),
+      });
+      return Response.json(receipt);
+    },
+  });
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  try {
+    expect(await main([
+      "apps", "install", "--status", "ip_saved", "--url", server.url.origin, "--token", "fixture-read-pat", "--json",
+    ], { stdout: (line) => stdout.push(line), stderr: (line) => stderr.push(line) })).toBe(0);
+    expect(requests).toEqual([{
+      method: "GET", path: "/api/v1/install-plans/ip_saved", auth: "Bearer fixture-read-pat", key: null, cache: "no-cache",
+    }]);
+    expect(stdout.map((line) => JSON.parse(line))).toEqual([receipt]);
+    expect(stderr).toEqual([]);
+  } finally { await server.stop(true); }
+});
+
+test.each([
+  ["--status"],
+  ["--status=.."],
+  ["--status=ip%2Fsaved"],
+  ["--status=ip_saved", "--git", "https://git.example.test/app.git"],
+  ["--status=ip_saved", "--resume-legacy-workspace", "ws_saved"],
+  ["--status=ip_saved", "--idempotency-key", "saved-key"],
+  ["--status=ip_saved", "--status=ip_other"],
+  ["--status=ip_saved", "unexpected"],
+  ["--status=ip_saved", "--token="],
+  ["--status=ip_saved", "--token"],
+  ["--status=ip_saved", "--url="],
+  ["--status=ip_saved", "--deploy-control-url"],
+  ["--status=ip_saved", "--url", "https://a.example.test", "--deploy-control-url", "https://b.example.test"],
+])("apps install status rejects invalid IDs and creation options", async (...flags) => {
+  const originalFetch = globalThis.fetch;
+  const originalToken = process.env.TAKOSUMI_ACCOUNT_TOKEN;
+  const originalUrl = process.env.TAKOSUMI_DEPLOY_CONTROL_URL;
+  process.env.TAKOSUMI_ACCOUNT_TOKEN = "fixture-account-pat";
+  process.env.TAKOSUMI_DEPLOY_CONTROL_URL = "https://takosumi.example.test";
+  let requests = 0;
+  globalThis.fetch = (async () => {
+    requests += 1;
+    return Response.json({});
+  }) as typeof fetch;
+  try {
+    expect(await main(["apps", "install", ...flags], quietIo)).toBe(2);
+    expect(requests).toBe(0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.TAKOSUMI_ACCOUNT_TOKEN;
+    else process.env.TAKOSUMI_ACCOUNT_TOKEN = originalToken;
+    if (originalUrl === undefined) delete process.env.TAKOSUMI_DEPLOY_CONTROL_URL;
+    else process.env.TAKOSUMI_DEPLOY_CONTROL_URL = originalUrl;
+  }
+});
+
+test.each([
+  { installPlan: { id: "ip_other", mode: "attempt", phase: "awaiting_input" }, userAction: { kind: "provide_inputs" } },
+  { installPlan: { id: "ip_saved", phase: "planning" }, userAction: { kind: "wait" } },
+  { installPlan: { id: "ip_saved", mode: "attempt", phase: "planning" }, userAction: { kind: "unknown" } },
+  { installPlan: { id: "ip_saved", mode: "attempt", phase: "awaiting_input" }, userAction: { kind: "provide_inputs" }, invalidated: "unknown" },
+  { installPlan: { id: "ip_saved", mode: "attempt", phase: "reviewable" }, userAction: { kind: "review_run" }, invalidated: "workspace_management_changed" },
+  {
+    installPlan: { id: "ip_saved", mode: "attempt", phase: "awaiting_input" },
+    userAction: { kind: "retry", code: "install_attempt_expired", restart: false },
+    invalidated: "install_attempt_expired",
+  },
+])("apps install status refuses an unrelated or unrecognized receipt", async (receipt) => {
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = (async () => {
+    requests += 1;
+    return Response.json(receipt);
+  }) as typeof fetch;
+  const stdout: string[] = [];
+  try {
+    expect(await main([
+      "apps", "install", "--status", "ip_saved", "--url", "https://takosumi.example.test", "--token", "account-pat", "--json",
+    ], { ...quietIo, stdout: (line) => stdout.push(line) })).toBe(1);
+    expect(requests).toBe(1);
+    expect(stdout).toEqual([]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("apps install status displays an abandoned attempt and its current action", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json({
+    installPlan: { id: "ip_expired", mode: "attempt", phase: "awaiting_input" },
+    userAction: { kind: "retry", code: "install_attempt_expired", restart: true },
+    invalidated: "install_attempt_expired",
+  })) as typeof fetch;
+  const stdout: string[] = [];
+  try {
+    expect(await main([
+      "apps", "install", "--status", "ip_expired", "--url", "https://takosumi.example.test", "--token", "account-pat",
+    ], { ...quietIo, stdout: (line) => stdout.push(line) })).toBe(0);
+    expect(stdout.join("\n")).toContain("ip_expired");
+    expect(stdout.join("\n")).toContain("This install attempt is invalidated.");
+    expect(stdout.join("\n")).toContain("Next action: retry");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("apps install creates a workspace-less attempt through the new route", async () => {
   const originalFetch = globalThis.fetch;
   const requests: Request[] = [];
@@ -769,7 +886,8 @@ test("apps help names Accounts PAT auth and uses Japanese app terminology", asyn
     expect(await main(["apps"], { stdout: (line) => stdout.push(line), stderr: quietIo.stderr })).toBe(0);
     const help = stdout.join("\n");
     expect(help).toContain("アプリを表示");
-    expect(help).toContain("アプリをインストール");
+    expect(help).toContain("アプリの導入試行を作成");
+    expect(help).toContain("install --status <試行ID>");
     expect(help).toContain("アプリをアンインストール");
     expect(help).toContain("Accounts PAT");
     expect(help).toContain("TAKOSUMI_ACCOUNT_TOKEN");
