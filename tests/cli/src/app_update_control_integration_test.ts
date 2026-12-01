@@ -429,9 +429,12 @@ test.each([
   });
   const originalFetch = globalThis.fetch;
   const requests: Request[] = [];
+  let interruptCompletedReview = false;
   globalThis.fetch = (async (input, init) => {
     const request = new Request(input, init);
     requests.push(request.clone());
+    if (interruptCompletedReview && requests.length === 2) throw new TypeError("Run read interrupted");
+    if (interruptCompletedReview && requests.length === 4) return new Response(null, { status: 503 });
     return h.dispatch(request);
   }) as typeof fetch;
   const output: string[] = [];
@@ -485,6 +488,7 @@ test.each([
     });
     requests.length = 0;
     output.length = 0;
+    interruptCompletedReview = finalStatus === "waiting_approval";
     expect(await main(currentReviewArgs, io)).toBe(finalStatus === "failed" ? 1 : 0);
     const observation = JSON.parse(output[0]!);
     expect(observation).toMatchObject({
@@ -500,7 +504,11 @@ test.each([
         status: "review_required", plan: { id: job.planRun.id, status: "waiting_approval" },
       });
     }
-    expect(requests.map(request => [request.method, new URL(request.url).pathname])).toEqual(expectedReads);
+    expect(requests.map(request => [request.method, new URL(request.url).pathname])).toEqual(
+      interruptCompletedReview
+        ? [expectedReads[0], expectedReads[1], expectedReads[1], expectedReads[2], expectedReads[2]]
+        : expectedReads,
+    );
     expect(requests.every(request => new URL(request.url).origin === ORIGIN)).toBe(true);
     expect(h.runnerCalls).toEqual(beforeRead);
     const history = await h.dispatch(new Request(`${ORIGIN}/api/v1/capsules/${h.appId}/runs?type=destroy_plan`, {

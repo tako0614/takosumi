@@ -290,7 +290,7 @@ test.each([
   expect(interrupted.result.planRunId).toBe(current ? undefined : destroyPlan.id);
   expect(interrupted.result.reviewUrl).toBeUndefined();
   expect(interrupted.calls.map(request => [request.method, new URL(request.url).pathname]))
-    .toEqual(reads.slice(0, current ? 2 : 1).map(path => ["GET", path]));
+    .toEqual([...(current ? [appPath] : []), runPath, runPath, runPath].map(path => ["GET", path]));
 
   const recovered = await invoke([...args], request => new URL(request.url).pathname === appPath
     ? Response.json({ app: currentDestroyView }) : Response.json({ run: destroyPlan }));
@@ -303,13 +303,13 @@ test.each([
 });
 
 test.each([
-  [200, "unconfirmed", "request_not_confirmed"],
-  [403, "refused", "http_403"],
-  [404, "refused", "http_404"],
-  [429, "unconfirmed", "http_429"],
+  [200, "unconfirmed", "request_not_confirmed", 3],
+  [403, "refused", "http_403", 1],
+  [404, "refused", "http_404", 1],
+  [429, "unconfirmed", "http_429", 3],
 ] as const)(
   "saved Destroy review preserves the HTTP %i status when its response body stops",
-  async (status, expected, code) => {
+  async (status, expected, code, attempts) => {
     const result = await invoke(reviewDestroyArgs, () => new Response(
       new ReadableStream({ pull(controller) { controller.error(new TypeError("body read interrupted")); } }),
       { status },
@@ -318,9 +318,33 @@ test.each([
     expect(result.result).toMatchObject({ status: expected, code, planRunId: destroyPlan.id });
     expect(result.result.recovery === undefined).toBe(expected === "refused");
     expect(result.result.reviewUrl).toBeUndefined();
-    expect(result.calls.map(request => request.method)).toEqual(["GET"]);
+    expect(result.calls.map(request => request.method)).toEqual(Array(attempts).fill("GET"));
   },
 );
+
+test("exact Destroy review retries only the same Run's interrupted read", async () => {
+  let reads = 0;
+  const r = await invoke(reviewDestroyArgs, () => {
+    if (++reads === 1) throw new TypeError("connection interrupted");
+    if (reads === 2) return Response.json({ error: { code: "unavailable" } }, { status: 503 });
+    return Response.json({ run: destroyPlan });
+  });
+  expect(r.code).toBe(0);
+  expect(r.result).toMatchObject({ status: "review_required", planRunId: destroyPlan.id });
+  expect(r.calls.map(request => [request.method, request.url])).toEqual(
+    Array(3).fill(["GET", `${origin}/api/v1/runs/${destroyPlan.id}`]),
+  );
+});
+
+test("Destroy review retries stop at the original command deadline", async () => {
+  const r = await invoke([...reviewDestroyArgs, "--timeout-ms", "100"], () => {
+    throw new TypeError("connection interrupted");
+  });
+  expect(r.code).toBe(1);
+  expect(r.result).toMatchObject({ status: "unconfirmed", code: "observation_timeout", planRunId: destroyPlan.id });
+  expect(r.result.reviewUrl).toBeUndefined();
+  expect(r.calls.map(request => request.method)).toEqual(["GET"]);
+});
 
 test("current uninstall review follows the app projection and rereads that exact Plan", async () => {
   const appRead = "/api/v1/capsules/cap_owned/app";
@@ -387,7 +411,8 @@ test.each([false, true])(
       if (new URL(req.url).pathname === appRead) {
         appReads += 1;
         if (appReads === 1) return Response.json({ app: pendingDestroyView("running") });
-        if (appReads === 3 && superseded) {
+        if (appReads === 3) return new Response(null, { status: 503 });
+        if (appReads === 4 && superseded) {
           return Response.json({ app: {
             ...currentDestroyView,
             latestRun: { ...currentDestroyView.latestRun, id: "other_review" },
@@ -400,12 +425,13 @@ test.each([false, true])(
       return Response.json({ run: planReads === 1 ? { ...destroyPlan, status: "running" } : destroyPlan });
     });
     expect(r.calls.map(call => [call.method, new URL(call.url).pathname])).toEqual([
-      ["GET", appRead], ["GET", planRead], ["GET", appRead], ["GET", planRead], ["GET", appRead],
+      ["GET", appRead], ["GET", planRead], ["GET", appRead], ["GET", planRead], ["GET", appRead], ["GET", appRead],
     ]);
     if (superseded) {
       expect(r.code).toBe(1);
       expect(r.result).toMatchObject({ status: "refused", code: "current_destroy_review_unavailable" });
       expect(r.result.planRunId).toBeUndefined();
+      expect(r.result.reviewUrl).toBeUndefined();
     } else {
       expect(r.code).toBe(0);
       expect(r.result).toMatchObject({ status: "review_required", planRunId: destroyPlan.id });
