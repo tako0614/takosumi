@@ -58,9 +58,58 @@ test("incomplete, duplicate, mismatched and unreadable histories never identify 
     });
     expect(calls).toBeLessThanOrEqual(2);
   }
-  await withFetch(async () => { throw new TypeError("synthetic read failure"); }, async () => {
+  let unavailableReads = 0;
+  await withFetch(async () => {
+    unavailableReads += 1;
+    throw new TypeError("synthetic read failure");
+  }, async () => {
     expect(await recoverApplyRun(plan, { isCurrent: () => true })).toBeUndefined();
   });
+  expect(unavailableReads).toBe(2);
+});
+
+test("temporary failures in Apply history and its exact Run read are retried without any write", async () => {
+  const requests: string[] = [];
+  await withFetch(async (url, init) => {
+    expect(init?.method).toBe("GET");
+    expect(init?.cache).toBe("no-store");
+    requests.push(url.pathname);
+    if (url.pathname === "/api/v1/capsules/app/runs") {
+      return requests.length === 1
+        ? Response.json({ error: "gateway_unavailable" }, { status: 503 })
+        : Response.json({ runs: [apply] });
+    }
+    if (requests.length === 3) throw new TypeError("synthetic interrupted Run response");
+    return Response.json({ run: apply });
+  }, async () => expect(await recoverApplyRun(plan, { isCurrent: () => true })).toEqual(apply));
+  expect(requests).toEqual([
+    "/api/v1/capsules/app/runs", "/api/v1/capsules/app/runs", "/api/v1/runs/accepted", "/api/v1/runs/accepted",
+  ]);
+});
+
+test("an HTTP 200 Apply read with an interrupted body is retried, while an intact invalid body is terminal", async () => {
+  const history = "/api/v1/capsules/app/runs";
+  const detail = "/api/v1/runs/accepted";
+  for (const failedRead of [history, detail]) {
+    for (const interrupted of [true, false]) {
+      const requests: string[] = [];
+      await withFetch(async (url) => {
+        const alreadyRead = requests.includes(url.pathname);
+        requests.push(url.pathname);
+        if (url.pathname === failedRead && !alreadyRead) {
+          if (!interrupted) return Response.json(null);
+          return new Response(new ReadableStream({
+            start(stream) { stream.error(new TypeError("synthetic interrupted response body")); },
+          }), { headers: { "content-type": "application/json" } });
+        }
+        return url.pathname === history ? Response.json({ runs: [apply] }) : Response.json({ run: apply });
+      }, async () => expect(await recoverApplyRun(plan, { isCurrent: () => true })).toEqual(interrupted ? apply : undefined));
+      const reads = failedRead === history ? [history] : [history, detail];
+      if (interrupted) reads.push(failedRead === history ? history : detail);
+      if (interrupted && failedRead === history) reads.push(detail);
+      expect(requests).toEqual(reads);
+    }
+  }
 });
 
 test("retired ownership and cancellation suppress both results and the next history page", async () => {
@@ -119,7 +168,7 @@ test("only the fresh exact Run is returned, with opaque identity and original cr
   await withFetch(async (url, init) => {
     expect(init?.method).toBe("GET");
     expect(init?.credentials).toBe("include");
-    expect(init?.cache).toBe(url.pathname === "/api/v1/capsules/app/runs" ? undefined : "no-store");
+    expect(init?.cache).toBe("no-store");
     signals.push(init?.signal as AbortSignal);
     paths.push(url.pathname);
     return url.pathname === "/api/v1/capsules/app/runs"

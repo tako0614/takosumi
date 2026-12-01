@@ -218,6 +218,7 @@ function controlErrorDetails(body: unknown): unknown {
 
 interface RequestOpts {
   readonly cache?: "no-store";
+  readonly identifyReadTransportFailure?: boolean;
   readonly acceptResponseAfterAbort?: boolean;
   readonly reuseRecentSharedAuthProbe?: boolean;
   readonly isCurrent?: () => boolean;
@@ -228,6 +229,9 @@ interface RequestOpts {
   readonly signal?: AbortSignal;
   readonly headers?: Readonly<Record<string, string>>;
 }
+
+/** Fetch or response-body transport failed before a usable read was received. */
+export class ControlReadTransportError extends Error {}
 
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
@@ -294,7 +298,7 @@ export async function controlFetch<T>(
   throwIfSharedAuthCallerAborted(opts.signal);
   throwIfReadRetired(opts);
   opts.beforeDispatch?.();
-  const res = await fetch(path, {
+  const response = fetch(path, {
     method,
     headers,
     body,
@@ -303,6 +307,12 @@ export async function controlFetch<T>(
     signal: opts.signal,
     ...(reusedProbe ? { cache: "no-store" } : opts.cache ? { cache: opts.cache } : {}),
   });
+  const res = opts.identifyReadTransportFailure ? await response.catch((failure: unknown) => {
+    if (failure instanceof TypeError) {
+      throw new ControlReadTransportError("Control read could not reach the server.", { cause: failure });
+    }
+    throw failure;
+  }) : await response;
 
   // A late response must not redirect a replacement screen or clear its
   // ownership cache after the requesting scope retires. Apply also keeps a
@@ -330,7 +340,12 @@ export async function controlFetch<T>(
 
   const ct = res.headers.get("content-type") ?? "";
   const data = ct.includes("application/json")
-    ? await res.json().catch(() => undefined)
+    ? await res.json().catch((failure: unknown) => {
+      if (res.ok && opts.identifyReadTransportFailure && failure instanceof TypeError) {
+        throw new ControlReadTransportError("Control read response was interrupted.", { cause: failure });
+      }
+      return undefined;
+    })
     : undefined;
 
   if (!res.ok) {
@@ -363,6 +378,7 @@ export async function controlFetch<T>(
 
 const CONTROL_REQUEST_TIMEOUT_MS = 30_000;
 type ControlReadScope = Pick<RequestOpts, "signal" | "cache" | "isCurrent">;
+type RecoverableControlReadScope = ControlReadScope & Pick<RequestOpts, "identifyReadTransportFailure">;
 
 /** Bounds a request through response decoding and retires late responses. */
 async function withControlDeadline<T>(
@@ -2811,6 +2827,7 @@ export async function listCapsuleRuns(
     readonly signal?: AbortSignal;
     readonly cache?: "no-store";
     readonly isCurrent?: () => boolean;
+    readonly identifyReadTransportFailure?: boolean;
     readonly withDeadline?: boolean;
     /** A current 403/404 was received on a bounded read. */
     readonly onReadRefusal?: () => void;
@@ -2826,7 +2843,9 @@ export async function listCapsuleRuns(
   const search = params.toString();
   const path = `${BASE}/capsules/${encodeURIComponent(capsuleId)}/runs${search ? `?${search}` : ""}`;
   const request = (scope: ControlReadScope, onResponseStatus?: (status: number) => void) =>
-    controlFetch<{ runs?: unknown; nextCursor?: unknown }>(path, { ...scope, onResponseStatus });
+    controlFetch<{ runs?: unknown; nextCursor?: unknown }>(path, {
+      ...scope, onResponseStatus, identifyReadTransportFailure: options.identifyReadTransportFailure,
+    });
   const scope = { signal: options.signal, cache: options.cache, isCurrent: options.isCurrent };
   let refusalStatus: number | undefined;
   const body = options.withDeadline
@@ -2881,7 +2900,7 @@ export function matchesReviewedApplyRun(plan: ApplyReviewRun, candidate: unknown
  * the Plan filter, so check each row and bound the fallback pagination. */
 export async function listPlanApplyRuns(
   plan: ApplyReviewRun,
-  scope: Pick<RequestOpts, "signal" | "isCurrent"> = {},
+  scope: RecoverableControlReadScope = {},
 ): Promise<readonly Run[]> {
   const { id, capsuleId } = plan;
   const type = applyRunTypeForReview(plan);
@@ -3405,7 +3424,7 @@ export async function destroyPlanCapsule(
 
 async function readRun(
   id: string,
-  options: ControlReadScope & Pick<RequestOpts, "onResponseStatus">,
+  options: RecoverableControlReadScope & Pick<RequestOpts, "onResponseStatus">,
   reuseRecentSharedAuthProbe = false,
 ): Promise<Run> {
   const body = await controlFetch<{ run: Run }>(
@@ -3415,6 +3434,7 @@ async function readRun(
       cache: options.cache,
       isCurrent: options.isCurrent,
       onResponseStatus: options.onResponseStatus,
+      identifyReadTransportFailure: options.identifyReadTransportFailure,
       reuseRecentSharedAuthProbe,
     },
   );
@@ -3423,7 +3443,7 @@ async function readRun(
 
 export async function getRunWithOptions(
   id: string,
-  options: ControlReadScope = {},
+  options: RecoverableControlReadScope = {},
 ): Promise<Run> {
   return await readRun(id, options);
 }
