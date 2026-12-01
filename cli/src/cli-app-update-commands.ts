@@ -722,7 +722,7 @@ export async function runAppRecoverUninstall(args: string[], io: CliIo): Promise
   }
 }
 
-async function linkedApply(request: Client, scope: Scope): Promise<PublicRun | undefined> {
+async function linkedApply(request: ReadClient, scope: Scope): Promise<PublicRun | undefined> {
   const query = new URLSearchParams({ limit: "100", type: scope.type, planRunId: scope.planId });
   const seen = new Set<string>();
   let found: PublicRun | undefined;
@@ -816,12 +816,17 @@ export async function runAppApply(args: string[], io: CliIo): Promise<number> {
     const selectedApp = appId; const selectedPlan = planId;
     lastRun = await within(parsed.wait, async signal => {
       const request = applyClient(signal);
-      let plan = savedApplyPlan(runFrom(await request(`/api/v1/runs/${encodeURIComponent(selectedPlan)}`), selectedApp, selectedPlan), applyType);
+      const readInitialEvidence = options.observeOnly === true
+        ? savedPlanReader(options, signal, status => {
+          if (!signal.aborted) observationStatus = status;
+        })
+        : request;
+      let plan = savedApplyPlan(runFrom(await readInitialEvidence(`/api/v1/runs/${encodeURIComponent(selectedPlan)}`), selectedApp, selectedPlan), applyType);
       lastPlan = plan;
       const initialIdentity = applyPlanIdentity(plan);
       expectedPlanIdentity = initialIdentity;
       scope = { appId: selectedApp, planId: selectedPlan, workspaceId: plan.workspaceId, type: applyType };
-      const existing = await linkedApply(request, scope);
+      const existing = await linkedApply(readInitialEvidence, scope);
       if (existing) {
         locatedApplyId = existing.id;
         lastRun = await readApply(request, existing.id, scope);

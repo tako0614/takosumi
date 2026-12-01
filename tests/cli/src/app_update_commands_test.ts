@@ -1388,6 +1388,41 @@ test.each([
   }
 });
 
+test.each(["resume", "revoked"] as const)("observe-only keeps the saved history cursor after a transient %s", async outcome => {
+  const args = applyArgs.filter(arg => arg !== "--yes").concat("--observe-only");
+  const planPath = `/api/v1/runs/${plan.id}`;
+  const applyPath = `/api/v1/runs/${apply.id}`;
+  const historyPath = `/api/v1/capsules/${plan.capsuleId}/runs?limit=100&type=apply&planRunId=${plan.id}`;
+  const cursor = "next/opaque+value=";
+  const nextPage = historyPath + "&cursor=" + encodeURIComponent(cursor);
+  let nextPageReads = 0;
+  const result = await invoke(args, request => {
+    const url = new URL(request.url);
+    expect(request.method).toBe("GET");
+    expect(url.origin).toBe(origin);
+    expect(request.headers.get("authorization")).toBe("Bearer synthetic-account-pat");
+    if (url.pathname === planPath) return Response.json({ run: plan });
+    if (url.pathname === applyPath) return Response.json({ run: apply });
+    if (!url.searchParams.has("cursor")) return Response.json({ runs: [apply], nextCursor: cursor });
+    expect(url.pathname + url.search).toBe(nextPage);
+    if (++nextPageReads === 1) return new Response(null, { status: 503 });
+    return outcome === "revoked"
+      ? Response.json({ error: { code: "invalid_token" } }, { status: 401 })
+      : Response.json({ runs: [] });
+  });
+  expect(result.calls.map(request => request.url)).toEqual([
+    planPath, historyPath, nextPage, nextPage, ...(outcome === "resume" ? [applyPath] : []),
+  ].map(path => origin + path));
+  expect(result.code).toBe(outcome === "resume" ? 0 : 1);
+  if (outcome === "resume") {
+    expect(result.result).toMatchObject({ status: "succeeded", runId: apply.id, runStatus: "succeeded" });
+  } else {
+    expect(result.result).toEqual({
+      status: "refused", appId: plan.capsuleId, planRunId: plan.id, code: "invalid_token",
+    });
+  }
+});
+
 test.each([
   ["Plan", 401, "complete body"],
   ["history", 403, "complete body"],
