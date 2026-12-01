@@ -204,6 +204,29 @@ function interruptedSavedRead(error: unknown, httpStatus: number | undefined): b
     (error instanceof Refusal && error.code === "observation_timeout");
 }
 
+function savedPlanReader(options: CliOptions, signal: AbortSignal, onStatus: (status: number | undefined) => void): ReadClient {
+  let responseStatus: number | undefined;
+  const markStatus = (status: number | undefined) => {
+    responseStatus = status;
+    onStatus(status);
+  };
+  const request = client(options, signal, markStatus);
+  return async path => {
+    for (let attempt = 1; ; attempt++) {
+      signal.throwIfAborted();
+      markStatus(undefined);
+      try {
+        return await request(path);
+      } catch (error) {
+        signal.throwIfAborted();
+        const httpStatus = error instanceof DeployControlApiError ? error.status : responseStatus;
+        if (attempt === 3 || !interruptedSavedRead(error, httpStatus)) throw error;
+      }
+      await pause(250 * attempt, signal);
+    }
+  };
+}
+
 function failedPreconditionDetails(error: unknown) {
   if (!(error instanceof DeployControlApiError) || error.status !== 409 ||
     error.code !== "failed_precondition" || !isRecord(error.body) || !isRecord(error.body.error)) return undefined;
@@ -266,20 +289,7 @@ export async function runAppUpdate(args: string[], io: CliIo): Promise<number> {
         savedReadStatus = undefined;
         return savedRequest(path);
       };
-      const recoverRead = async (path: string) => {
-        for (let attempt = 1; ; attempt++) {
-          signal.throwIfAborted();
-          savedReadStatus = undefined;
-          try {
-            return await savedRequest(path);
-          } catch (error) {
-            signal.throwIfAborted();
-            const httpStatus = error instanceof DeployControlApiError ? error.status : savedReadStatus;
-            if (attempt === 3 || !interruptedSavedRead(error, httpStatus)) throw error;
-          }
-          await pause(250 * attempt, signal);
-        }
-      };
+      const recoverRead = savedPlanReader(options, signal, status => { savedReadStatus = status; });
       let current: unknown;
       if (savedRevisionId !== undefined) {
         current = await read(`/api/v1/revision-plans/${encodeURIComponent(savedRevisionId)}`);
@@ -659,20 +669,13 @@ export async function runAppRecoverUninstall(args: string[], io: CliIo): Promise
     savedReadMode = useCurrentReview ? "current" : existingPlanId !== undefined ? "exact" : undefined;
     const plan = await within(parsed.wait, async signal => {
       signal.throwIfAborted();
-      const request = client(options, signal, savedReadMode === undefined ? undefined : status => {
-        savedReadStatus = status;
-      });
-      const read = (path: string) => {
-        // Each step of current-review must classify its own response.
-        savedReadStatus = undefined;
-        return request(path);
-      };
+      const read = savedPlanReader(options, signal, status => { savedReadStatus = status; });
       if (useCurrentReview) return await currentDestroyReview(read, selectedApp);
       if (existingPlanId !== undefined) {
         return runFrom(await read(`/api/v1/runs/${encodeURIComponent(existingPlanId)}`), selectedApp, existingPlanId);
       }
       submitted = true;
-      return runFrom(await request(
+      return runFrom(await client(options, signal)(
         `/api/v1/capsules/${encodeURIComponent(selectedApp)}/destroy-plan`, "POST",
         replacements === undefined ? {} : { destroyProviderConnectionReplacements: replacements },
       ), selectedApp);
