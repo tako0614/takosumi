@@ -24,6 +24,7 @@ import type {
   ConnectionScopeKind,
   ProviderBindings,
   ProviderBindingSet,
+  ProviderConnectionRecipeRef,
 } from "./connections.ts";
 import type { CapsuleStatus, PublicCapsule } from "./capsules.ts";
 
@@ -938,6 +939,8 @@ export interface InstallConfig {
 /** One stable opaque slot declared by service-owned Capsule configuration. */
 export interface InstallConfigPrivateRunFile {
   readonly slot: string;
+  /** Require the exact recipe and mode on a resolved Run ProviderBinding. */
+  readonly whenCredentialRecipe?: Pick<ProviderConnectionRecipeRef, "id" | "authMode">;
 }
 
 const PRIVATE_RUN_FILE_SLOT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
@@ -954,7 +957,8 @@ export function normalizeInstallConfigPrivateRunFiles(
   return value.map((entry) => {
     if (
       typeof entry !== "object" || entry === null || Array.isArray(entry) ||
-      Object.keys(entry).length !== 1 || !("slot" in entry)
+      !Object.hasOwn(entry, "slot") ||
+      Object.keys(entry).some((key) => key !== "slot" && key !== "whenCredentialRecipe")
     ) {
       throw new TypeError("privateRunFiles entry is invalid");
     }
@@ -966,6 +970,24 @@ export function normalizeInstallConfigPrivateRunFiles(
       throw new TypeError("privateRunFiles slots must be unique");
     }
     seen.add(slot);
+    if (Object.hasOwn(entry, "whenCredentialRecipe")) {
+      const recipe = (entry as { readonly whenCredentialRecipe: unknown }).whenCredentialRecipe;
+      if (
+        !recipe || typeof recipe !== "object" || Array.isArray(recipe) ||
+        Object.keys(recipe).length !== 2 ||
+        !Object.hasOwn(recipe, "id") || !Object.hasOwn(recipe, "authMode")
+      ) {
+        throw new TypeError("privateRunFiles credential recipe selector is invalid");
+      }
+      const { id, authMode } = recipe as Record<string, unknown>;
+      if (
+        typeof id !== "string" || !PRIVATE_RUN_FILE_SLOT.test(id) ||
+        typeof authMode !== "string" || !PRIVATE_RUN_FILE_SLOT.test(authMode)
+      ) {
+        throw new TypeError("privateRunFiles credential recipe selector is invalid");
+      }
+      return { slot, whenCredentialRecipe: { id, authMode } };
+    }
     return { slot };
   });
 }

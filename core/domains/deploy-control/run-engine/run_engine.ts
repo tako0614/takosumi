@@ -532,6 +532,31 @@ type RunEngineGenericRootPlanContext =
   >
   & PlanRuntimeInputContext;
 
+function privateRunFileSlotsForPlan(
+  declarations: InstallConfig["privateRunFiles"],
+  bindings: readonly ResolvedCapsuleProviderBinding[],
+): InstallConfig["privateRunFiles"] {
+  let normalized: InstallConfig["privateRunFiles"];
+  try {
+    normalized = normalizeInstallConfigPrivateRunFiles(declarations);
+  } catch {
+    throw new OpenTofuControllerError(
+      "failed_precondition",
+      "Capsule private Run file declaration is invalid",
+      { reason: "private_run_file_declaration_invalid" },
+    );
+  }
+  const slots = normalized?.flatMap(({ slot, whenCredentialRecipe }) =>
+    !whenCredentialRecipe || bindings.some(({ connection }) =>
+        connection.credentialRecipe?.id === whenCredentialRecipe.id &&
+        connection.credentialRecipe.authMode === whenCredentialRecipe.authMode
+    )
+      ? [{ slot }]
+      : []
+  );
+  return slots?.length ? slots : undefined;
+}
+
 /**
  * The one constructor of {@link PlanRuntimeInputContext}. The scope
  * is read from the Capsule here, never from the authority's Workspace id.
@@ -4647,18 +4672,6 @@ export class RunEngine {
     readonly genericRootPlan: RunEngineGenericRootPlanContext;
     readonly capsulePlanExecutionAuthority: CapsulePlanExecutionAuthority;
   }> {
-    let privateRunFileSlots: InstallConfig["privateRunFiles"];
-    try {
-      privateRunFileSlots = normalizeInstallConfigPrivateRunFiles(
-        input.installConfig.privateRunFiles,
-      );
-    } catch {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        "Capsule private Run file declaration is invalid",
-        { reason: "private_run_file_declaration_invalid" },
-      );
-    }
     const profile = await this.#requireRunnerProfile(
       input.runnerProfileId ?? this.#defaultRunnerProfileId,
     );
@@ -4701,6 +4714,10 @@ export class RunEngine {
         : input.appliedDestroyProviderScope
           ? await this.#resolveCapsuleProviderBindingsForRun(input.capsule, bindingRequirements, true)
           : undefined,
+    );
+    const privateRunFileSlots = privateRunFileSlotsForPlan(
+      input.installConfig.privateRunFiles,
+      capsulePlan.resolvedProviderBindings,
     );
     const sourceFiles = await this.#sourceModuleFilesForGenericCapsule(
       input.compatibilityReport,
@@ -5075,18 +5092,6 @@ export class RunEngine {
       request.runnerProfileId ?? this.#defaultRunnerProfileId,
     );
     const lifecycleActions = lifecycleActionsForPlan(installConfig, profile);
-    let privateRunFileSlots: InstallConfig["privateRunFiles"];
-    try {
-      privateRunFileSlots = normalizeInstallConfigPrivateRunFiles(
-        installConfig.privateRunFiles,
-      );
-    } catch {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        "Capsule private Run file declaration is invalid",
-        { reason: "private_run_file_declaration_invalid" },
-      );
-    }
     const interfaceMaterialization = request.operation === "destroy"
       ? undefined
       : await pinCapsuleInterfaceBlueprints({
@@ -5100,6 +5105,7 @@ export class RunEngine {
         profile,
       ),
     );
+    const privateRunFileSlots = privateRunFileSlotsForPlan(installConfig.privateRunFiles, resolved);
     const runtimeInputWiring = runtimeInputWiringFromResolved(resolved);
     return await this.#genericRootDispatchForRequest(
       { ...request, requiredProviders, requiredProviderRequirements },
