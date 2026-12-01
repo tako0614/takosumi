@@ -1403,7 +1403,13 @@ test("private Run file grants are minted only for winning capsule Plan, Apply, a
   }> = [];
   const { store, runner, controller } = await seededController(
     {
-      installConfig: { privateRunFiles: [{ slot: "worker-state" }] },
+      installConfig: {
+        privateRunFiles: [
+          { slot: "worker-state", whenCredentialRecipe: { id: "generic-env", authMode: "env" } },
+          { slot: "other-mode", whenCredentialRecipe: { id: "generic-env", authMode: "other" } },
+          { slot: "other-recipe", whenCredentialRecipe: { id: "other-recipe", authMode: "env" } },
+        ],
+      },
     },
     {
       privateRunFileGrantMinter: {
@@ -1473,6 +1479,37 @@ test("private Run file grants are minted only for winning capsule Plan, Apply, a
     scope.environment === "preview" && scope.slot === "worker-state" &&
     operations.join(",") === "read,commit,resolve"
   )).toBe(true);
+});
+
+test("a private slot for a different credential mode does not require a private file mount", async () => {
+  const { store, runner, controller } = await seededController({
+    installConfig: {
+      privateRunFiles: [
+        { slot: "intent-journal", whenCredentialRecipe: { id: "generic-env", authMode: "other" } },
+      ],
+    },
+  });
+
+  const { planRun } = await controller.createCapsulePlan("cap_fixture1");
+
+  expect(planRun.status).toBe("succeeded");
+  expect(runner.planJobs).toHaveLength(1);
+  expect(runner.planJobs[0]?.privateRunFiles).toBeUndefined();
+  expect((await store.getPlanRunInputs(planRun.id))?.privateRunFileSlots).toBeUndefined();
+});
+
+test("a malformed private slot selector fails before Plan dispatch", async () => {
+  const { runner, controller } = await seededController({
+    installConfig: {
+      privateRunFiles: [
+        { slot: "intent-journal", whenCredentialRecipe: { id: "generic-env", authMode: "" } },
+      ],
+    },
+  });
+
+  await expect(controller.createCapsulePlan("cap_fixture1"))
+    .rejects.toThrow("Capsule private Run file declaration is invalid");
+  expect(runner.planJobs).toHaveLength(0);
 });
 
 test("private Run file Plan refuses a Runner without live descriptor refresh before claim", async () => {

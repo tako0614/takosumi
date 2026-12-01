@@ -22,6 +22,28 @@ storage. It has no implicit size default, Run-completion purge, garbage
 collection, reinitialization, or automatic retry policy. Rejected outcomes and
 diagnostics carry no private bytes or decoded content.
 
+An operator can limit a slot declared in a service-side InstallConfig to one
+credential recipe and auth mode. For example, a shared default InstallConfig
+can declare the following slot for Host API v2:
+
+```json
+{
+  "privateRunFiles": [
+    {
+      "slot": "host-v2-journal",
+      "whenCredentialRecipe": { "id": "takoform", "authMode": "host-v2-worker-token" }
+    }
+  ]
+}
+```
+
+The slot is selected from the resolved ProviderBindings used by the Run. The
+same recipe in another auth mode, or an unrelated connection, leaves the slot
+inactive. The operator must configure the selected connection to use the same
+slot. If no slots are active, the Run does not require the private-file mount
+or Runner capability. Unqualified slots retain their existing behavior.
+Apply and Destroy execution use the slot names pinned by their reviewed Plan.
+
 ## Write and ACK boundary
 
 For a new commit, the service copies and hashes the bounded bytes, checks the
