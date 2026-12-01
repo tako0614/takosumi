@@ -904,7 +904,7 @@ test("a competing CLI update reads the Plan completed by another reconciler with
   }
 });
 
-test.each(["preparing", "reviewable"] as const)("apps update reads the exact saved %s revision after a lost reconcile ACK", async lossAt => {
+test.each(["preparing", "reviewable", "reviewable with interrupted reads"] as const)("apps update reads the exact saved %s revision after a lost reconcile ACK", async lossAt => {
   const h = await fixture();
   const originalFetch = globalThis.fetch;
   const created = await h.dispatch(new Request(`${ORIGIN}/api/v1/capsules/${h.appId}/revision-plans`, {
@@ -929,16 +929,31 @@ test.each(["preparing", "reviewable"] as const)("apps update reads the exact sav
   });
   const requests: Request[] = [];
   let loseReconcileAck = true;
+  const interruptReadback = lossAt === "reviewable with interrupted reads";
+  let savedPlanId: string | undefined;
+  let interruptedCoordinatorRead = false;
+  let interruptedPlanRead = false;
   globalThis.fetch = (async (input, init) => {
     const request = new Request(input, init);
     requests.push(request.clone());
     const response = await h.dispatch(request);
     const path = new URL(request.url).pathname;
+    if (interruptReadback && request.method === "GET" && savedPlanId !== undefined) {
+      if (!interruptedCoordinatorRead && path === `/api/v1/revision-plans/${saved.id}`) {
+        interruptedCoordinatorRead = true;
+        return Response.json({ error: { code: "unavailable" } }, { status: 503 });
+      }
+      if (!interruptedPlanRead && path === `/api/v1/runs/${savedPlanId}`) {
+        interruptedPlanRead = true;
+        throw new TypeError("synthetic connection interruption after the Plan was stored");
+      }
+    }
     if (loseReconcileAck && request.method === "POST" &&
       path === `/api/v1/revision-plans/${saved.id}/reconcile` && response.ok) {
-      const { nextAction } = await response.clone().json();
+      const { nextAction, revisionPlan } = await response.clone().json();
       if (lossAt === "preparing" || nextAction === "review_run") {
         loseReconcileAck = false;
+        savedPlanId = revisionPlan.planRunId;
         throw new TypeError("synthetic lost reconcile ACK after persisted Core progress");
       }
     }
@@ -1007,6 +1022,14 @@ test.each(["preparing", "reviewable"] as const)("apps update reads the exact sav
     if (lossAt === "reviewable") {
       expect(requests.slice(-3).map(request => [request.method, new URL(request.url).pathname])).toEqual([
         ["POST", `${self}/reconcile`], ["GET", self], ["GET", `/api/v1/runs/${returnedPlanId}`],
+      ]);
+    }
+    if (interruptReadback) {
+      expect(interruptedCoordinatorRead && interruptedPlanRead).toBe(true);
+      expect(returnedPlanId).toBe(savedPlanId);
+      expect(requests.slice(-5).map(request => [request.method, new URL(request.url).pathname])).toEqual([
+        ["POST", `${self}/reconcile`], ["GET", self], ["GET", self],
+        ["GET", `/api/v1/runs/${returnedPlanId}`], ["GET", `/api/v1/runs/${returnedPlanId}`],
       ]);
     }
     const posts = requests.filter(request => request.method === "POST");

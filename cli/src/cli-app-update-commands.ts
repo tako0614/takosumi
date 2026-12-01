@@ -266,6 +266,20 @@ export async function runAppUpdate(args: string[], io: CliIo): Promise<number> {
         savedReadStatus = undefined;
         return savedRequest(path);
       };
+      const recoverRead = async (path: string) => {
+        for (let attempt = 1; ; attempt++) {
+          signal.throwIfAborted();
+          savedReadStatus = undefined;
+          try {
+            return await savedRequest(path);
+          } catch (error) {
+            signal.throwIfAborted();
+            const httpStatus = error instanceof DeployControlApiError ? error.status : savedReadStatus;
+            if (attempt === 3 || !interruptedSavedRead(error, httpStatus)) throw error;
+          }
+          await pause(250 * attempt, signal);
+        }
+      };
       let current: unknown;
       if (savedRevisionId !== undefined) {
         current = await read(`/api/v1/revision-plans/${encodeURIComponent(savedRevisionId)}`);
@@ -291,7 +305,9 @@ export async function runAppUpdate(args: string[], io: CliIo): Promise<number> {
         revisionPlanId = rp.id;
         coordinatorReturned = true;
         if (current.nextAction === "review_run" && bounded(rp.planRunId, 256)) {
-          const plan = revisionRun(runFrom(await read(`/api/v1/runs/${encodeURIComponent(rp.planRunId)}`), selectedApp, rp.planRunId), requestedRef);
+          const runPath = `/api/v1/runs/${encodeURIComponent(rp.planRunId)}`;
+          const response = await (reconcileFailure ? recoverRead(runPath) : read(runPath));
+          const plan = revisionRun(runFrom(response, selectedApp, rp.planRunId), requestedRef);
           if (plan.workspaceId !== rp.workspaceId || plan.baseStateGeneration !== rp.revision.base.capsuleStateGeneration ||
             !bounded(rp.sourceSnapshotId, 256) || plan.sourceSnapshotId !== rp.sourceSnapshotId ||
             (rp.revision.base.capsuleStateVersionId !== undefined && plan.applyExpected?.currentStateVersionId !== rp.revision.base.capsuleStateVersionId)) throw new Refusal("revision_plan_evidence_mismatch");
@@ -313,9 +329,9 @@ export async function runAppUpdate(args: string[], io: CliIo): Promise<number> {
           if (error instanceof DeployControlApiError && error.status < 500 &&
             !(error.status === 409 && (error.code === "reconcile_in_progress" || error.code === "reconcile_conflict"))) throw error;
           reconcileFailure = { cause: error };
-          // The request may have prepared the Plan before losing its response.
-          // Read the same coordinator once and let the normal identity checks run.
-          try { current = await request(path); } catch { throw error; }
+          // The request may have saved a Plan. Recover through the same GETs
+          // and normal identity checks, without sending another reconcile.
+          try { current = await recoverRead(path); } catch { throw error; }
         }
       }
       throw new Refusal("reconcile_limit");
