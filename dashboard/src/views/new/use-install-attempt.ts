@@ -880,14 +880,15 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
 
   const refresh = async (
     expected = epoch,
-    readOptions: { signal?: AbortSignal; ownsRead?: () => boolean; retryTransient?: boolean } = {},
+    signal?: AbortSignal,
+    ownsRead = () => true,
+    readOptions?: { readonly retryTransient: boolean },
   ): Promise<GitInstallPlanResponse | undefined> => {
     const current = response();
     if (!current) return undefined;
-    const { signal, ownsRead, retryTransient } = readOptions;
-    const isCurrent = () => !disposed && expected === epoch && (ownsRead?.() ?? true);
+    const isCurrent = () => !disposed && expected === epoch && ownsRead();
     try {
-      const fresh = await getGitInstallPlan(current.installPlan.id, { signal, isCurrent, retryTransient });
+      const fresh = await getGitInstallPlan(current.installPlan.id, { signal, isCurrent, ...readOptions });
       return isCurrent() ? accept(fresh, expected) : undefined;
     } catch {
       return undefined;
@@ -1114,9 +1115,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
         if (controller.signal.aborted || !isCurrent()) return undefined;
         // Whatever happened, show the attempt as the server holds it now.
         const unconfirmed = outcomeUnknown(cause);
-        const fresh = await refresh(expected, {
-          signal: controller.signal,
-          ownsRead: isCurrent,
+        const fresh = await refresh(expected, controller.signal, isCurrent, {
           retryTransient: unconfirmed && kind === "continue",
         });
         if (controller.signal.aborted || !isCurrent()) return undefined;
@@ -1244,7 +1243,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
     if (response()?.userAction.kind !== "provide_inputs") {
       return (await chooseConnection(requirement, connectionId)) ? "selected" : "unavailable";
     }
-    const fresh = await refresh(epoch, { ownsRead: isCurrent });
+    const fresh = await refresh(epoch, undefined, isCurrent);
     if (!isCurrent() || fresh?.userAction.kind !== "provide_inputs") return "unavailable";
     const row = fresh.userAction.connections.find(
       (candidate) =>
