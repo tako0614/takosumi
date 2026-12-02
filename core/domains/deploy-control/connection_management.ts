@@ -20,6 +20,7 @@ import type {
 } from "@takosumi/internal/deploy-control-api";
 import type { PageParams } from "takosumi-contract/pagination";
 import type { ConnectionVault } from "../../adapters/vault/mod.ts";
+import type { RecordActivityInput } from "../activity/mod.ts";
 import type { ProviderConnectionStore } from "../connections/store.ts";
 import type { WorkspaceManagementAuthority } from "../workspaces/management_admission.ts";
 import {
@@ -147,4 +148,30 @@ export class ConnectionManagement {
     }
     return this.#vault;
   }
+}
+
+/** Project a Connection revocation into its Workspace Activity. */
+export function connectionRevokedActivity(
+  workspaceId: string,
+  actorId: string,
+  connection: ProviderConnection,
+): RecordActivityInput {
+  return {
+    workspaceId,
+    actorId,
+    action: "connection.revoked",
+    targetType: "connection",
+    targetId: connection.id,
+    metadata: {
+      provider: connection.provider,
+      ...(connection.credentialRecipe
+        ? {
+            recipeId: connection.credentialRecipe.id,
+            recipeAuthMode: connection.credentialRecipe.authMode,
+          }
+        : {}),
+      ...(connection.kind ? { kind: connection.kind } : {}),
+      scope: connection.scope,
+    },
+  };
 }
