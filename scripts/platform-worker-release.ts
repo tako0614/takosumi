@@ -2057,9 +2057,12 @@ export async function runPlatformWorkerRelease(
         2,
       )}\n`,
     );
-  } else if (options.action === "execute") await execute(options, environment);
-  else if (options.action === "recover") await recover(options, environment);
-  else await restore(options, environment);
+  } else {
+    platformReadbackHeaders(environment);
+    if (options.action === "execute") await execute(options, environment);
+    else if (options.action === "recover") await recover(options, environment);
+    else await restore(options, environment);
+  }
 }
 
 export type PlatformWorkerCodeNativeRead = (
@@ -2333,6 +2336,7 @@ async function readPlatformWorkerCodePublicEndpoints(
       origin: platformTargetForEnvironment(environment).origin,
       issuer: AUTH_STAGING_ISSUER,
       versionId,
+      headers: platformReadbackHeaders(environment),
     })))(version);
   }
 }
@@ -2424,6 +2428,7 @@ async function runPlatformWorkerCodePublication(
     (argv[0] !== "apply" && (argv[0] !== "resume" || transition))) {
     throw new Error("platform_worker_code_action_invalid");
   }
+  platformReadbackHeaders(environment);
   const resume = argv[0] === "resume" ? parseStagingCodeVersionArgs(argv.slice(1), "resume") : undefined;
   const parsed = resume ?? parsePlatformWorkerReleaseArgs(["status", ...argv.slice(1)]);
   if ("action" in parsed && parsed.action !== "status") {
@@ -7860,17 +7865,38 @@ async function waitForExactServingVersion(
   throw new Error("platform_worker_release_predecessor_unchanged");
 }
 
-async function verifyPublicReadback(
+function platformReadbackHeaders(
+  environment: PlatformEnvironment,
+  variables: Readonly<Record<string, string | undefined>> = process.env,
+): Record<string, string> {
+  const headers: Record<string, string> = { "cache-control": "no-cache" };
+  if (environment !== "staging") return headers;
+  const id = variables.TAKOSUMI_STAGING_ACCESS_CLIENT_ID;
+  const secret = variables.TAKOSUMI_STAGING_ACCESS_CLIENT_SECRET;
+  if (id === undefined && secret === undefined) return headers;
+  const headerValue = /^[\x21-\x7e]+$/u;
+  if (!id || !secret || !headerValue.test(id) || !headerValue.test(secret)) {
+    throw new Error("platform_worker_release_staging_access_credentials_invalid");
+  }
+  headers["CF-Access-Client-Id"] = id;
+  headers["CF-Access-Client-Secret"] = secret;
+  return headers;
+}
+
+export async function verifyPublicReadback(
   environment: PlatformEnvironment,
   expectedVersionId: string,
+  fetcher: (url: string, init: RequestInit) => Promise<Response> = fetch,
+  variables: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<void> {
   const target = platformTargetForEnvironment(environment);
+  const headers = platformReadbackHeaders(environment, variables);
   for (const path of ["/", "/.well-known/takosumi"] as const) {
     let matched = false;
     for (let attempt = 1; attempt <= 8; attempt += 1) {
       try {
-        const response = await fetch(`${target.origin}${path}`, {
-          headers: { "cache-control": "no-cache" },
+        const response = await fetcher(`${target.origin}${path}`, {
+          headers,
           redirect: "manual",
         });
         if (

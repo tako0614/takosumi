@@ -33,6 +33,7 @@ import {
   runPlatformStartupRead,
   selectRecoveredVersion,
   secretNames,
+  verifyPublicReadback,
   type PlatformReleaseCommand,
   waitForPlatformContainerReadback,
   withPlatformForwardContainerPreflight,
@@ -55,6 +56,46 @@ const STATUS_VERSION_ID = "11111111-1111-4111-8111-111111111111";
 const STATUS_CONTAINER_ID = "22222222-2222-4222-8222-222222222222";
 const STATUS_CONTAINER_IMAGE =
   `registry.cloudflare.com/${"a".repeat(32)}/takosumi-runner@sha256:${"c".repeat(64)}`;
+
+test("Cloudflare Access credentials accompany only fixed staging readbacks", async () => {
+  const variables = {
+    TAKOSUMI_STAGING_ACCESS_CLIENT_ID: "fixture-client",
+    TAKOSUMI_STAGING_ACCESS_CLIENT_SECRET: "fixture-secret",
+  };
+  for (const environment of ["staging", "production"] as const) {
+    const origin = platformTargetForEnvironment(environment).origin;
+    const seen: string[] = [];
+    await verifyPublicReadback(environment, STATUS_VERSION_ID, async (url, init) => {
+      seen.push(url);
+      expect(new URL(url).origin).toBe(origin);
+      expect(init.redirect).toBe("manual");
+      const headers = new Headers(init.headers);
+      expect(headers.get("CF-Access-Client-Id")).toBe(
+        environment === "staging" ? "fixture-client" : null,
+      );
+      expect(headers.get("CF-Access-Client-Secret")).toBe(
+        environment === "staging" ? "fixture-secret" : null,
+      );
+      return Response.json({
+        endpoints: { extensions: {
+          "openai.models.v1": `${origin}/api/v1/ai`,
+          "openai.chat-completions.v1": `${origin}/api/v1/ai`,
+        } },
+      }, { headers: { "x-takosumi-version-id": STATUS_VERSION_ID } });
+    }, variables);
+    expect(seen).toEqual([`${origin}/`, `${origin}/.well-known/takosumi`]);
+  }
+});
+
+test("an incomplete staging Access credential is refused before any request", async () => {
+  const requests: string[] = [];
+  await expect(verifyPublicReadback("staging", STATUS_VERSION_ID, async (url) => {
+    requests.push(url);
+    return new Response();
+  }, { TAKOSUMI_STAGING_ACCESS_CLIENT_ID: "fixture-client" }))
+    .rejects.toThrow("platform_worker_release_staging_access_credentials_invalid");
+  expect(requests).toEqual([]);
+});
 
 function statusConfigSource(image = STATUS_CONTAINER_IMAGE): string {
   const broker = {
