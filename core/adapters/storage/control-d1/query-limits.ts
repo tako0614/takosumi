@@ -1,3 +1,6 @@
+/** A bound text value must fit D1's string and row byte limit. */
+export const D1_MAX_BOUND_TEXT_BYTES = 2_000_000;
+
 /**
  * D1 accepts at most 100 bound parameters per statement. Keep ten parameters
  * available for fixed predicates so data-sized `IN (...)` clauses remain safe
