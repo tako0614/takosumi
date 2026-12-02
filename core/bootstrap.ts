@@ -189,6 +189,7 @@ import {
   type OpenTofuControlStore,
   type WorkspaceManagementAuthority,
 } from "./domains/deploy-control/store.ts";
+import { connectionRevokedActivity } from "./domains/deploy-control/connection_management.ts";
 import { SqlOpenTofuControlStore } from "./domains/deploy-control/store_sql.ts";
 import type { ControlIdentityAuthorityReader, ControlIdentityReconciliationPort } from "../contract/identity-reconciliation.ts";
 import { IdentityReconciliationService } from "./domains/identity-reconciliation/mod.ts";
@@ -2079,32 +2080,18 @@ export async function createTakosumiService(
         actorAccountId,
       );
       if (connection.workspaceId) {
-        await activityService.record({
-          workspaceId: connection.workspaceId,
-          actorId: "dashboard-session",
-          action: "connection.revoked",
-          targetType: "connection",
-          targetId: connection.id,
-          metadata: {
-            provider: connection.provider,
-            ...(connection.credentialRecipe
-              ? {
-                  recipeId: connection.credentialRecipe.id,
-                  recipeAuthMode: connection.credentialRecipe.authMode,
-                }
+        await activityService.record(
+          connectionRevokedActivity(connection.workspaceId, "dashboard-session", connection),
+          {
+            // For the notification path only (never stored): the record is
+            // deleted before the event is read, and the owner is told only when
+            // someone else revoked it (TASK-0119 own notifications).
+            ...(connection.ownerAccountId
+              ? { ownerAccountId: connection.ownerAccountId }
               : {}),
-            ...(connection.kind ? { kind: connection.kind } : {}),
-            scope: connection.scope,
+            ...(actorAccountId ? { actorAccountId } : {}),
           },
-        }, {
-          // For the notification path only (never stored): the record is
-          // deleted before the event is read, and the owner is told only when
-          // someone else revoked it (TASK-0119 own notifications).
-          ...(connection.ownerAccountId
-            ? { ownerAccountId: connection.ownerAccountId }
-            : {}),
-          ...(actorAccountId ? { actorAccountId } : {}),
-        });
+        );
       }
     },
     // Provider helpers are installed at composition time and exposed by opaque
