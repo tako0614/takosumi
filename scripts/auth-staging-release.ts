@@ -1067,7 +1067,11 @@ async function verifyPublicAuthStaging(
 ): Promise<void> {
   for (const path of ["/healthz", "/readyz", "/.well-known/openid-configuration", "/oauth/jwks"]) {
     const response = await fetcher(`${AUTH_STAGING_ISSUER}${path}`, { redirect: "error", signal: AbortSignal.timeout(10_000), headers });
-    if (!response.ok || response.headers.get("x-takosumi-worker-version") !== version || response.headers.has("set-cookie")) {
+    const cookies = response.headers.getSetCookie();
+    // Older Access configurations can issue their own cookie with a service token.
+    // The probes use the token on every request and never send a cookie back.
+    const accessCookieOnly = headers.has("CF-Access-Client-Id") && cookies.length === 1 && cookies[0]!.startsWith("CF_Authorization=");
+    if (!response.ok || response.headers.get("x-takosumi-worker-version") !== version || (cookies.length > 0 && !accessCookieOnly)) {
       await response.body?.cancel().catch(() => {});
       throw new Error("auth_staging_public_readback_failed");
     }

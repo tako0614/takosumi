@@ -122,7 +122,9 @@ through `TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_ID` and
 `TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_SECRET` in the operator environment.
 The release tool uses the pair for the four read-only requests to the fixed
 issuer origin `https://auth-staging.takos.jp`. The probes require the expected
-Worker Version, schema, discovery and JWKS, and reject redirects and cookies.
+Worker Version, schema, discovery and JWKS, and reject redirects. With the
+service token, the probes can discard a single `CF_Authorization` cookie from
+Access without using it. They reject all other cookies.
 
 The target is the closed `takosumi.auth-staging-target@v1` JSON shape defined
 in `scripts/auth-staging-release.ts`. It pins the merged source, account/zone,
@@ -451,7 +453,7 @@ default service-environment label `production` in its metadata is distinct from
 the selected `takosumi-auth-staging` Worker and staging origin.
 
 Public checks use `/healthz`, `/readyz`, OIDC discovery and public JWKS. They
-require the serving Version header, no cookie on those read-only paths, exact
+require the serving Version header, no application cookie on those paths, exact
 issuer/endpoints, the selected public keys and exact schema readiness. The
 sign-in portal and authenticated product login/refresh/logout/merge E2E are
 separate requirements. Merge activation additionally needs real owner ACK and

@@ -171,7 +171,11 @@ test("issuer Access credentials accompany only its four release readbacks", asyn
     }],
     ["/oauth/jwks", { keys: [publicJwk] }],
   ]);
-  for (const variables of [{}, fixtureAccess]) {
+  for (const { variables, accessCookie } of [
+    { variables: {}, accessCookie: false },
+    { variables: fixtureAccess, accessCookie: false },
+    { variables: fixtureAccess, accessCookie: true },
+  ]) {
     const calls: string[] = [];
     const readback = createAuthStagingPublicReadback(target.jwksSha256, async (url, init) => {
       const { origin, pathname, search } = new URL(url);
@@ -184,7 +188,9 @@ test("issuer Access credentials accompany only its four release readbacks", asyn
       expect(headers.get("CF-Access-Client-Secret")).toBe(variables === fixtureAccess ? fixtureAccess.TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_SECRET : null);
       expect(headers.has("cookie")).toBe(false);
       calls.push(pathname);
-      return Response.json(replies.get(pathname), { headers: { "x-takosumi-worker-version": uploadedVersion } });
+      const replyHeaders = new Headers({ "x-takosumi-worker-version": uploadedVersion });
+      if (accessCookie) replyHeaders.set("set-cookie", "CF_Authorization=fixture; Secure; HttpOnly");
+      return Response.json(replies.get(pathname), { headers: replyHeaders });
     }, variables);
     await readback(uploadedVersion, plan);
     expect(calls).toEqual([...replies.keys()]);
@@ -203,20 +209,28 @@ test("issuer readback rejects incomplete Access credentials without sending a pr
   }
 });
 
-test("Access authentication does not accept a redirect, another version or a session cookie", async () => {
+test("issuer readback rejects redirects, other versions and cookies outside its Access response", async () => {
   const target = fixtureTarget();
   const plan = createAuthStagingPlan(target, config, bytes);
-  for (const response of [
-    new Response(null, { status: 302, headers: { location: "https://access.example.test/login" } }),
-    new Response("<h1>Access denied</h1>", { status: 403 }),
-    Response.json({}, { headers: { "x-takosumi-worker-version": previousVersion } }),
-    Response.json({}, { headers: { "x-takosumi-worker-version": uploadedVersion, "set-cookie": "fixture=value" } }),
+  const cookieResponse = (...cookies: string[]) => {
+    const headers = new Headers({ "x-takosumi-worker-version": uploadedVersion });
+    for (const cookie of cookies) headers.append("set-cookie", cookie);
+    return Response.json({ ok: true }, { headers });
+  };
+  for (const { response, variables } of [
+    { response: new Response(null, { status: 302, headers: { location: "https://access.example.test/login" } }), variables: fixtureAccess },
+    { response: new Response("<h1>Access denied</h1>", { status: 403 }), variables: fixtureAccess },
+    { response: Response.json({}, { headers: { "x-takosumi-worker-version": previousVersion } }), variables: fixtureAccess },
+    { response: cookieResponse("fixture=value"), variables: fixtureAccess },
+    { response: cookieResponse("CF_Authorization_extra=fixture"), variables: fixtureAccess },
+    { response: cookieResponse("CF_Authorization=fixture", "fixture=value"), variables: fixtureAccess },
+    { response: cookieResponse("CF_Authorization=fixture"), variables: {} },
   ]) {
     const readback = createAuthStagingPublicReadback(target.jwksSha256, async (url, init) => {
       expect(url).toBe(`${AUTH_STAGING_ISSUER}/healthz`);
       expect(init.redirect).toBe("error");
       return response;
-    }, fixtureAccess);
+    }, variables);
     await expect(readback(uploadedVersion, plan)).rejects.toThrow("auth_staging_public_readback_failed");
   }
 });
