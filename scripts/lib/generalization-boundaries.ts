@@ -39,6 +39,8 @@ const GENERALIZATION_SCANNER_PATHS = new Set([
   "scripts/lib/generalization-boundaries.ts",
 ]);
 
+const CONTROL_D1_STORE_PATH = "core/adapters/storage/control-d1/store.ts";
+
 const STACK_FLOW_PREFIXES = [
   "accounts/service/src/control/",
   "cli/",
@@ -56,6 +58,9 @@ const STACK_FLOW_PREFIXES = [
   "deploy/",
   "runner/",
   "worker/",
+  CONTROL_D1_STORE_PATH,
+  "core/adapters/storage/control-d1/source-ownership-migration.ts",
+  "core/adapters/storage/control-d1/portable-host-idempotency-schema.ts",
 ] as const;
 
 const RULES: readonly BoundaryRule[] = [
@@ -466,7 +471,7 @@ const RULES: readonly BoundaryRule[] = [
       path === "core/domains/backups/mod.ts" ||
       path === "core/domains/deploy-control/store.ts" ||
       path === "core/domains/deploy-control/store_sql.ts" ||
-      path === "worker/src/d1_opentofu_store.ts",
+      path === CONTROL_D1_STORE_PATH,
     patterns: [
       /\b(?:installationDependencies|providerEnvBindingSets|runsInputs|producerInstallationId|consumerInstallationId|fromSpaceId|toSpaceId|installationJson|installationName)\b/,
       /\b(?:schema|pgSchema|d1Schema)\.(?:spaces|installations)\b/,
@@ -1083,7 +1088,7 @@ function isAllowedHistoryLocation(
   // This file embeds immutable historical SQL after the live store. Use the
   // catalog marker rather than a line number so ordinary edits cannot widen or
   // narrow the exception accidentally.
-  if (path === "worker/src/d1_opentofu_store.ts") {
+  if (path === CONTROL_D1_STORE_PATH) {
     const migrationCatalog = content.indexOf(
       "const D1_OPEN_TOFU_SCHEMA_MIGRATIONS",
     );

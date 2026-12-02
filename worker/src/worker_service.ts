@@ -39,7 +39,7 @@ import { createBackupStoredOwnerContext } from "./stored-service-owner-context.t
 import {
   createCloudflareD1OpenTofuControlStore,
   initializeD1OpenTofuLedgerSchemaBinding,
-} from "./d1_opentofu_store.ts";
+} from "../../core/adapters/storage/control-d1/store.ts";
 import { D1PrivateRunFileRepository } from "./d1_private_run_file_repository.ts";
 import { R2PrivateRunFileBlobStore } from "./private_run_file_r2_blob_store.ts";
 import {

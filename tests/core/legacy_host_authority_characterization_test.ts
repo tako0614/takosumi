@@ -63,8 +63,8 @@ const SOURCE_BASENAMES = new Set(["Dockerfile", "Containerfile"]);
 const EXPECTED_LEGACY_CUSTODY_PATHS = new Set([
   "core/adapters/storage/migrations.ts",
   "scripts/check-generalization-boundaries.ts",
-  "worker/src/d1_opentofu_store.ts",
-  "worker/src/d1_portable_host_idempotency_schema.ts",
+  "core/adapters/storage/control-d1/store.ts",
+  "core/adapters/storage/control-d1/portable-host-idempotency-schema.ts",
 ]);
 
 type LegacyTokenHit = Readonly<{
@@ -83,11 +83,11 @@ const LEGACY_CUSTODY_RANGES = [
     end: "] as const;",
   },
   {
-    path: "worker/src/d1_opentofu_store.ts",
+    path: "core/adapters/storage/control-d1/store.ts",
     start: "const D1_SERVICE_FORM_REGISTRY_STATEMENTS = [",
   },
   {
-    path: "worker/src/d1_portable_host_idempotency_schema.ts",
+    path: "core/adapters/storage/control-d1/portable-host-idempotency-schema.ts",
     start: "export const D1_PORTABLE_HOST_IDEMPOTENCY_SCHEMA_STATEMENTS = [",
     end: "] as const;",
   },
@@ -230,7 +230,7 @@ test("lexical Host table-token custody stays outside runtime code", () => {
     }
   }
 
-  const d1Store = source("worker/src/d1_opentofu_store.ts");
+  const d1Store = source("core/adapters/storage/control-d1/store.ts");
   const runtimeStart = d1Store.indexOf(
     "export class CloudflareD1OpenTofuControlStore",
   );
@@ -273,7 +273,7 @@ test("lexical Host table-token custody stays outside runtime code", () => {
 });
 
 test("D1 and PostgreSQL retirement inventories preserve mixed-state guards", () => {
-  const d1Store = source("worker/src/d1_opentofu_store.ts");
+  const d1Store = source("core/adapters/storage/control-d1/store.ts");
   const d1TableExport = d1Store.match(
     /export const D1_RETIRED_HOST_TABLES = \[([\s\S]*?)\] as const;/u,
   );
@@ -342,11 +342,11 @@ test("D1 and PostgreSQL retirement inventories preserve mixed-state guards", () 
     /version: 66,\s*name: "d1_retired_host_schema_drop_empty"/u,
   );
   assert.equal(
-    existsSync(join(REPO_ROOT, "worker/src/d1_portable_host_idempotency_schema.ts")),
+    existsSync(join(REPO_ROOT, "core/adapters/storage/control-d1/portable-host-idempotency-schema.ts")),
     true,
   );
   const idempotencySchema = source(
-    "worker/src/d1_portable_host_idempotency_schema.ts",
+    "core/adapters/storage/control-d1/portable-host-idempotency-schema.ts",
   );
   assert.match(
     idempotencySchema,

@@ -8,7 +8,7 @@ import type { OpenTofuControlStore } from "../../core/domains/deploy-control/sto
 import type { D1Database, R2Bucket } from "./bindings.ts";
 import type { ArtifactStorageUsagePort } from "./artifact-storage-usage.ts";
 import type { StoredServiceComposition } from "./stored-service-usage.ts";
-import { createCloudflareD1OpenTofuControlStore, initializeD1OpenTofuLedgerSchemaBinding } from "./d1_opentofu_store.ts";
+import { createCloudflareD1OpenTofuControlStore, initializeD1OpenTofuLedgerSchemaBinding } from "../../core/adapters/storage/control-d1/store.ts";
 import { RECOVERY_STATE_MAX_BYTES, R2RecoveryStateArtifactStore } from "./state_recovery_artifact_store.ts";
 import { StateArtifactCrypto } from "./state_crypto.ts";
 
