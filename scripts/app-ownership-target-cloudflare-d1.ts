@@ -45,7 +45,7 @@ import type { OwnershipBackfillContext } from "../core/domains/app-ownership/bac
 import type { OpenTofuControlStore } from "../core/domains/deploy-control/store.ts";
 import { CloudflareD1RestTransport } from "../deploy/cloudflare/d1-rest-transport.ts";
 import type { D1Database, D1PreparedStatement, D1Result } from "../worker/src/bindings.ts";
-import { CloudflareD1OpenTofuControlStore } from "../worker/src/d1_opentofu_store.ts";
+import { CloudflareD1OpenTofuControlStore } from "../core/adapters/storage/control-d1/store.ts";
 
 export class OwnershipTargetRefusal extends Error {
   constructor(readonly code: string) {
