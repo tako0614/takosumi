@@ -4890,6 +4890,85 @@ test("discard retry cleans up a Source after the terminal plan write succeeded",
   expect(fixture.deletedSources).toEqual([sourceIdForPlanId(planId)]);
 });
 
+for (const conflict of ["capsule changed after reservation", "final CAS lost"] as const) {
+  test(`discard preserves the reservation when the ${conflict}`, async () => {
+    const fixture = attemptFixture();
+    const planId = await startAttempt(fixture);
+    const paused = await reconcileUntilIdle(fixture, planId);
+    const answerResponse = await answer(fixture, planId, {
+      expectedGeneration: paused.installPlan.generation,
+      continue: true,
+      variables: { region: "eu" },
+    });
+    expect(answerResponse.status).toBe(200);
+    const planning = (await fixture.planStore.get(planId))!;
+    expect(planning.phase).toBe("planning");
+    const capsule = fixture.capsules[0]!;
+    const transition = fixture.planStore.transitionUnleased.bind(fixture.planStore);
+    const writes: {
+      from: string;
+      to: string;
+      generation: number;
+      capsuleStatus: Capsule["status"];
+    }[] = [];
+    let refuseFinal = conflict === "final CAS lost";
+    fixture.planStore.transitionUnleased = async (input) => {
+      writes.push({
+        from: input.expectedPhase,
+        to: input.plan.phase,
+        generation: input.expectedGeneration,
+        capsuleStatus: fixture.capsules[0]!.status,
+      });
+      expect(input.lease).toBeUndefined();
+      expect(input.expectedWorkspaceManagementAuthority).toBeUndefined();
+      expect(fixture.deletedSources).toEqual([]);
+      for (const key of ["initialVariables", "transientVariableNames", "awaitingInput", "expiresAt"]) {
+        expect(input.plan).not.toHaveProperty(key);
+      }
+      if (input.plan.phase === "discarded" && refuseFinal) {
+        refuseFinal = false;
+        return { status: "conflict", plan: (await fixture.planStore.get(planId))! };
+      }
+      const result = await transition(input);
+      if (input.plan.phase === "failed" && conflict === "capsule changed after reservation") {
+        fixture.capsules[0] = { ...capsule, installingPrincipalId: "tsub_other" };
+      }
+      return result;
+    };
+
+    const refused = await discard(fixture, planId, planning.generation);
+    expect(refused.status).toBe(409);
+    const reserved = (await fixture.planStore.get(planId))!;
+    expect(reserved).toMatchObject({
+      phase: "failed",
+      generation: planning.generation + 1,
+      diagnostic: { code: "install_attempt_discard_incomplete" },
+    });
+    expect(writes[0]).toEqual({
+      from: "planning", to: "failed", generation: planning.generation, capsuleStatus: "pending",
+    });
+    expect(fixture.deletedSources).toEqual([]);
+    expect(fixture.sources.map((source) => source.id)).toEqual([sourceIdForPlanId(planId)]);
+
+    if (conflict === "capsule changed after reservation") {
+      expect((await refused.json()).error.code).toBe("capsule_identity_conflict");
+      expect(writes).toHaveLength(1);
+      expect(fixture.abandonedCapsules).toEqual([]);
+    } else {
+      expect((await refused.json()).error.code).toBe("install_plan_generation_conflict");
+      const finalWrite = {
+        from: "failed", to: "discarded", generation: reserved.generation, capsuleStatus: "destroyed",
+      };
+      expect(writes.slice(1)).toEqual([finalWrite]);
+      expect(fixture.abandonedCapsules).toEqual([capsule.id]);
+      const retried = await discard(fixture, planId, reserved.generation);
+      expect(retried.status).toBe(200);
+      expect(writes.slice(1)).toEqual([finalWrite, finalWrite]);
+      expect(fixture.deletedSources).toEqual([sourceIdForPlanId(planId)]);
+    }
+  });
+}
+
 function installFixture(
   options: {
     readonly interfaceCandidates?: readonly Interface[];

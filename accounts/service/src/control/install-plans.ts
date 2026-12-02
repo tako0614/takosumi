@@ -58,6 +58,15 @@ import {
   type StoredGitInstallPlan,
 } from "../../../../core/domains/install-plans/store.ts";
 import {
+  capsuleHasAppliedState,
+  discardGitInstallPlan,
+  getCapsuleIfPresent,
+  nonAttemptPlanIsDiscardable,
+  retireDiscardedPlanSource,
+  type GitInstallPlanDiscardFailure,
+} from "../../../../core/domains/install-plans/discard.ts";
+import { boundedDiagnostic } from "../../../../core/domains/install-plans/diagnostics.ts";
+import {
   attemptCanExpire,
   attemptInputFacts,
   attemptIsExpired,
@@ -122,10 +131,6 @@ import { mayApproveInterfaceProvider, requireResourceAccess } from "./app-author
 import { newInstallName, repositorySourceName } from "./install-names.ts";
 
 const MAX_IDEMPOTENCY_KEY_BYTES = 256;
-const MAX_DIAGNOSTIC_CODE = 64;
-const MAX_DIAGNOSTIC_MESSAGE = 256;
-const MAX_DIAGNOSTIC_REASON = 128;
-const DIAGNOSTIC_TOKEN = /^[A-Za-z][A-Za-z0-9._:-]*$/u;
 const CONNECTION_REFERENCE_PATTERN = /^conn_[0-9A-Za-z]{8,64}$/u;
 const PROVIDER_SOURCE_PATTERN =
   /^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?\/[a-z0-9_-]+\/[a-z0-9_-]+$/u;
@@ -656,26 +661,6 @@ async function attemptCapsuleState(
   return capsuleHasAppliedState(capsule) ? "applied" : "unapplied";
 }
 
-function capsuleHasAppliedState(capsule: Capsule): boolean {
-  return Boolean(
-    capsule.currentStateVersionId || capsule.currentStateGeneration > 0,
-  );
-}
-
-async function getCapsuleIfPresent(
-  operations: ControlPlaneOperations,
-  capsuleId: string,
-): Promise<Capsule | undefined> {
-  try {
-    return await operations.capsules.getCapsule(capsuleId);
-  } catch (error) {
-    if (error instanceof OpenTofuControllerError && error.code === "not_found") {
-      return undefined;
-    }
-    throw error;
-  }
-}
-
 /**
  * Read-only: why an attempt can no longer advance. Expiry applies only before
  * the Capsule exists; a replaced management epoch matters only while the
@@ -722,306 +707,57 @@ async function originalAdmissionIsCurrent(
   }
 }
 
-type DiscardResult =
-  | { readonly ok: true; readonly plan: StoredGitInstallPlan }
-  | {
-      readonly ok: false;
-      readonly status: number;
-      readonly code: string;
-      readonly message: string;
-      readonly reason?: string;
-    };
-
-const INITIAL_PHASES_WITHOUT_CAPSULE: ReadonlySet<string> = new Set([
-  "syncing_source",
-  "compiling_install",
-  "analyzing_compatibility",
-]);
-
-/**
- * Phases in which a lease holder (a reconcile, or a confirming request) may
- * be creating or planning on this attempt's Capsule.
- */
-const LEASABLE_CAPSULE_PHASES: ReadonlySet<string> = new Set([
-  "creating_capsule",
-  "planning",
-  "awaiting_input",
-]);
-
-/** The deterministic or recorded Capsule this attempt may have created. */
-function attemptCapsuleCandidate(plan: StoredGitInstallPlan): string | undefined {
-  if (plan.capsuleId) return plan.capsuleId;
-  if (INITIAL_PHASES_WITHOUT_CAPSULE.has(plan.phase)) return undefined;
-  if (plan.phase === "awaiting_input" && plan.creationAttempted !== true) {
-    return undefined;
-  }
-  return deterministicInitialCapsuleId(plan.id);
-}
-
-type AbandonCheck =
-  | { readonly ok: true; readonly capsule?: Capsule; readonly authority?: WorkspaceManagementAuthority }
-  | Extract<DiscardResult, { ok: false }>;
-
-/** Read-only: whether the Capsule can be abandoned, without abandoning it. */
-async function checkAbandonableCapsule(
-  ctx: ControlDispatchContext,
-  plan: StoredGitInstallPlan,
-  capsuleId: string | undefined,
-): Promise<AbandonCheck> {
-  try {
-    const capsule = capsuleId
-      ? await getCapsuleIfPresent(ctx.operations, capsuleId)
-      : undefined;
-    if (!capsule) return { ok: true };
-    if (
-      capsule.workspaceId !== plan.workspaceId ||
-      capsule.installingPrincipalId !== plan.createdBy ||
-      (plan.sourceId !== undefined && capsule.sourceId !== plan.sourceId)
-    ) {
-      return {
-        ok: false,
-        status: 409,
-        code: "capsule_identity_conflict",
-        message: "The Capsule does not belong to this install attempt.",
-      };
-    }
-    if (capsule.status === "destroyed") return { ok: true, capsule };
-    if (capsuleHasAppliedState(capsule)) {
-      return {
-        ok: false,
-        status: 409,
-        code: "install_attempt_applied",
-        message:
-          "This app was already installed; uninstall it from its app page instead.",
-      };
-    }
-    return {
-      ok: true,
-      capsule,
-      authority: await ctx.operations.workspaces.captureManagementAuthority(
-        plan.workspaceId,
-      ),
-    };
-  } catch (error) {
-    const refusal = abandonRefusal(error);
-    if (refusal) return refusal;
-    throw error;
-  }
-}
-
-function abandonRefusal(
-  error: unknown,
-): Extract<DiscardResult, { ok: false }> | undefined {
-  if (
-    !(error instanceof OpenTofuControllerError) &&
-    !(error instanceof WorkspaceManagementAdmissionConflictError)
-  ) {
-    return undefined;
-  }
-  const reason = error instanceof OpenTofuControllerError
-    ? structuredErrorReason(error)
-    : "workspace_management_admission_conflict";
-  return {
-    ok: false,
+const DISCARD_REFUSAL_RESPONSES = {
+  capsule_identity_conflict: {
+    status: 409,
+    code: "capsule_identity_conflict",
+    message: "The Capsule does not belong to this install attempt.",
+  },
+  install_attempt_applied: {
+    status: 409,
+    code: "install_attempt_applied",
+    message: "This app was already installed; uninstall it from its app page instead.",
+  },
+  abandon_refused: {
     status: 409,
     code: "install_attempt_discard_refused",
-    message:
-      "Takosumi could not abandon the app this attempt created; it may be installing now.",
-    ...(reason && DIAGNOSTIC_TOKEN.test(reason) &&
-        reason.length <= MAX_DIAGNOSTIC_REASON
-      ? { reason }
-      : {}),
-  };
-}
-
-function casRefusal(
-  status: "busy" | "conflict" | "not_found",
-): Extract<DiscardResult, { ok: false }> {
-  if (status === "not_found") {
-    return { ok: false, status: 404, code: "not_found", message: "Install plan not found." };
-  }
-  return status === "busy"
-    ? {
-        ok: false,
-        status: 409,
-        code: "reconcile_in_progress",
-        message: "Another reconciler currently owns this install plan; retry the discard.",
-      }
-    : {
-        ok: false,
-        status: 409,
-        code: "install_plan_generation_conflict",
-        message: "The install plan changed; read it and retry explicitly.",
-      };
-}
-
-/**
- * Discards one install attempt (or an install plan that has not recorded its
- * Capsule) on behalf of its creator. Nothing is ever abandoned under a lease
- * holder:
- *
- * 1. Read-only checks first; a refusal there writes nothing.
- * 2. Where a lease holder could be creating or planning on the Capsule, a
- *    lease-free CAS reserves the row by moving it to the terminal,
- *    non-claimable `failed` phase (`install_attempt_discard_incomplete`). A
- *    held lease or a newer generation refuses the reservation, and no later
- *    claim can start. If the discard then stops, the creator discards again.
- * 3. The never-applied Capsule is abandoned (which retires its binding slot
- *    and leaves its per-install InstallConfig as unreferenced history).
- * 4. One lease-free CAS records the terminal `discarded` phase and scrubs
- *    retained private inputs.
- *
- * Source retirement follows the committed terminal transition. A failed
- * cleanup is retried by a repeated discard or the scheduled sweeper.
- */
-async function discardAttemptRecord(
-  ctx: ControlDispatchContext,
-  observed: StoredGitInstallPlan,
-  diagnostic: GitInstallPlanDiagnostic,
-): Promise<DiscardResult> {
-  if (observed.phase === "discarded") {
-    await retireDiscardedPlanSource(ctx, observed);
-    return { ok: true, plan: observed };
-  }
-  const store = ctx.operations.gitInstallPlans;
-  const capsuleId = attemptCapsuleCandidate(observed);
-  let check = await checkAbandonableCapsule(ctx, observed, capsuleId);
-  if (!check.ok) return check;
-  let current = observed;
-  if (capsuleId && LEASABLE_CAPSULE_PHASES.has(observed.phase)) {
-    const reservedAt = new Date().toISOString();
-    const {
-      initialVariables: _initialVariables,
-      transientVariableNames: _transientVariableNames,
-      awaitingInput: _awaitingInput,
-      expiresAt: _expiresAt,
-      ...retained
-    } = observed;
-    const reserved = await store.transitionUnleased({
-      id: observed.id,
-      expectedGeneration: observed.generation,
-      expectedPhase: observed.phase,
-      plan: {
-        ...retained,
-        phase: "failed",
-        generation: observed.generation + 1,
-        diagnostic: boundedDiagnostic({
-          code: "install_attempt_discard_incomplete",
-          message: observed.mode === "attempt"
-            ? "Discarding this install attempt did not finish; discard it again."
-            : "Discarding this install plan did not finish; discard it again.",
-        }),
-        updatedAt: reservedAt,
-        completedAt: reservedAt,
-      },
-      at: reservedAt,
-    });
-    if (reserved.status !== "updated") return casRefusal(reserved.status);
-    current = reserved.plan;
-    // A crashed lease holder may have committed the Capsule after the first
-    // read; the reserved row is stable now, so read it again.
-    check = await checkAbandonableCapsule(ctx, current, capsuleId);
-    if (!check.ok) return check;
-  }
-  if (check.capsule) {
-    try {
-      await ctx.operations.capsules.abandonUnappliedCapsule(
-        check.capsule.id,
-        current.mode === "attempt"
-          ? "install attempt discarded before first successful apply"
-          : "install plan discarded before first successful apply",
-        check.authority,
-      );
-    } catch (error) {
-      const refusal = abandonRefusal(error);
-      if (refusal) return refusal;
-      throw error;
-    }
-  }
-  const completedAt = new Date().toISOString();
-  const {
-    initialVariables: _initialVariables,
-    transientVariableNames: _transientVariableNames,
-    awaitingInput: _awaitingInput,
-    expiresAt: _expiresAt,
-    ...retained
-  } = current;
-  const result = await store.transitionUnleased({
-    id: current.id,
-    expectedGeneration: current.generation,
-    expectedPhase: current.phase,
-    plan: {
-      ...retained,
-      phase: "discarded",
-      generation: current.generation + 1,
-      diagnostic: boundedDiagnostic(diagnostic),
-      updatedAt: completedAt,
-      completedAt,
-    },
-    at: completedAt,
-  });
-  if (result.status !== "updated") return casRefusal(result.status);
-  await retireDiscardedPlanSource(ctx, result.plan);
-  return { ok: true, plan: result.plan };
-}
-
-/**
- * Retirement is best effort after terminal commit. The deterministic Source
- * id covers a crash between Source creation and plan progress persistence.
- * A recorded legacy or reviewed-preflight Source has another id and is left
- * to the scheduled Source retirement once nothing references it.
- */
-async function retireDiscardedPlanSource(
-  ctx: ControlDispatchContext,
-  plan: StoredGitInstallPlan,
-): Promise<void> {
-  if ((plan.operation ?? "install") !== "install") return;
-  try {
-    await ctx.operations.retireOwnedSource(
-      deterministicInstallSourceId(plan.id),
-      plan.mode === "attempt" ? "install attempt discarded" : "install plan discarded",
-    );
-  } catch (error) {
-    console.warn("install_attempt.source_retirement_failed", {
-      installPlanId: plan.id,
-      errorName: error instanceof Error ? error.name : "unknown",
-    });
-  }
-}
+    message: "Takosumi could not abandon the app this attempt created; it may be installing now.",
+  },
+  not_found: {
+    status: 404,
+    code: "not_found",
+    message: "Install plan not found.",
+  },
+  busy: {
+    status: 409,
+    code: "reconcile_in_progress",
+    message: "Another reconciler currently owns this install plan; retry the discard.",
+  },
+  conflict: {
+    status: 409,
+    code: "install_plan_generation_conflict",
+    message: "The install plan changed; read it and retry explicitly.",
+  },
+} satisfies Record<GitInstallPlanDiscardFailure["kind"], {
+  readonly status: number;
+  readonly code: string;
+  readonly message: string;
+}>;
 
 function discardRefusal(
   ctx: ControlDispatchContext,
-  result: Extract<DiscardResult, { ok: false }>,
+  result: GitInstallPlanDiscardFailure,
 ): Response {
+  const { code, message, status } = DISCARD_REFUSAL_RESPONSES[result.kind];
+  const reason = result.kind === "abandon_refused" ? result.reason : undefined;
   return errorJson(
-    result.code,
-    result.message,
-    result.status,
+    code,
+    message,
+    status,
     ctx.request,
     {},
-    result.reason ? { reason: result.reason } : undefined,
+    reason ? { reason } : undefined,
   );
-}
-
-/**
- * Phases in which an install plan that is not an attempt can still be
- * discarded: before it recorded a Capsule, or `failed` there (including an
- * interrupted discard). Such a plan has no other exit: it never expires, and
- * a drain settles only never-claimed plans.
- */
-const NON_ATTEMPT_DISCARDABLE_PHASES: ReadonlySet<string> = new Set([
-  "syncing_source",
-  "compiling_install",
-  "analyzing_compatibility",
-  "creating_capsule",
-  "failed",
-  "discarded",
-]);
-
-function nonAttemptPlanIsDiscardable(plan: StoredGitInstallPlan): boolean {
-  return (plan.operation ?? "install") === "install" &&
-    plan.capsuleId === undefined &&
-    NON_ATTEMPT_DISCARDABLE_PHASES.has(plan.phase);
 }
 
 /**
@@ -1060,13 +796,13 @@ async function discardInstallAttempt(
     );
   }
   if (stored.phase === "discarded") {
-    await retireDiscardedPlanSource(ctx, stored);
+    await retireDiscardedPlanSource(ctx.operations, stored);
     return await installPlanJson(ctx, stored);
   }
   if (stored.generation !== expectedGeneration) {
     return generationConflict(ctx);
   }
-  const result = await discardAttemptRecord(ctx, stored, stored.mode === "attempt"
+  const result = await discardGitInstallPlan(ctx.operations, stored, stored.mode === "attempt"
     ? {
         code: "install_attempt_discarded",
         message: "The install attempt was discarded.",
@@ -1127,7 +863,7 @@ async function discardInvalidAttempt(
   invalidation: GitInstallPlanInvalidation,
   reason: string = invalidation,
 ): Promise<Response> {
-  const discarded = await discardAttemptRecord(ctx, plan, {
+  const discarded = await discardGitInstallPlan(ctx.operations, plan, {
     code: invalidation,
     message: INVALIDATION_MESSAGES[invalidation],
   });
@@ -4243,37 +3979,6 @@ function failedPlan(
   };
 }
 
-function boundedDiagnostic(
-  diagnostic: GitInstallPlanDiagnostic,
-): GitInstallPlanDiagnostic {
-  const code = /^[A-Za-z][A-Za-z0-9._:-]{0,63}$/u.test(diagnostic.code)
-    ? diagnostic.code
-    : "install_plan_failed";
-  const message = diagnostic.message
-    .replace(/[\r\n\0]/gu, " ")
-    .slice(0, MAX_DIAGNOSTIC_MESSAGE);
-  const controllerCode = boundedDiagnosticToken(
-    diagnostic.controllerCode,
-    MAX_DIAGNOSTIC_CODE,
-  );
-  const reason = boundedDiagnosticToken(
-    diagnostic.reason,
-    MAX_DIAGNOSTIC_REASON,
-  );
-  return {
-    code: code.slice(0, MAX_DIAGNOSTIC_CODE),
-    message:
-      message || "Takosumi could not safely advance this install plan.",
-    ...(diagnostic.planCreationStage === "source" ||
-    diagnostic.planCreationStage === "preparation" ||
-    diagnostic.planCreationStage === "create"
-      ? { planCreationStage: diagnostic.planCreationStage }
-      : {}),
-    ...(controllerCode ? { controllerCode } : {}),
-    ...(reason ? { reason } : {}),
-  };
-}
-
 function retryableDiagnostic(
   plan: StoredGitInstallPlan,
   error: unknown,
@@ -4329,16 +4034,6 @@ function planCreationStage(
   if (phase === "syncing_source") return "source";
   if (phase === "planning" || phase === "reviewable") return "create";
   return "preparation";
-}
-
-function boundedDiagnosticToken(
-  value: string | undefined,
-  maxLength: number,
-): string | undefined {
-  if (!value || value.length > maxLength || !DIAGNOSTIC_TOKEN.test(value)) {
-    return undefined;
-  }
-  return value;
 }
 
 class PermanentInstallPlanError extends Error {
