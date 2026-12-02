@@ -6,7 +6,7 @@ import type { BackupArtifactWriteControl } from "../../core/domains/backups/mod.
 import type { Run } from "takosumi-contract/runs";
 import { publicStoredRun, runManagementAuthority } from "../../core/domains/deploy-control/store.ts";
 import { stableStringify } from "../../core/shared/runtime/digest.ts";
-import { verifyD1BackupOwnerIndexesPredeployed } from "./d1_opentofu_store.ts";
+import { verifyD1BackupOwnerIndexesPredeployed } from "../../core/adapters/storage/control-d1/store.ts";
 import type { D1Database, R2Bucket } from "./bindings.ts";
 import { sourceArchiveOwnerLedger, storedOwnerDatabase, storedOwnerForKey, storedOwnerRecord, storedOwnerRows } from "./stored-object-owner-resolver.ts";
 import { storedCapsuleArtifactRoot } from "./stored-capsule-root.ts";

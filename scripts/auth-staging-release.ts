@@ -7,7 +7,7 @@ import { sameGitRemote } from "./lib/platform-release-source.ts";
 import { AUTH_STAGING_CLIENTS, AUTH_STAGING_COMPATIBILITY_DATE, AUTH_STAGING_CONTROL_SECRETS, AUTH_STAGING_HOST, AUTH_STAGING_ISSUER, AUTH_STAGING_PLACEMENT, AUTH_STAGING_RETRY_CRON, AUTH_STAGING_WORKER, assertAuthStagingVariables, assertAuthStagingUpstreams } from "../deploy/accounts-cloudflare/src/staging-target.ts";
 import { CloudflareD1RestTransport } from "../deploy/cloudflare/d1-rest-transport.ts";
 import { ensureAccountsD1WorkerSchema } from "../deploy/accounts-cloudflare/src/d1-schema-gate.ts";
-import { verifyD1OpenTofuLedgerSchemaPredeployed } from "../worker/src/d1_opentofu_store.ts";
+import { verifyD1OpenTofuLedgerSchemaPredeployed } from "../core/adapters/storage/control-d1/store.ts";
 import { assertControlD1MaintenanceInactive } from "../core/adapters/storage/control-d1/maintenance.ts";
 import { upstreamOAuthOptionsFromEnvironment } from "../accounts/service/src/upstream-config.ts";
 import { OWNER_OPERATION_ENTRYPOINT } from "../accounts/service/src/owner-operation-contract.ts";

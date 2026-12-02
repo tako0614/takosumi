@@ -60,7 +60,7 @@ describe("generalization boundary scanner", () => {
         content: '{"format":"takosumi.takoform-standard-host-matrix@v1"}',
       },
       {
-        path: "worker/src/d1_portable_host_idempotency_schema.ts",
+        path: "core/adapters/storage/control-d1/portable-host-idempotency-schema.ts",
         content: "export const D1_PORTABLE_HOST_IDEMPOTENCY_SCHEMA_STATEMENTS = [];",
       },
     ]);
@@ -775,7 +775,7 @@ describe("generalization boundary scanner", () => {
           'export const installations = pgTable(names.installations, { installationJson: json("installation_json") });',
       },
       {
-        path: "worker/src/d1_opentofu_store.ts",
+        path: "core/adapters/storage/control-d1/store.ts",
         content: "await db.insert(schema.installationDependencies);",
       },
     ]);
@@ -1279,10 +1279,10 @@ describe("generalization boundary scanner", () => {
     );
   });
 
-  test("limits the worker migration exception to the immutable catalog", () => {
+  test("limits the Control D1 migration exception to the immutable catalog", () => {
     const violations = findGeneralizationBoundaryViolations([
       {
-        path: "worker/src/d1_opentofu_store.ts",
+        path: "core/adapters/storage/control-d1/store.ts",
         content: [
           "const activeInstallationId = request.installationId;",
           "const D1_OPEN_TOFU_SCHEMA_MIGRATIONS = [",
