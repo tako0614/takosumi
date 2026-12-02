@@ -29,3 +29,29 @@ export interface D1LikePreparedStatement {
     readonly meta?: { readonly changes?: number };
   }>;
 }
+
+/** The Control ledger requires atomic batches in addition to prepared reads and writes. */
+export interface D1Database {
+  prepare(query: string): D1PreparedStatement;
+  batch<T = unknown>(
+    statements: readonly D1PreparedStatement[],
+  ): Promise<readonly D1Result<T>[]>;
+}
+
+export interface D1PreparedStatement {
+  bind(...values: readonly unknown[]): D1PreparedStatement;
+  first<T = unknown>(): Promise<T | null>;
+  all<T = unknown>(): Promise<D1Result<T>>;
+  run<T = unknown>(): Promise<D1Result<T>>;
+}
+
+export interface D1Result<T = unknown> {
+  readonly results?: readonly T[];
+  readonly success?: boolean;
+  readonly meta?: {
+    readonly changes?: number;
+    readonly last_row_id?: number;
+    readonly rows_read?: number;
+    readonly rows_written?: number;
+  };
+}

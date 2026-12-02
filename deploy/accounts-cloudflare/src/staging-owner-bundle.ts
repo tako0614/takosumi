@@ -20,7 +20,7 @@ import { AUTH_STAGING_CLIENTS } from "./staging-target.ts";
 import { createReviewedRecoveryApprovalAuthority } from "../../../accounts/service/src/reviewed-recovery-approvals.ts";
 import { ensureAccountsD1WorkerSchema } from "./d1-schema-gate.ts";
 import { verifyD1OpenTofuLedgerSchemaPredeployed } from "../../../worker/src/d1_opentofu_store.ts";
-import { assertControlD1MaintenanceInactive } from "../../../worker/src/d1_schema_maintenance.ts";
+import { assertControlD1MaintenanceInactive } from "../../../core/adapters/storage/control-d1/maintenance.ts";
 import { digest as ownerDigest } from "../../../accounts/service/src/owner-operation-evidence.ts";
 import { isReviewedRecoveryIssuerAvailabilityReader, type ReviewedRecoveryIssuerAvailabilityReader } from "../../../accounts/service/src/reviewed-recovery-issuer-availability.ts";
 

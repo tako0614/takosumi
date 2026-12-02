@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { D1PreparedStatement, D1Result } from "../../worker/src/bindings.ts";
+import type { D1PreparedStatement, D1Result } from "../../core/adapters/storage/d1.ts";
 import {
   CloudflareD1RestTransport,
   type CloudflareD1RestTransportOptions,

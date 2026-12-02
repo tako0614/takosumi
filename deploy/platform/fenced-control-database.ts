@@ -1,5 +1,5 @@
-import type { D1Database } from "../../worker/src/bindings.ts";
-import { assertControlD1MaintenanceInactive } from "../../worker/src/d1_schema_maintenance.ts";
+import type { D1Database } from "../../core/adapters/storage/d1.ts";
+import { assertControlD1MaintenanceInactive } from "../../core/adapters/storage/control-d1/maintenance.ts";
 
 /**
  * The narrow read port every bounded Control D1 authority reader consumes.
