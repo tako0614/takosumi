@@ -1,11 +1,9 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { type Run, openRunStream } from "../../../../../dashboard/src/lib/control-api.ts";
-import { isTerminalRunStatus } from "../../../../../dashboard/src/lib/run-logs.ts";
+import type { Run } from "../../../../../dashboard/src/lib/control-api.ts";
 
 if (Bun.env.TAKOSUMI_RUN_STREAM_TEST_CLIENT !== "1") {
-  test("Run detail opens a stream only for a current nonterminal Run", async () => {
+  test("Run detail observes Run status over SSE and visibility-aware polling", async () => {
     const child = Bun.spawn(
       [process.execPath, "test", "--conditions=browser", import.meta.path],
       {
@@ -20,24 +18,13 @@ if (Bun.env.TAKOSUMI_RUN_STREAM_TEST_CLIENT !== "1") {
       child.exited, new Response(child.stderr).text(),
     ]);
     expect({ code, stderr }).toMatchObject({ code: 0 });
-    expect(stderr).toContain("2 pass");
+    expect(stderr).toContain("4 pass");
   });
 } else {
-  const { createEffect, createMemo, createRoot, createSignal, onCleanup } = await import(
+  const { createMemo, createRoot, createSignal, onCleanup } = await import(
     resolve(import.meta.dir, "../../../../../dashboard/node_modules/solid-js/dist/solid.js")
   );
-  const source = readFileSync(
-    resolve(import.meta.dir, "../../../../../dashboard/src/views/runs/RunView.tsx"), "utf8",
-  );
-  const start = source.indexOf("  const [sseActive, setSseActive]");
-  const end = source.indexOf("  // Fallback poll", start);
-  if (start === -1 || end === -1) throw new Error("Run detail stream effect is missing");
-  const effect = new Bun.Transpiler({ loader: "ts" }).transformSync(source.slice(start, end));
-  const installStream = new Function(
-    "createSignal", "createMemo", "createEffect", "onCleanup", "runId", "readScope",
-    "runLatest", "readOptions", "openRunStream", "isTerminalRunStatus",
-    "run", "mutateRun", "refetchRun", "refetchLogs", effect + "\nreturn sseActive;",
-  );
+  const { observeRun } = await import("../../../../../dashboard/src/views/runs/run-observation.ts");
 
   class RecordingEventSource extends EventTarget {
     onopen?: () => void;
@@ -54,7 +41,9 @@ if (Bun.env.TAKOSUMI_RUN_STREAM_TEST_CLIENT !== "1") {
     }
   }
   const connections: RecordingEventSource[] = [];
-  const run = (id: string, status: Run["status"]) => ({ id, status });
+  const run = (id: string, status: Run["status"]): Run => ({
+    id, status, type: "plan", workspaceId: "fixture", createdBy: "fixture", createdAt: "0",
+  });
 
   function withRunDetail(check: (fixture: ReturnType<typeof makeFixture>) => void) {
     const previous = globalThis.EventSource;
@@ -76,18 +65,33 @@ if (Bun.env.TAKOSUMI_RUN_STREAM_TEST_CLIENT !== "1") {
       const [row, publish] = createSignal<ReturnType<typeof run>>();
       const scope = createMemo(() => ({ id: runId() }));
       const latest = () => row()?.id === runId() ? row() : undefined;
-      const refetchRun = () => {};
+      const requests: string[] = [];
+      const [error, setError] = createSignal<unknown>();
+      const [loading, setLoading] = createSignal(false);
       let logRefreshes = 0;
       let disposed = false;
+      let sessionEpoch = 0;
       onCleanup(() => { disposed = true; });
-      const active = installStream(
-        createSignal, createMemo, createEffect, onCleanup, runId, scope,
-        latest, (owner: { id: string }) => ({
-          isCurrent: () => !disposed && scope() === owner,
-        }), openRunStream, isTerminalRunStatus, { error: undefined }, publish,
-        refetchRun, () => { logRefreshes++; },
-      );
-      return { active, dispose, latest, navigate, publish, logRefreshes: () => logRefreshes };
+      const pageVisible = observeRun({
+        readScope: scope,
+        readOptions: (owner) => {
+          const epoch = sessionEpoch;
+          return { isCurrent: () => !disposed && scope() === owner && sessionEpoch === epoch };
+        },
+        run: {
+          get error() { return error(); },
+          get loading() { return loading(); },
+        },
+        runLatest: latest,
+        mutateRun: (value) => publish(value),
+        refetchRun: () => { requests.push("run"); },
+        refetchLogs: () => { requests.push("logs"); logRefreshes++; },
+      });
+      return {
+        pageVisible, dispose, latest, navigate, publish, setError, setLoading, requests,
+        retireSession: () => { sessionEpoch++; },
+        logRefreshes: () => logRefreshes,
+      };
     });
   }
 
@@ -101,24 +105,21 @@ if (Bun.env.TAKOSUMI_RUN_STREAM_TEST_CLIENT !== "1") {
   });
 
   test("one active stream survives Run updates and stops on terminal GET, SSE, or navigation", () => {
-    withRunDetail(({ active, latest, navigate, publish, logRefreshes }) => {
+    withRunDetail(({ latest, navigate, publish, logRefreshes }) => {
       publish(run("historical", "queued"));
       expect(connections.map(({ url }) => url)).toEqual(["/api/v1/runs/historical/stream"]);
       const first = connections[0]!;
       expect(first.options.withCredentials).toBe(true);
       first.onopen?.();
-      expect(active()).toBe(true);
       first.run(run("historical", "running"));
       expect(latest()?.status).toBe("running");
       expect(connections).toHaveLength(1);
       expect(logRefreshes()).toBe(1);
 
       first.onerror?.();
-      expect(active()).toBe(false);
       publish(run("historical", "succeeded"));
       expect(first.closes).toBe(1);
       first.onopen?.();
-      expect(active()).toBe(false);
 
       navigate("next");
       expect(connections).toHaveLength(1);
@@ -140,9 +141,110 @@ if (Bun.env.TAKOSUMI_RUN_STREAM_TEST_CLIENT !== "1") {
       leaving.onerror?.();
       leaving.run(run("leaving", "failed"));
       expect(leaving.closes).toBe(1);
-      expect(active()).toBe(true);
       expect(latest()?.id).toBe("replacement");
       expect(logRefreshes()).toBe(2);
     });
+  });
+
+  test("a retired session cannot publish a stream callback on the same route", () => {
+    withRunDetail(({ latest, publish, requests, retireSession }) => {
+      publish(run("historical", "running"));
+      const stream = connections[0]!;
+      retireSession();
+      stream.onopen?.();
+      stream.run(run("historical", "succeeded"));
+      expect(latest()?.status).toBe("running");
+      expect(requests).toEqual([]);
+    });
+  });
+
+  test("fallback rechecks the current Run and logs on the same visibility, failure and timer edges", () => {
+    const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const document = Object.assign(new EventTarget(), { visibilityState: "hidden" });
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    const timers = new Map<number, { at: number; callback: () => void }>();
+    let now = 0;
+    let timerId = 0;
+    const advance = (delay: number) => {
+      const end = now + delay;
+      while (true) {
+        const next = [...timers].sort(([, a], [, b]) => a.at - b.at)[0];
+        if (!next || next[1].at > end) break;
+        timers.delete(next[0]);
+        now = next[1].at;
+        next[1].callback();
+      }
+      now = end;
+    };
+    const visibility = (state: "visible" | "hidden") => {
+      document.visibilityState = state;
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    Object.defineProperty(globalThis, "document", { configurable: true, value: document });
+    globalThis.setTimeout = ((callback: () => void, delay: number) => {
+      const id = ++timerId;
+      timers.set(id, { at: now + delay, callback });
+      return id;
+    }) as unknown as typeof globalThis.setTimeout;
+    globalThis.clearTimeout = ((id: number) => { timers.delete(id); }) as typeof globalThis.clearTimeout;
+    try {
+      withRunDetail(({ pageVisible, dispose, publish, setError, setLoading, requests }) => {
+        const takeRequests = () => requests.splice(0);
+        publish(run("historical", "running"));
+        const stream = connections[0]!;
+        expect(pageVisible()).toBe(false);
+        expect(stream.closes).toBe(0);
+        advance(3_000);
+        expect(takeRequests()).toEqual([]);
+
+        visibility("visible");
+        visibility("visible");
+        expect(pageVisible()).toBe(true);
+        expect(takeRequests()).toEqual(["run", "logs"]);
+
+        setLoading(true);
+        advance(6_000);
+        expect(takeRequests()).toEqual([]);
+        setLoading(false);
+        advance(2_999);
+        expect(takeRequests()).toEqual([]);
+        advance(1);
+        expect(takeRequests()).toEqual(["run", "logs"]);
+
+        setLoading(true);
+        setError(new Error("fixture read failed"));
+        setLoading(false);
+        stream.onopen?.();
+        advance(3_000);
+        expect(takeRequests()).toEqual([]);
+        stream.onerror?.();
+        advance(3_000);
+        expect(takeRequests()).toEqual(["run", "logs"]);
+
+        stream.run(run("other", "succeeded"));
+        expect(takeRequests()).toEqual([]);
+        stream.run(run("historical", "succeeded"));
+        expect(takeRequests()).toEqual(["run", "logs"]);
+        expect(stream.closes).toBe(1);
+
+        visibility("hidden");
+        visibility("visible");
+        advance(3_000);
+        expect(takeRequests()).toEqual(["run"]);
+
+        dispose();
+        visibility("hidden");
+        visibility("visible");
+        advance(3_000);
+        expect(takeRequests()).toEqual([]);
+        expect(timers.size).toBe(0);
+      });
+    } finally {
+      globalThis.setTimeout = originalSetTimeout;
+      globalThis.clearTimeout = originalClearTimeout;
+      if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
+      else Reflect.deleteProperty(globalThis, "document");
+    }
   });
 }

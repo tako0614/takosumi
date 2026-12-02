@@ -51,7 +51,6 @@ import {
   listReleaseOwnedProviderConnectionsWithSignal,
   listPlanApplyRunsWithDeadline,
   matchesReviewedApplyRun,
-  openRunStream,
   type ProviderConnection,
   type ProviderResolution,
   type Run,
@@ -140,6 +139,7 @@ import PolicyReasonList from "../../components/run/PolicyReasonList.tsx";
 import { appPageHref } from "../../lib/app-links.ts";
 import AppPhoneSection from "../app/AppPhoneSection.tsx";
 import { fetchFailedMessage } from "../../lib/error-copy.ts";
+import { observeRun } from "./run-observation.ts";
 import { recoverApplyRun } from "../../lib/apply-run-recovery.ts";
 import {
   createLastGoodValue,
@@ -901,80 +901,14 @@ function Inner(props: { readonly session: SessionRecord }) {
     clearWorkspaceProjectionCaches(r.workspaceId);
   });
 
-  // Primary: subscribe after the first read establishes a current, live Run.
-  // The 3s poll below stays as a fallback for when the stream can't connect.
-  const [sseActive, setSseActive] = createSignal(false);
-  const activeRunStreamScope = createMemo(() => {
-    const current = runLatest();
-    return current && !isTerminalRunStatus(current.status) ? readScope() : undefined;
-  });
-  createEffect(() => {
-    const scope = activeRunStreamScope();
-    if (!scope) return;
-    const { isCurrent } = readOptions(scope);
-    let closed = false;
-    const stopStream = () => {
-      if (closed) return;
-      closed = true;
-      setSseActive(false);
-      close();
-    };
-    const close = openRunStream(scope.id, {
-      onOpen: () => {
-        if (!closed && isCurrent()) setSseActive(true);
-      },
-      onRun: (r) => {
-        if (closed || !isCurrent() || r.id !== scope.id) return;
-        mutateRun(r);
-        // `mutate` does not clear a failed read's error, and the last-good
-        // accessor ignores the value while it stands: re-read once so the
-        // pushed status shows instead of freezing until the run ends.
-        if (run.error) void refetchRun();
-        void refetchLogs();
-        if (isTerminalRunStatus(r.status)) stopStream();
-      },
-      onError: () => {
-        if (!closed && isCurrent()) setSseActive(false);
-      },
-    });
-    onCleanup(stopStream);
-  });
-
-  // Fallback poll while the run is non-terminal and the SSE stream is not
-  // driving updates. Considerate: pauses on a hidden tab (and refetches on
-  // return) and yields entirely to SSE when the stream is live.
-  const [pageVisible, setPageVisible] = createSignal(
-    typeof document === "undefined" || document.visibilityState !== "hidden",
-  );
-  if (typeof document !== "undefined") {
-    const onVisibility = () => {
-      const visible = document.visibilityState !== "hidden";
-      const returned = visible && !pageVisible();
-      setPageVisible(visible);
-      const current = runLatest();
-      if (!returned || !current) return;
-      // Returning to an open tab also rechecks access to a completed Run.
-      void refetchRun();
-      if (!isTerminalRunStatus(current.status)) void refetchLogs();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    onCleanup(() =>
-      document.removeEventListener("visibilitychange", onVisibility),
-    );
-  }
-  createEffect(() => {
-    const current = runLatest();
-    if (!current || isTerminalRunStatus(current.status)) return;
-    if (!pageVisible() || sseActive()) return;
-    // Tracks the load state, so every settled read re-arms the next poll. A
-    // failed read leaves `runLatest()` on the same last-good object, which
-    // alone would never re-run this effect and polling would silently stop.
-    if (run.loading) return;
-    const timer = setTimeout(() => {
-      void refetchRun();
-      void refetchLogs();
-    }, 3000);
-    onCleanup(() => clearTimeout(timer));
+  const pageVisible = observeRun({
+    readScope,
+    readOptions,
+    run,
+    runLatest,
+    mutateRun,
+    refetchRun,
+    refetchLogs,
   });
 
   createEffect(() => {
