@@ -212,10 +212,12 @@ async function discardInstallAttempt(
   let expected = plan.generation;
   const confirmedDiscard = (reply: GitInstallPlanResponse | undefined) => {
     const saved = reply?.installPlan;
+    // Invalidation explains why the prior attempt cannot advance; the
+    // stored terminal phase establishes that discarding it succeeded.
     return saved?.phase === "discarded" && saved.id === plan.id &&
       saved.createdBy === plan.createdBy && saved.workspaceId === plan.workspaceId &&
       saved.mode === plan.mode && saved.operation === plan.operation &&
-      Number.isSafeInteger(saved.generation) && saved.generation > expected && !reply?.invalidated ? reply : undefined;
+      Number.isSafeInteger(saved.generation) && saved.generation > expected ? reply : undefined;
   };
   let leaseWaits = 0;
   let conflicts = 0;
