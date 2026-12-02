@@ -103,18 +103,21 @@ export class PlatformLoginStartReadbackError extends Error {
   }
 }
 
-/** One fresh anonymous GET; never follow or retain the state/cookie/Location. */
+/** One fresh GET without a product session; do not follow its redirect. */
 export async function verifyPlatformLoginStart(input: {
   readonly origin: string;
   readonly issuer: string;
   readonly versionId: string;
+  readonly headers?: HeadersInit;
   readonly fetcher?: (url: string, init: RequestInit) => Promise<Response>;
 }): Promise<void> {
   const signal = AbortSignal.timeout(10_000);
   let response: Response;
+  const headers = new Headers(input.headers);
+  headers.set("cache-control", "no-cache");
   try {
     response = await (input.fetcher ?? fetch)(`${input.origin}/auth/oidc/login?return=%2F`, {
-      redirect: "manual", cache: "no-store", headers: { "cache-control": "no-cache" }, signal,
+      redirect: "manual", cache: "no-store", headers, signal,
     });
   } catch (error) {
     const timedOut = signal.aborted || (error instanceof DOMException && error.name === "TimeoutError");

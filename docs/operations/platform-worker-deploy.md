@@ -253,6 +253,13 @@ an integration lane: the commit need not be pushed to `main` and a dirty
 candidate is allowed; the uploaded entry digest is the byte identity. Read-only
 status remains `takosumi-platform-staging status` above.
 
+If Cloudflare Access protects the staging origin, provide
+`TAKOSUMI_STAGING_ACCESS_CLIENT_ID` and `TAKOSUMI_STAGING_ACCESS_CLIENT_SECRET`
+together through the operator environment. The release readback sends the
+service credentials only to the fixed staging origin and checks the same
+serving Version and discovery response. Login-start readback checks the
+redirect without sending the credentials to the issuer.
+
 Before building, the lane compares the 100%-serving immutable Version and
 secret-name set with the config and reads Cloudflare's exact routes, domains,
 schedules, workers.dev/preview state, observability, and healthy runner
