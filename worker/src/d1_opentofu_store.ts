@@ -431,7 +431,7 @@ import {
   type SourceSyncSettlementReadKind,
 } from "../../core/domains/deploy-control/source_sync_settlement.ts";
 import * as schema from "../../core/adapters/storage/drizzle/schema/d1.ts";
-import type { D1Database, D1PreparedStatement, D1Result } from "./bindings.ts";
+import type { D1Database, D1PreparedStatement, D1Result } from "../../core/adapters/storage/d1.ts";
 import {
   activeControlD1MaintenanceFence,
   assertControlD1MaintenanceInactive,
@@ -439,8 +439,8 @@ import {
   CONTROL_D1_MAINTENANCE_TABLE,
   repairControlD1MaintenanceGuards,
   wrapControlD1MaintenanceMigrationBatch,
-} from "./d1_schema_maintenance.ts";
-import { chunkD1InQueryValues } from "./d1_query_limits.ts";
+} from "../../core/adapters/storage/control-d1/maintenance.ts";
+import { chunkD1InQueryValues } from "../../core/adapters/storage/control-d1/query-limits.ts";
 import {
   commitD1SourceOwnershipGroup,
   listD1SourceOwnershipIds,

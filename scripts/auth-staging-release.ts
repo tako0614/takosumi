@@ -8,7 +8,7 @@ import { AUTH_STAGING_CLIENTS, AUTH_STAGING_COMPATIBILITY_DATE, AUTH_STAGING_CON
 import { CloudflareD1RestTransport } from "../deploy/cloudflare/d1-rest-transport.ts";
 import { ensureAccountsD1WorkerSchema } from "../deploy/accounts-cloudflare/src/d1-schema-gate.ts";
 import { verifyD1OpenTofuLedgerSchemaPredeployed } from "../worker/src/d1_opentofu_store.ts";
-import { assertControlD1MaintenanceInactive } from "../worker/src/d1_schema_maintenance.ts";
+import { assertControlD1MaintenanceInactive } from "../core/adapters/storage/control-d1/maintenance.ts";
 import { upstreamOAuthOptionsFromEnvironment } from "../accounts/service/src/upstream-config.ts";
 import { OWNER_OPERATION_ENTRYPOINT } from "../accounts/service/src/owner-operation-contract.ts";
 import { APP_OWNERSHIP_MUTATIONS_ENV, parseAppOwnershipMutationsFrozen } from "../accounts/service/src/app-ownership-mutations-freeze.ts";

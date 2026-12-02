@@ -2,7 +2,7 @@ import type {
   D1Database,
   D1PreparedStatement,
   D1Result,
-} from "../../worker/src/bindings.ts";
+} from "../../core/adapters/storage/d1.ts";
 
 export interface CloudflareD1RestTransportOptions {
   readonly accountId: string;
