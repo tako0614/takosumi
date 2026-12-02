@@ -6,8 +6,11 @@ import type {
 } from "@takosjp/takosumi-accounts-contract";
 import type { CapsuleUninstallRequester } from "takosumi-contract/capsules";
 import { appActionAllowed, type AppAccess, type AppAccessResolver, type AppAction } from "../../../contract/app-access.ts";
-import type { AccountsStore, AccountSessionRecord, PersonalAccessTokenRecord } from "./store.ts";
-import { hostedIssuerSessionId, hostedOpaqueId, HOSTED_SESSION_IDLE_MS, HOSTED_SESSION_ABSOLUTE_MS } from "./hosted-oidc-profile.ts";
+import type { AccountsStore, AccountSessionRecord, PersonalAccessTokenRecord, TokenRecord } from "./store.ts";
+import type { OidcClientRegistration } from "./auth-options.ts";
+import type { HostedGrantAuthoritySnapshot } from "./identity-state.ts";
+import { resolveOidcClient } from "./oidc-client-resolution.ts";
+import { hostedGrantIsActive, hostedIssuerSessionId, hostedOpaqueId, HOSTED_SESSION_IDLE_MS, HOSTED_SESSION_ABSOLUTE_MS } from "./hosted-oidc-profile.ts";
 import {
   errorJson,
   bearerChallenge,
@@ -863,4 +866,106 @@ async function resolveHostedSessionAnchor(store: AccountsStore, sessionId: strin
   // Unknown cookies must not mint arbitrary durable revocation records.
   if (anchor !== undefined && !/^sha256:[A-Za-z0-9_-]{43}$/u.test(anchor)) throw new Error("hosted session anchor is invalid");
   return anchor;
+}
+
+/**
+ * Constructed only by the trusted RP gateway after its local session and
+ * issuer grant verification. The callback checks the same authenticated grant
+ * again after awaited owner handshakes. No public route deserializes this
+ * context, accepts a subject header, or forwards an issuer browser cookie.
+ */
+export interface SharedHostedSessionContext {
+  readonly kind: "shared-hosted-session";
+  readonly canonicalAccountId: TakosumiSubject;
+  readonly activeWorkspaceId?: string;
+  readonly assertCurrentGrant: () => Promise<boolean>;
+}
+
+// Only this issuer's original request context carries the reader. Results are
+// never retained, and a directory backed by another store cannot use it.
+const sharedGrantSubjectReaders = new WeakMap<SharedHostedSessionContext, {
+  readonly store: AccountsStore;
+  readonly readCurrentCanonicalSubject: () => Promise<TakosumiSubject | undefined>;
+}>();
+
+export function sharedGrantSubjectReader(session: SharedHostedSessionContext, store: AccountsStore) {
+  const reader = sharedGrantSubjectReaders.get(session);
+  return reader?.store === store ? reader.readCurrentCanonicalSubject : undefined;
+}
+
+/** Dedicated shared directory grant: never an account/control bearer promotion. */
+export async function resolveSharedAccountGrantSession(input: {
+  issuer?: string;
+  request: Request;
+  store: AccountsStore;
+  /** The same base store when `store` is wrapped by the Accounts handler. */
+  canonicalSubjectStore?: AccountsStore;
+  clients: ReadonlyMap<string, OidcClientRegistration>;
+  /** Receives the grant's registered OAuth client (telemetry only). */
+  observeClientId?: (clientId: string) => void;
+}): Promise<{ok:true;session:SharedHostedSessionContext}|{ok:false;response:Response}> {
+  const token = bearerToken(input.request.headers.get("authorization"));
+  if (!token) return {ok:false,response:bearerChallenge("invalid_token")};
+  const candidateFromRecord = async (store: AccountsStore, record: TokenRecord | undefined) => {
+    if (!record || record.oidcProfile !== "shared-account") return undefined;
+    const configured = input.clients.get(record.clientId);
+    // Both consumers immediately validate the grant. On a snapshot-capable
+    // store that check already reads current client revocation together with
+    // the grant, issuer session, and account generation. Keep normal client
+    // resolution for disabled registrations and stores with separate reads.
+    const client = store.findHostedGrantAuthority && store.isHostedOidcClientRevoked &&
+        configured?.profile === "shared-account" && configured.enabled === true
+      ? configured
+      : await resolveOidcClient({clientId:record.clientId,clients:input.clients,store});
+    return client?.profile === "shared-account" ? {store,client,record,issuer:input.issuer} : undefined;
+  };
+  const loadCandidate = async (store: AccountsStore) =>
+    await candidateFromRecord(store, await findActiveAccessToken({store,token}));
+  const load = async () => {
+    const candidate = await loadCandidate(input.store);
+    return candidate && await hostedGrantIsActive(candidate) ? candidate.record : undefined;
+  };
+  const record = await load();
+  if (!record?.takosumiSubject) return {ok:false,response:bearerChallenge("invalid_token")};
+  input.observeClientId?.(record.clientId);
+  const session: SharedHostedSessionContext = {
+    kind: "shared-hosted-session", canonicalAccountId: record.takosumiSubject,
+    assertCurrentGrant: async () => {
+      const current = await load();
+      return current?.subject === record.subject && current.sid === record.sid;
+    },
+  };
+  const canonicalSubjectStore = input.canonicalSubjectStore ?? input.store;
+  if (canonicalSubjectStore.findHostedGrantAuthority && record.sid && record.issuerSessionId) {
+    const grantKey = {
+      sid: record.sid, subject: record.takosumiSubject,
+      issuerSessionId: record.issuerSessionId, clientId: record.clientId,
+    };
+    sharedGrantSubjectReaders.set(session, {
+      store: canonicalSubjectStore,
+      async readCurrentCanonicalSubject() {
+        let authoritySnapshot: HostedGrantAuthoritySnapshot | null | undefined;
+        let candidate: Awaited<ReturnType<typeof loadCandidate>>;
+        if (canonicalSubjectStore.findHostedGrantAuthorityWithAccessToken) {
+          const snapshot = await canonicalSubjectStore.findHostedGrantAuthorityWithAccessToken(grantKey, token);
+          if (!snapshot) return undefined;
+          authoritySnapshot = snapshot.authority ?? null;
+          const active = await validateActiveAccessTokenRecord({ store: canonicalSubjectStore, token, record: snapshot.record });
+          candidate = await candidateFromRecord(canonicalSubjectStore, active);
+        } else {
+          candidate = await loadCandidate(canonicalSubjectStore);
+        }
+        if (!candidate || !canonicalSubjectStore.findHostedGrantAuthority ||
+          candidate.record.subject !== grantKey.subject ||
+          candidate.record.takosumiSubject !== grantKey.subject ||
+          candidate.record.sid !== grantKey.sid ||
+          candidate.record.clientId !== grantKey.clientId ||
+          candidate.record.issuer !== record.issuer ||
+          candidate.record.issuerSessionId !== grantKey.issuerSessionId) return undefined;
+        // The snapshot includes the exact canonical account and merge fence.
+        return await hostedGrantIsActive({ ...candidate, authoritySnapshot }) ? grantKey.subject : undefined;
+      },
+    });
+  }
+  return {ok:true,session};
 }

@@ -118,7 +118,6 @@ import {
 import {
   type CapsuleAuthorizeSessionResolver,
   handleAuthorize,
-  resolveSharedAccountGrantSession,
   handleIntrospect,
   handleRevoke,
   handleToken,
@@ -142,6 +141,7 @@ import {
   handleAccountSessionMeGet,
   requireAccountsBearer,
   requireAccountSession,
+  resolveSharedAccountGrantSession,
   TAKOSUMI_ACCOUNTS_SESSION_ME_PATH,
 } from "./account-session.ts";
 export {
@@ -246,7 +246,7 @@ export * from "./workspace-billing-bootstrap.ts";
 export type { IdentityMergeReconciler } from "./identity-merge.ts";
 export type { CredentialUnlinkReconciler } from "./identity-unlink-state.ts";
 export type { IdentityMergeRetryCapability } from "./identity-merge-retry.ts";
-export { resolveSharedAccountGrantSession } from "./oidc-routes.ts";
+export { resolveSharedAccountGrantSession } from "./account-session.ts";
 export * from "./jwt.ts";
 export * from "./postgres-store.ts";
 export * from "./d1-store.ts";

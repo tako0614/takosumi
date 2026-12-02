@@ -7,7 +7,6 @@ import {
 import type {
   AccountsStore,
   AuthorizationCodeRecord,
-  OidcClientAuthMethod,
   TakosumiAccountRecord,
   TokenRecord,
 } from "./store.ts";
@@ -34,13 +33,13 @@ import type {
   OidcClientRegistration,
 } from "./auth-options.ts";
 import { readEnvVar } from "./read-env.ts";
-import type { SharedHostedSessionContext } from "./shared-account-workspace.ts";
+import { resolveOidcClient, type ResolvedOidcClient } from "./oidc-client-resolution.ts";
 import { authLanguage, authPage, authSignInTitle, escapeAuthHtml, stagingSignInProduct } from "./auth-page.ts";
 import { requireAccountSession } from "./account-session.ts";
+export { resolveSharedAccountGrantSession, sharedGrantSubjectReader } from "./account-session.ts";
 import { accountAuthenticationGenerationMatches } from "./account-authentication-generation.ts";
 import { HOSTED_CODE_TTL_MS, HOSTED_TOKEN_TTL_SECONDS, HOSTED_REFRESH_IDLE_MS, HOSTED_REFRESH_ABSOLUTE_MS, HOSTED_OIDC_SCOPES, hostedGrantIsActive, hostedIssuerSessionId, hostedOpaqueId } from "./hosted-oidc-profile.ts";
-import { findActiveAccessToken, validateActiveAccessTokenRecord } from "./access-token-activity.ts";
-import type { HostedGrantAuthoritySnapshot } from "./identity-state.ts";
+import { findActiveAccessToken } from "./access-token-activity.ts";
 import type { InterfaceOAuthActivityValidator } from "./access-token-activity.ts";
 import type {
   ControlPlaneOperations,
@@ -156,71 +155,6 @@ function generateRefreshToken(): string {
 // store-backed: `isAuthorizationCodeConsumed` + `consumeAuthorizationCode`
 // (single-shot delete) cover replay across replicas, so there is no
 // remaining in-process reuse state to keep here.
-
-type ResolvedOidcClient = {
-  profile?: "shared-account";
-  enabled?: boolean;
-  clientId: string;
-  capsuleId?: string;
-  namespacePath?: string;
-  issuerUrl?: string;
-  redirectUris: readonly string[];
-  allowedScopes?: readonly string[];
-  subjectMode?: "pairwise";
-  tokenEndpointAuthMethod: OidcClientAuthMethod;
-  clientSecret?: string;
-  clientSecretHash?: string;
-  consent?: "always";
-  displayName?: string;
-};
-
-async function resolveOidcClient(input: {
-  clientId: string;
-  clients: ReadonlyMap<string, OidcClientRegistration>;
-  store: AccountsStore;
-}): Promise<ResolvedOidcClient | undefined> {
-  const staticClient = input.clients.get(input.clientId);
-  if (staticClient) {
-    if (staticClient.profile === "shared-account") {
-      if (staticClient.enabled !== true) {
-        await input.store.revokeHostedOidcClientGrants?.(staticClient.clientId,Date.now());
-        return undefined;
-      }
-      if (!input.store.isHostedOidcClientRevoked || await input.store.isHostedOidcClientRevoked(staticClient.clientId)) return undefined;
-    }
-    return {
-      clientId: staticClient.clientId,
-      profile: staticClient.profile,
-      enabled: staticClient.enabled,
-      clientSecretHash: staticClient.clientSecretHash,
-      redirectUris: staticClient.redirectUris,
-      allowedScopes: staticClient.allowedScopes,
-      tokenEndpointAuthMethod:
-        staticClient.tokenEndpointAuthMethod ??
-        (staticClient.clientSecret ? "client_secret_post" : "none"),
-      clientSecret: staticClient.clientSecret,
-      ...(staticClient.consent === "always"
-        ? {
-            consent: "always" as const,
-            displayName: staticClient.displayName ?? staticClient.clientId,
-          }
-        : {}),
-    };
-  }
-  const dynamicClient = await input.store.findOidcClient(input.clientId);
-  if (!dynamicClient) return undefined;
-  return {
-    clientId: dynamicClient.clientId,
-    capsuleId: dynamicClient.capsuleId,
-    namespacePath: dynamicClient.namespacePath,
-    issuerUrl: dynamicClient.issuerUrl,
-    redirectUris: dynamicClient.redirectUris,
-    allowedScopes: dynamicClient.allowedScopes,
-    subjectMode: dynamicClient.subjectMode,
-    tokenEndpointAuthMethod: dynamicClient.tokenEndpointAuthMethod,
-    clientSecretHash: dynamicClient.clientSecretHash,
-  };
-}
 
 function oidcTokenClientCredentials(
   request: Request,
@@ -2170,95 +2104,6 @@ async function hostedEmailVerified(store: AccountsStore, account: TakosumiAccoun
   if (!account?.email || account.emailVerified !== true) return false;
   const proof = await store.findAccountEmailProof?.(account.subject);
   return !!proof && proof.address === account.email && proof.observedAt <= Date.now() && proof.validUntil > Date.now();
-}
-
-// Only this issuer's original request context carries the reader. Results are
-// never retained, and a directory backed by another store cannot use it.
-const sharedGrantSubjectReaders = new WeakMap<SharedHostedSessionContext, {
-  readonly store: AccountsStore;
-  readonly readCurrentCanonicalSubject: () => Promise<TakosumiSubject | undefined>;
-}>();
-
-export function sharedGrantSubjectReader(session: SharedHostedSessionContext, store: AccountsStore) {
-  const reader = sharedGrantSubjectReaders.get(session);
-  return reader?.store === store ? reader.readCurrentCanonicalSubject : undefined;
-}
-
-/** Dedicated shared directory grant: never an account/control bearer promotion. */
-export async function resolveSharedAccountGrantSession(input: {
-  issuer?: string;
-  request: Request;
-  store: AccountsStore;
-  /** The same base store when `store` is wrapped by the Accounts handler. */
-  canonicalSubjectStore?: AccountsStore;
-  clients: ReadonlyMap<string, OidcClientRegistration>;
-  /** Receives the grant's registered OAuth client (telemetry only). */
-  observeClientId?: (clientId: string) => void;
-}): Promise<{ok:true;session:SharedHostedSessionContext}|{ok:false;response:Response}> {
-  const token = bearerToken(input.request.headers.get("authorization"));
-  if (!token) return {ok:false,response:bearerChallenge("invalid_token")};
-  const candidateFromRecord = async (store: AccountsStore, record: TokenRecord | undefined) => {
-    if (!record || record.oidcProfile !== "shared-account") return undefined;
-    const configured = input.clients.get(record.clientId);
-    // Both consumers immediately validate the grant. On a snapshot-capable
-    // store that check already reads current client revocation together with
-    // the grant, issuer session, and account generation. Keep normal client
-    // resolution for disabled registrations and stores with separate reads.
-    const client = store.findHostedGrantAuthority && store.isHostedOidcClientRevoked &&
-        configured?.profile === "shared-account" && configured.enabled === true
-      ? configured
-      : await resolveOidcClient({clientId:record.clientId,clients:input.clients,store});
-    return client?.profile === "shared-account" ? {store,client,record,issuer:input.issuer} : undefined;
-  };
-  const loadCandidate = async (store: AccountsStore) =>
-    await candidateFromRecord(store, await findActiveAccessToken({store,token}));
-  const load = async () => {
-    const candidate = await loadCandidate(input.store);
-    return candidate && await hostedGrantIsActive(candidate) ? candidate.record : undefined;
-  };
-  const record = await load();
-  if (!record?.takosumiSubject) return {ok:false,response:bearerChallenge("invalid_token")};
-  input.observeClientId?.(record.clientId);
-  const session: SharedHostedSessionContext = {
-    kind: "shared-hosted-session", canonicalAccountId: record.takosumiSubject,
-    assertCurrentGrant: async () => {
-      const current = await load();
-      return current?.subject === record.subject && current.sid === record.sid;
-    },
-  };
-  const canonicalSubjectStore = input.canonicalSubjectStore ?? input.store;
-  if (canonicalSubjectStore.findHostedGrantAuthority && record.sid && record.issuerSessionId) {
-    const grantKey = {
-      sid: record.sid, subject: record.takosumiSubject,
-      issuerSessionId: record.issuerSessionId, clientId: record.clientId,
-    };
-    sharedGrantSubjectReaders.set(session, {
-      store: canonicalSubjectStore,
-      async readCurrentCanonicalSubject() {
-        let authoritySnapshot: HostedGrantAuthoritySnapshot | null | undefined;
-        let candidate: Awaited<ReturnType<typeof loadCandidate>>;
-        if (canonicalSubjectStore.findHostedGrantAuthorityWithAccessToken) {
-          const snapshot = await canonicalSubjectStore.findHostedGrantAuthorityWithAccessToken(grantKey, token);
-          if (!snapshot) return undefined;
-          authoritySnapshot = snapshot.authority ?? null;
-          const active = await validateActiveAccessTokenRecord({ store: canonicalSubjectStore, token, record: snapshot.record });
-          candidate = await candidateFromRecord(canonicalSubjectStore, active);
-        } else {
-          candidate = await loadCandidate(canonicalSubjectStore);
-        }
-        if (!candidate || !canonicalSubjectStore.findHostedGrantAuthority ||
-          candidate.record.subject !== grantKey.subject ||
-          candidate.record.takosumiSubject !== grantKey.subject ||
-          candidate.record.sid !== grantKey.sid ||
-          candidate.record.clientId !== grantKey.clientId ||
-          candidate.record.issuer !== record.issuer ||
-          candidate.record.issuerSessionId !== grantKey.issuerSessionId) return undefined;
-        // The snapshot includes the exact canonical account and merge fence.
-        return await hostedGrantIsActive({ ...candidate, authoritySnapshot }) ? grantKey.subject : undefined;
-      },
-    });
-  }
-  return {ok:true,session};
 }
 
 const NATIVE_CONSENT_TRANSACTION_PREFIX = "ncons_";
