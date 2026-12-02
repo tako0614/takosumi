@@ -2324,6 +2324,31 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       expect(f.mutations.filter((m) => m.startsWith("DELETE /api/v1/install-plans/"))).toHaveLength(1);
       expect(f.mutations.some((m) => m.endsWith("/apply") || m.startsWith("DELETE /api/v1/capsules/") || m.includes("/abandon"))).toBe(false);
     });
+    test("Stop installing after a lost discard response returns to the same candidate", async ({ page }) => {
+      const fixture = await detailFixture(page, base, true);
+      await page.goto(sourceUrl);
+      await openInstallSheet(page);
+      await expect(installSheet(page)).toHaveAttribute("data-install-state", "connections");
+      const { id, generation } = fixture.attempts.latest()!;
+      const path = `/api/v1/install-plans/${id}`;
+      const traffic: string[] = [];
+      await page.route((url) => url.pathname === path, async (route) => {
+        const method = route.request().method();
+        traffic.push(method);
+        if (method !== "DELETE") return route.fallback();
+        const saved = fixture.attempts.handle({ method, path, body: route.request().postDataJSON() });
+        expect(saved?.status).toBe(200);
+        return route.abort("connectionreset");
+      });
+      const mutationsBeforeStop = [...fixture.mutations];
+      await planPreview(page).getByRole("button", { name: "Stop installing", exact: true }).click();
+      await expect(page).not.toHaveURL(/[?&]installPlan=/u);
+      await expect(page.getByRole("heading", { level: 1, name: "cloudflare-service" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Install", exact: true })).toBeEnabled();
+      expect(fixture.attempts.log.discards).toEqual([{ id, expectedGeneration: generation }]);
+      expect(traffic).toEqual(["DELETE", "GET"]);
+      expect(fixture.mutations).toEqual(mutationsBeforeStop);
+    });
     for (const lateResponse of ["conflict read", "discard success"] as const) {
       test(`Stop installing leaves the replacement attempt visible after a late ${lateResponse}`, async ({ page }) => {
         const fixture = await detailFixture(page, base, true);

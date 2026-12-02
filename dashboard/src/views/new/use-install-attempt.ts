@@ -200,24 +200,39 @@ async function resolveStoreVersion(workspaceId: string | undefined, url: string)
  * Discard one attempt. A newer generation (it moved on while the person
  * decided) is read again; a reconcile lease still held by an abandoned
  * command is waited out for a bounded time, after which the person is told
- * it is still processing. Anything else is refused as it came.
+ * it is still processing. An unknown outcome is checked by GET only.
  */
-export async function discardInstallAttempt(
-  planId: string,
-  generation: number,
+async function discardInstallAttempt(
+  plan: GitInstallPlan,
   pause: (milliseconds: number) => Promise<void> = (milliseconds) =>
     new Promise((resolve) => setTimeout(resolve, milliseconds)),
   isCurrent: () => boolean = () => true,
 ): Promise<GitInstallPlanResponse | undefined> {
   const scope = { isCurrent };
-  let expected = generation;
+  let expected = plan.generation;
+  const confirmedDiscard = (reply: GitInstallPlanResponse | undefined) => {
+    const saved = reply?.installPlan;
+    return saved?.phase === "discarded" && saved.id === plan.id &&
+      saved.createdBy === plan.createdBy && saved.workspaceId === plan.workspaceId &&
+      saved.mode === plan.mode && saved.operation === plan.operation &&
+      Number.isSafeInteger(saved.generation) && saved.generation > expected && !reply?.invalidated ? reply : undefined;
+  };
   let leaseWaits = 0;
   let conflicts = 0;
   while (isCurrent()) {
     try {
-      return await discardGitInstallAttempt(planId, expected, scope);
+      const discarded = confirmedDiscard(await discardGitInstallAttempt(plan.id, expected, scope));
+      if (discarded) return discarded;
+      throw new Error("Discard response did not confirm the saved attempt");
     } catch (cause) {
       if (!isCurrent()) return undefined;
+      if (outcomeUnknown(cause)) {
+        const saved = await getGitInstallPlan(plan.id, scope).catch(() => undefined);
+        if (!isCurrent()) return undefined;
+        const discarded = confirmedDiscard(saved);
+        if (discarded) return discarded;
+        throw cause;
+      }
       const code = errorCode(cause);
       if (code === "reconcile_in_progress") {
         const waitMs = DISCARD_LEASE_WAITS_MS[leaseWaits];
@@ -228,7 +243,10 @@ export async function discardInstallAttempt(
         throw cause;
       }
       if (!isCurrent()) return undefined;
-      expected = (await getGitInstallPlan(planId, scope)).installPlan.generation;
+      const saved = await getGitInstallPlan(plan.id, scope);
+      const discarded = confirmedDiscard(saved);
+      if (discarded) return discarded;
+      expected = saved.installPlan.generation;
     }
   }
   return undefined;
@@ -1437,7 +1455,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
             : {}),
         });
         if (plan.phase !== "discarded" && replanDiscarded !== plan.id) {
-          const discarded = await discardInstallAttempt(plan.id, plan.generation, wait, isCurrent);
+          const discarded = await discardInstallAttempt(plan, wait, isCurrent);
           if (!discarded || !isCurrent()) return false;
           replanDiscarded = plan.id;
         }
@@ -1628,7 +1646,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
       const latest = response() ?? current;
       const discarded = latest.installPlan.phase === "discarded"
         ? latest
-        : await discardInstallAttempt(latest.installPlan.id, latest.installPlan.generation, wait, isCurrent);
+        : await discardInstallAttempt(latest.installPlan, wait, isCurrent);
       if (!discarded || !isCurrent()) return false;
       clearCaches(latest.installPlan.workspaceId);
       epoch += 1;
@@ -1667,7 +1685,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
       const latest = response() ?? current;
       const discarded = latest.installPlan.phase === "discarded"
         ? latest
-        : await discardInstallAttempt(latest.installPlan.id, latest.installPlan.generation, wait, isCurrent);
+        : await discardInstallAttempt(latest.installPlan, wait, isCurrent);
       const workspaceId = legacyWorkspaceContext;
       if (!discarded || !isCurrent() || (legacyWorkspaceContext && currentWorkspaceId() !== legacyWorkspaceSelection)) return false;
       clearCaches(workspaceId);
