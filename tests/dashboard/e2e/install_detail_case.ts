@@ -2551,7 +2551,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       expect(f.mutations).not.toContain(applyMutation);
     });
     for (const outcome of ["saved", "unsaved", "different module"] as const) {
-      test(`an interrupted configuration answer resumes only when readback confirms it (${outcome})`, async ({ page }) => {
+      test(`an interrupted configuration answer survives a transient readback failure (${outcome})`, async ({ page }) => {
         const chosen = "deploy/cloudflare";
         const alternative = "deploy/takoform";
         const f = await detailFixture(page, base, true, false, "not_applicable", {
@@ -2570,8 +2570,16 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
         const attemptPath = `/api/v1/install-plans/${attemptId}`;
         const reconciles = f.attempts.log.reconciles;
         const sent: unknown[] = [];
+        let readbacks = 0;
         await page.route((url) => url.pathname === attemptPath, async (route) => {
-          if (route.request().method() !== "PATCH") return route.fallback();
+          const method = route.request().method();
+          if (method === "GET" && sent.length > 0) {
+            readbacks++;
+            if (readbacks === 1) {
+              return route.fulfill({ status: 503, json: { error: { code: "unavailable" } } });
+            }
+          }
+          if (method !== "PATCH") return route.fallback();
           const answer = route.request().postDataJSON();
           sent.push(answer);
           if (outcome !== "unsaved") {
@@ -2584,7 +2592,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
           return route.fulfill({ status: 503, json: { error: { code: "unavailable" } } });
         });
         const reread = page.waitForResponse((response) =>
-          response.request().method() === "GET" && new URL(response.url()).pathname === attemptPath && response.ok());
+          response.request().method() === "GET" && new URL(response.url()).pathname === attemptPath && response.ok(), { timeout: 8_000 });
         await chooser.getByRole("button", { name: /^deploy\/cloudflare/u }).click();
         await reread;
         if (outcome === "saved") {
@@ -2604,6 +2612,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
           }
           expect(f.attempts.log.reconciles).toBe(reconciles);
         }
+        expect(readbacks).toBe(2);
         expect(sent).toEqual([{ expectedGeneration: expect.any(Number), modulePath: chosen }]);
         expect(f.attempts.log.creates).toHaveLength(1);
         expect(f.attempts.latest()?.planRunId).toBeUndefined();

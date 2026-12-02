@@ -1115,8 +1115,9 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
         if (controller.signal.aborted || !isCurrent()) return undefined;
         // Whatever happened, show the attempt as the server holds it now.
         const unconfirmed = outcomeUnknown(cause);
+        const requestedModule = current.userAction.kind === "choose_module" ? patch.modulePath : undefined;
         const fresh = await refresh(expected, controller.signal, isCurrent, {
-          retryTransient: unconfirmed && kind === "continue",
+          retryTransient: unconfirmed && (kind === "continue" || requestedModule !== undefined),
         });
         if (controller.signal.aborted || !isCurrent()) return undefined;
         if (unconfirmed && kind === "continue" && fresh && !fresh.invalidated &&
@@ -1124,10 +1125,9 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
           return fresh;
         }
         // A saved module choice can resume preparation without sending it again.
-        if (unconfirmed && current.userAction.kind === "choose_module" &&
-          patch.modulePath !== undefined && fresh && !fresh.invalidated &&
+        if (unconfirmed && requestedModule !== undefined && fresh && !fresh.invalidated &&
           fresh.installPlan.generation > current.installPlan.generation &&
-          fresh.installPlan.options.modulePath === patch.modulePath &&
+          fresh.installPlan.options.modulePath === requestedModule &&
           (canAdvance(fresh) || fresh.userAction.kind === "provide_inputs")) {
           return fresh;
         }
