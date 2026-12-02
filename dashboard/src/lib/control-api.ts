@@ -1551,10 +1551,20 @@ export async function discardGitInstallAttempt(
   options: Pick<RequestOpts, "isCurrent"> = {},
 ): Promise<GitInstallPlanResponse> {
   const body: DiscardGitInstallPlanRequest = { expectedGeneration };
-  return await controlFetch<GitInstallPlanResponse>(
-    `${BASE}/install-plans/${encodeURIComponent(installPlanId)}`,
-    { ...options, method: "DELETE", body },
-  );
+  let responseStatus: number | undefined;
+  try {
+    return await withControlDeadline("Install attempt discard", options, (scope) =>
+      controlFetch<GitInstallPlanResponse>(`${BASE}/install-plans/${encodeURIComponent(installPlanId)}`, {
+        ...scope,
+        method: "DELETE",
+        body,
+        onResponseStatus: (status) => { responseStatus = status; },
+      }),
+    );
+  } catch (failure) {
+    throwIfReadRetired(options);
+    throw clientRejectionOnDeadline(responseStatus, failure) ?? failure;
+  }
 }
 
 /** The caller's own unfinished attempts in one Workspace, newest first. */

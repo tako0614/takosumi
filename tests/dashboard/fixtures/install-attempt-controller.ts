@@ -782,6 +782,64 @@ describe("install attempt controller", () => {
     page.dispose();
   });
 
+  test("a lost discard response leaves the page once the same saved attempt is discarded", async () => {
+    for (const reply of ["interrupted", "503", "missing body"]) {
+      let saved = false;
+      reset({
+        getGitInstallPlan: async () => saved ? respond({ kind: "none" }, 5, "discarded") : respond(inputs(), 3),
+        discardGitInstallAttempt: async () => {
+          saved = true;
+          if (reply === "interrupted") throw new TypeError("connection interrupted");
+          if (reply === "503") throw new api.ControlApiError(503, undefined, "response lost");
+        },
+      });
+      const page = mount(ID);
+      try {
+        await until(() => page.attempt.view().stage === "provide_inputs", "the sheet");
+        expect(await page.attempt.discard()).toBe(true);
+        expect(page.left).toEqual([ID]);
+        expect(page.attempt.error()).toBeUndefined();
+        expect(calls.map(({ name, args }) => [name, args[0]])).toEqual([
+          ["getGitInstallPlan", ID],
+          ["discardGitInstallAttempt", ID],
+          ["getGitInstallPlan", ID],
+        ]);
+      } finally {
+        page.dispose();
+      }
+    }
+  });
+
+  test("a lost discard response cannot accept an incomplete, stale or different attempt", async () => {
+    const discarded = respond({ kind: "none" }, 5, "discarded");
+    for (const readback of [
+      respond({ kind: "retry", code: "install_attempt_discard_incomplete", restart: true }, 4, "failed"),
+      respond({ kind: "none" }, 3, "discarded"),
+      respond({ kind: "none" }, 5, "discarded", "gip_00000000000000b2"),
+      { ...discarded, installPlan: { ...discarded.installPlan, createdBy: "sub_other" } },
+      { ...discarded, installPlan: { ...discarded.installPlan, workspaceId: "ws_other" } },
+    ]) {
+      let sent = false;
+      reset({
+        getGitInstallPlan: async () => sent ? readback : respond(inputs(), 3),
+        discardGitInstallAttempt: async () => {
+          sent = true;
+          throw new TypeError("connection interrupted");
+        },
+      });
+      const page = mount(ID);
+      try {
+        await until(() => page.attempt.view().stage === "provide_inputs", "the sheet");
+        expect(await page.attempt.discard()).toBe(false);
+        expect(page.left).toEqual([]);
+        expect(page.attempt.error()).toBeTruthy();
+        expect(calls.filter(({ name }) => name !== "getGitInstallPlan").map(({ name }) => name)).toEqual(["discardGitInstallAttempt"]);
+      } finally {
+        page.dispose();
+      }
+    }
+  });
+
   test("a command still holding the attempt is waited out for a bounded time, then named as still processing", async () => {
     reset({
       getGitInstallPlan: async () => respond(inputs(), 1),

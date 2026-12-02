@@ -3,7 +3,7 @@
  * only starts, reads, answers, advances and discards attempts; approval and
  * apply stay on the Run routes.
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import {
   answerGitInstallAttempt,
   createGitInstallAttempt,
@@ -131,6 +131,40 @@ test("an answer is a generation-fenced PATCH; discarding sends the generation in
     { method: "PATCH", url: `/api/v1/install-plans/${ID}`, body: { expectedGeneration: 2, capsuleName: "office" } },
     { method: "DELETE", url: `/api/v1/install-plans/${ID}`, body: { expectedGeneration: 3 } },
   ]);
+});
+
+test.each([
+  [200, { status: 0, code: "request_timeout" }],
+  [403, { status: 403 }],
+] as const)("discard bounds a stalled HTTP %i body without resending DELETE", async (status, expected) => {
+  jest.useFakeTimers();
+  const decoding = Promise.withResolvers<void>();
+  const body = Promise.withResolvers<unknown>();
+  const requests: RequestInit[] = [];
+  try {
+    globalThis.fetch = (async (_input, init) => {
+      requests.push(init ?? {});
+      return {
+        status,
+        ok: status === 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        json: () => {
+          decoding.resolve();
+          return body.promise;
+        },
+      } as Response;
+    }) as typeof fetch;
+    const result = discardGitInstallAttempt(ID, 3);
+    await decoding.promise;
+    jest.advanceTimersByTime(30_000);
+    await expect(result).rejects.toMatchObject(expected);
+    expect(requests.map(({ method, signal }) => [method, signal?.aborted])).toEqual([["DELETE", true]]);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    body.resolve({});
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  }
 });
 
 test("the open list asks only for open attempts and keeps this workspace's", async () => {
