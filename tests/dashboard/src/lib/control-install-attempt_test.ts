@@ -56,6 +56,52 @@ test("starting sends the value-free attempt body with the caller's key", async (
   }]);
 });
 
+test.each([
+  [201, { status: 0, code: "request_timeout" }],
+  [403, { status: 403 }],
+] as const)("install start bounds a stalled HTTP %i body and keeps one dispatch", async (status, expected) => {
+  jest.useFakeTimers();
+  const decoding = Promise.withResolvers<void>();
+  const body = Promise.withResolvers<unknown>();
+  const writes: RequestInit[] = [];
+  let retained = 0;
+  try {
+    resetAppOwnershipCache();
+    globalThis.fetch = (async (input, init) => {
+      if (String(input) === "/api/v1/apps") return Response.json({ apps: [] });
+      writes.push(init ?? {});
+      return {
+        status,
+        ok: status === 201,
+        headers: new Headers({ "content-type": "application/json" }),
+        json: () => {
+          decoding.resolve();
+          return body.promise;
+        },
+      } as Response;
+    }) as typeof fetch;
+    const result = createGitInstallAttempt(
+      undefined,
+      { mode: "attempt", source: { url: "https://github.com/example/office.git" } },
+      "key_one",
+      { beforeDispatch: () => { retained += 1; } },
+    );
+    void result.catch(() => undefined);
+    await decoding.promise;
+    expect(writes[0]?.signal).toBeInstanceOf(AbortSignal);
+    expect(retained).toBe(1);
+    jest.advanceTimersByTime(30_000);
+    await expect(result).rejects.toMatchObject(expected);
+    expect(writes.map(({ method, signal, headers }) => [method, signal?.aborted, new Headers(headers).get("idempotency-key")]))
+      .toEqual([["POST", true, "key_one"]]);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    body.resolve({});
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  }
+});
+
 test("a retired install cannot dispatch its create after account discovery", async () => {
   resetAppOwnershipCache();
   const requested = Promise.withResolvers<void>();
