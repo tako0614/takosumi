@@ -31,6 +31,13 @@ const commercialBillingPanelSource = readFileSync(
   ),
   "utf8",
 );
+const commercialBillingTransactionsSource = readFileSync(
+  resolve(
+    import.meta.dir,
+    "../../../../dashboard/src/components/billing/commercial-billing-transactions.ts",
+  ),
+  "utf8",
+);
 
 test("billing provider returns use the canonical Workspace billing route", () => {
   expect(WORKSPACE_BILLING_ROUTE).toBe("/account/billing");
@@ -401,8 +408,8 @@ test("native commercial billing stays provider-neutral and uses extension APIs",
 });
 
 test("native commercial billing keeps detail surfaces collapsed and lazy", () => {
-  expect(commercialBillingPanelSource).toContain("transactionDetailsOpen");
-  expect(commercialBillingPanelSource).toContain("handleTransactionToggle");
+  expect(commercialBillingPanelSource).toContain("if (details?.open) transactions.open();");
+  expect(commercialBillingTransactionsSource).toContain("() => opened() ? readScope() : undefined");
   expect(commercialBillingPanelSource).toContain(
     "<details class=\"wb-billing-disclosure\"",
   );
@@ -410,9 +417,7 @@ test("native commercial billing keeps detail surfaces collapsed and lazy", () =>
     "<details class=\"wb-billing-auto-disclosure\"",
   );
   expect(commercialBillingPanelSource).toContain('variant="primary"');
-  expect(commercialBillingPanelSource).not.toContain(
-    "createResource(\n    () => ({ basePath: props.basePath, workspaceId: props.workspaceId }),\n    ({ basePath, workspaceId }) =>\n      loadCommercialBillingTransactions",
-  );
+  expect(commercialBillingPanelSource).not.toContain("loadCommercialBillingTransactions");
 });
 
 test("blocked billing state keeps direct payment recovery visible", () => {
@@ -482,11 +487,11 @@ test("native commercial billing keeps errored resources inside the panel", () =>
     "if (snapshot.error) return undefined;",
   );
   const snapshotRead = commercialBillingPanelSource.indexOf("return snapshot();");
-  const transactionGuard = commercialBillingPanelSource.indexOf(
-    "if (transactionPage.error) return undefined;",
+  const transactionGuard = commercialBillingTransactionsSource.indexOf(
+    "if (page.error) return undefined;",
   );
-  const transactionRead = commercialBillingPanelSource.indexOf(
-    "return transactionPage();",
+  const transactionRead = commercialBillingTransactionsSource.indexOf(
+    "return page();",
   );
 
   expect(snapshotGuard).toBeGreaterThanOrEqual(0);
@@ -496,13 +501,13 @@ test("native commercial billing keeps errored resources inside the panel", () =>
   expect(commercialBillingPanelSource).toContain(
     "const current = snapshotValue();",
   );
-  expect(commercialBillingPanelSource).toContain(
-    "const page = transactionPageValue();",
+  expect(commercialBillingTransactionsSource).toContain(
+    "const current = pageValue();",
   );
   expect(commercialBillingPanelSource).toContain(
     "friendlyError(snapshot.error, t).message",
   );
-  expect(commercialBillingPanelSource).toContain("refetchTransactions");
+  expect(commercialBillingPanelSource).toContain("transactions.retry()");
 });
 
 test("commercial transaction parser keeps the customer-safe statement shape", () => {
