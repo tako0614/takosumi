@@ -19,6 +19,7 @@ import {
   assertAuthStagingVersion,
   authStagingResourceBindings,
   createAuthStagingPlan,
+  createAuthStagingPublicReadback,
   executeAuthStagingRelease,
   parseAuthStagingTarget,
   verifyAuthStagingSchemaTarget,
@@ -150,6 +151,89 @@ function harness(options: { exists?: boolean; active?: boolean; schemaError?: bo
   const execute = (action: "bootstrap" | "authority" | "code" | "topology", overrides = {}) => executeAuthStagingRelease({ action, target, plan, artifact: bytes, secrets, confirmation: plan.confirmation, reviewer: "independent-fixture-reviewer", ...overrides }, runtime);
   return { target, plan, runtime, requests, execute, counts: () => ({ schemaCalls, publicCalls, bootstrapCalls }) };
 }
+
+const fixtureAccess = {
+  TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_ID: "fixture-issuer-access-client",
+  TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_SECRET: "fixture-issuer-access-secret",
+};
+
+test("issuer Access credentials accompany only its four release readbacks", async () => {
+  const target = fixtureTarget();
+  const plan = createAuthStagingPlan(target, config, bytes);
+  const replies = new Map<string, unknown>([
+    ["/healthz", { ok: true }],
+    ["/readyz", { ok: true, accountsSchemaHead: 5 }],
+    ["/.well-known/openid-configuration", {
+      issuer: AUTH_STAGING_ISSUER,
+      authorization_endpoint: `${AUTH_STAGING_ISSUER}/oauth/authorize`,
+      token_endpoint: `${AUTH_STAGING_ISSUER}/oauth/token`,
+      jwks_uri: `${AUTH_STAGING_ISSUER}/oauth/jwks`,
+    }],
+    ["/oauth/jwks", { keys: [publicJwk] }],
+  ]);
+  for (const { variables, accessCookie } of [
+    { variables: {}, accessCookie: false },
+    { variables: fixtureAccess, accessCookie: false },
+    { variables: fixtureAccess, accessCookie: true },
+  ]) {
+    const calls: string[] = [];
+    const readback = createAuthStagingPublicReadback(target.jwksSha256, async (url, init) => {
+      const { origin, pathname, search } = new URL(url);
+      expect(origin).toBe(AUTH_STAGING_ISSUER);
+      expect(search).toBe("");
+      expect(init.method ?? "GET").toBe("GET");
+      expect(init.redirect).toBe("error");
+      const headers = new Headers(init.headers);
+      expect(headers.get("CF-Access-Client-Id")).toBe(variables === fixtureAccess ? fixtureAccess.TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_ID : null);
+      expect(headers.get("CF-Access-Client-Secret")).toBe(variables === fixtureAccess ? fixtureAccess.TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_SECRET : null);
+      expect(headers.has("cookie")).toBe(false);
+      calls.push(pathname);
+      const replyHeaders = new Headers({ "x-takosumi-worker-version": uploadedVersion });
+      if (accessCookie) replyHeaders.set("set-cookie", "CF_Authorization=fixture; Secure; HttpOnly");
+      return Response.json(replies.get(pathname), { headers: replyHeaders });
+    }, variables);
+    await readback(uploadedVersion, plan);
+    expect(calls).toEqual([...replies.keys()]);
+  }
+});
+
+test("issuer readback rejects incomplete Access credentials without sending a probe", () => {
+  const target = fixtureTarget();
+  const fetcher = async () => { throw new Error("fixture_request_sent"); };
+  for (const variables of [
+    { TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_ID: fixtureAccess.TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_ID },
+    { ...fixtureAccess, TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_SECRET: "invalid\nheader" },
+  ]) {
+    expect(() => createAuthStagingPublicReadback(target.jwksSha256, fetcher, variables))
+      .toThrow("auth_staging_access_credentials_invalid");
+  }
+});
+
+test("issuer readback rejects redirects, other versions and cookies outside its Access response", async () => {
+  const target = fixtureTarget();
+  const plan = createAuthStagingPlan(target, config, bytes);
+  const cookieResponse = (...cookies: string[]) => {
+    const headers = new Headers({ "x-takosumi-worker-version": uploadedVersion });
+    for (const cookie of cookies) headers.append("set-cookie", cookie);
+    return Response.json({ ok: true }, { headers });
+  };
+  for (const { response, variables } of [
+    { response: new Response(null, { status: 302, headers: { location: "https://access.example.test/login" } }), variables: fixtureAccess },
+    { response: new Response("<h1>Access denied</h1>", { status: 403 }), variables: fixtureAccess },
+    { response: Response.json({}, { headers: { "x-takosumi-worker-version": previousVersion } }), variables: fixtureAccess },
+    { response: cookieResponse("fixture=value"), variables: fixtureAccess },
+    { response: cookieResponse("CF_Authorization_extra=fixture"), variables: fixtureAccess },
+    { response: cookieResponse("CF_Authorization=fixture", "fixture=value"), variables: fixtureAccess },
+    { response: cookieResponse("CF_Authorization=fixture"), variables: {} },
+  ]) {
+    const readback = createAuthStagingPublicReadback(target.jwksSha256, async (url, init) => {
+      expect(url).toBe(`${AUTH_STAGING_ISSUER}/healthz`);
+      expect(init.redirect).toBe("error");
+      return response;
+    }, variables);
+    await expect(readback(uploadedVersion, plan)).rejects.toThrow("auth_staging_public_readback_failed");
+  }
+});
 
 test("the readback handler surface is exactly what entry-worker exports", async () => {
   // Build the issuer entry as the release does, with a stub runtime base class,
