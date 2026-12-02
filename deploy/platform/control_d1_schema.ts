@@ -4,7 +4,7 @@ import type {
   D1Database,
   D1PreparedStatement,
   D1Result,
-} from "../../worker/src/bindings.ts";
+} from "../../core/adapters/storage/d1.ts";
 import {
   D1_RETIRED_HOST_TABLES,
   ensureD1OpenTofuLedgerSchema,
@@ -29,7 +29,7 @@ import {
   readControlD1MaintenanceReleaseReceipt,
   readControlD1MaintenanceState,
   supersedeActiveControlD1MaintenanceFence,
-} from "../../worker/src/d1_schema_maintenance.ts";
+} from "../../core/adapters/storage/control-d1/maintenance.ts";
 
 export { adoptControlD1LegacyCloneAsCandidate, readControlD1MaintenanceState };
 export {

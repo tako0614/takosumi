@@ -6,7 +6,7 @@ import { migrateSourceOwnership, planSourceOwnershipMigration, type SourceOwners
   type SourceOwnershipMigrationResult, type SourceOwnershipMigrationStore } from "../../core/domains/sources/ownership-migration.ts";
 import { CloudflareD1OpenTofuControlStore } from "./d1_opentofu_store.ts";
 import { readD1SourceOwnershipInventoryPage } from "./d1_source_ownership_migration.ts";
-import { assertControlD1MaintenanceInactive, ControlD1MaintenanceError } from "./d1_schema_maintenance.ts";
+import { assertControlD1MaintenanceInactive, ControlD1MaintenanceError } from "../../core/adapters/storage/control-d1/maintenance.ts";
 import type { CloudflareWorkerEnv, R2Bucket, R2ObjectBody } from "./bindings.ts";
 import { storedServiceCompositionFromEnv } from "./stored-service-usage.ts";
 

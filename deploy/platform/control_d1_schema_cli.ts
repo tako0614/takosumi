@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 
-import type { D1Database } from "../../worker/src/bindings.ts";
+import type { D1Database } from "../../core/adapters/storage/d1.ts";
 import {
   applyControlD1Schema,
   buildControlD1SchemaPlan,
@@ -25,7 +25,7 @@ import {
   readControlD1MaintenanceReleaseReceipt,
   readControlD1MaintenanceState,
   type ControlD1MaintenanceFence,
-} from "../../worker/src/d1_schema_maintenance.ts";
+} from "../../core/adapters/storage/control-d1/maintenance.ts";
 import {
   CloudflareControlD1RestDatabase,
   ControlD1RestError,
