@@ -1524,11 +1524,11 @@ export async function createGitInstallAttempt(
   if (!await appOwnershipAvailable()) {
     const legacyId = await legacyInstallWorkspaceId(workspaceId, scope);
     if (!legacyId) throw new ControlApiError(404, "feature_unavailable", "Legacy installation is unavailable on this server.");
-    return await controlFetch<GitInstallPlanResponse>(
-      `${BASE}/workspaces/${encodeURIComponent(legacyId)}/install-plans`, options,
+    return await submitBoundedControlWrite<GitInstallPlanResponse>(
+      "Install attempt start", `${BASE}/workspaces/${encodeURIComponent(legacyId)}/install-plans`, options,
     );
   }
-  return await controlFetch<GitInstallPlanResponse>(`${BASE}/install-plans`, options);
+  return await submitBoundedControlWrite<GitInstallPlanResponse>("Install attempt start", `${BASE}/install-plans`, options);
 }
 
 /** Answers an attempt that waits for input (generation CAS). */

@@ -1720,7 +1720,7 @@ describe("install attempt controller", () => {
     missing: [],
   });
 
-  test("retrying the first Store install recovers the accepted release after Latest advances", async () => {
+  test.each(["HTTP 503", "missing JSON"] as const)("the first Store install reuses the accepted release after %s and a newer Latest", async (failure) => {
     const original = { tag: "v1.4.2", commit: "0123456789abcdef0123456789abcdef01234567" };
     const newer = { tag: "v1.5.0", commit: "abcdef0123456789abcdef0123456789abcdef01" };
     let latest = original;
@@ -1734,7 +1734,10 @@ describe("install attempt controller", () => {
         const id = accepted.size === 0 ? ID : "gip_00000000000000b2";
         const created = withSourceRef(withoutWorkspace(respond(inputs(), 0, "awaiting_input", id)), ref);
         accepted.set(key, created);
-        if (id === ID) throw new api.ControlApiError(503, "unavailable", "response lost");
+        if (id === ID) {
+          if (failure === "HTTP 503") throw new api.ControlApiError(503, "unavailable", "response lost");
+          return undefined;
+        }
         return created;
       },
     });
@@ -1743,6 +1746,7 @@ describe("install attempt controller", () => {
     try {
       await page.attempt.start(candidate, { fromStore: true });
       expect(page.attemptId()).toBeUndefined();
+      expect(page.attempt.error()).toBeTruthy();
       expect(accepted.size).toBe(1);
       latest = newer;
       await page.attempt.start(candidate, { fromStore: true });

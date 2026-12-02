@@ -722,7 +722,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       });
     }
 
-    for (const entry of ["Git", "Store", "Git with a refused replay"] as const) {
+    for (const entry of ["Git", "Store", "Git with a partial response and refused replay"] as const) {
       test(`reopening the same ${entry} install after a lost creation response resumes the original attempt`, async ({ page }) => {
         const originalStoreModule = "deploy/original";
         const f = await detailFixture(page, base, false, false, "not_applicable", entry === "Store"
@@ -734,7 +734,7 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
         let url = sourceUrl;
         let resolutions = 0;
         let changedListing = false;
-        const refusedReplay = entry === "Git with a refused replay";
+        const refusedReplay = entry === "Git with a partial response and refused replay";
         if (entry === "Git") {
           // A supported HTTP LAN origin has storage but no subtle crypto.
           await page.addInitScript(() => {
@@ -783,7 +783,12 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
           }
           const accepted = f.attempts.handle({ method: "POST", path: "/api/v1/install-plans", idempotencyKey, body })!;
           acceptedIds.push(f.attempts.latest()!.id);
-          if (keys.length === 1) return route.abort("failed");
+          if (keys.length === 1) {
+            if (refusedReplay) {
+              return route.fulfill({ status: accepted.status, contentType: "application/json", body: '{"installPlan":' });
+            }
+            return route.abort("failed");
+          }
           return route.fulfill({ status: accepted.status, json: accepted.json });
         });
 

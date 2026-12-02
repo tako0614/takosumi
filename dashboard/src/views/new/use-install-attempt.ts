@@ -897,6 +897,12 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
         isCurrent,
         ...(initial ? { beforeDispatch: initial.beforeDispatch } : {}),
       });
+      // A success status can reach the browser even when the receipt body is
+      // lost. Keep the same key and pinned source until a receipt arrives.
+      if (typeof created?.installPlan?.id !== "string" || !created.installPlan.id ||
+        typeof created.userAction?.kind !== "string") {
+        throw new ControlApiError(0, "install_attempt_unconfirmed", "The install attempt could not be confirmed.", undefined, true);
+      }
       pendingStart = undefined;
       return created;
     } catch (cause) {
