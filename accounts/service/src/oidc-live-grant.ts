@@ -9,7 +9,7 @@ import type { AccountsStore } from "./store.ts";
 import type { AppAccess, AppRole } from "../../../contract/app-access.ts";
 import { capsuleScopeRef } from "takosumi-contract/capsules";
 import { oidcClientActivationDigest } from "./oidc-activation.ts";
-import { accountsOidcModuleVariableProfile } from "../../../core/domains/deploy-control/accounts_oidc_module_variable_profile.ts";
+import { accountsOidcModuleVariableProfile } from "../../../contract/reviewed-install-oidc-projection.ts";
 
 export interface OidcLiveGrantClient {
   readonly clientId: string;

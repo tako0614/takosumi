@@ -12,7 +12,7 @@ import type {
 import {
   accountsOidcModuleVariableProfile,
   type RepositoryAccountsOidcModuleVariableProfile,
-} from "../../core/domains/deploy-control/accounts_oidc_module_variable_profile.ts";
+} from "../../contract/reviewed-install-oidc-projection.ts";
 import {
   deriveCapsulePublicOidcClientIdentity,
   derivePublicOidcClientId,

@@ -1,4 +1,4 @@
-import type { InstallConfig } from "takosumi-contract/install-configs";
+import type { InstallConfig } from "./install-configs.ts";
 
 const MODULE_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const REPOSITORY_DIGEST = /^sha256:[0-9a-f]{64}$/u;
