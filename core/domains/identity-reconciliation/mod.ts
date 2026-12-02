@@ -6,7 +6,7 @@ import {
 import type { WorkspaceMember } from "takosumi-contract/workspaces";
 import { stableJsonDigest, stableStringify } from "../../shared/runtime/digest.ts";
 import { OpenTofuControllerError } from "../deploy-control/errors.ts";
-import { isCanonicalActiveWorkspaceOwner } from "../deploy-control/store.ts";
+import { isCanonicalActiveWorkspaceOwner } from "../workspaces/membership_authority.ts";
 import {
   type ControlIdentityReconciliationStore, type ControlIdentityInventory, type StoredIdentityReconciliationOperation,
   identityInventoryAfterMember, identityInventoryMatches,
