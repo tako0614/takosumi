@@ -5,8 +5,17 @@ import type {
   Workspace,
   WorkspaceMember,
 } from "takosumi-contract/workspaces";
-import type { WorkspaceManagement, WorkspaceManagementAuthority } from "./management_admission.ts";
-import type { WorkspaceAccountAuthority } from "./membership_authority.ts";
+import {
+  assertWorkspaceManagementAuthorityInput,
+  type WorkspaceManagement,
+  type WorkspaceManagementAuthority,
+} from "./management_admission.ts";
+import {
+  isCanonicalActiveWorkspaceOwner,
+  parseWorkspaceMemberRecord,
+  type WorkspaceAccountAuthority,
+  workspaceAccountAuthorityAllowed,
+} from "./membership_authority.ts";
 
 /** Metadata replacement from one observed row and original management epoch. */
 export interface WorkspaceReplacementInput {
@@ -120,4 +129,91 @@ export interface WorkspacePersistenceStore {
     accountId: string,
     params: AccountWorkspaceListParams,
   ): Promise<AccountWorkspacePage>;
+}
+
+export function workspaceAccountReplacementAllowed(input: WorkspaceAccountReplacementInput): boolean {
+  return input.workspace.id === input.expectedWorkspace.id && workspaceAccountAuthorityAllowed(input);
+}
+
+export function validateWorkspaceReplacement(input: WorkspaceReplacementInput): void {
+  const { workspace, expectedWorkspace, expectedWorkspaceManagementAuthority } = input;
+  assertWorkspaceManagementAuthorityInput(expectedWorkspaceManagementAuthority, workspace.id);
+  for (const key of ["id", "handle", "type", "ownerUserId", "createdAt"] as const) {
+    if (workspace[key] !== expectedWorkspace[key]) {
+      throw new TypeError(`Workspace replacement cannot change ${key}`);
+    }
+  }
+}
+
+/** Immutable identities and the reviewed member delta, before any I/O. */
+export function validateWorkspaceMemberReplacement(input: WorkspaceOwnerMemberRepairInput): void {
+  const { member, expectedMember, expectedWorkspace } = input;
+  parseWorkspaceMemberRecord(member);
+  if (expectedMember) parseWorkspaceMemberRecord(expectedMember);
+  assertWorkspaceManagementAuthorityInput(input.expectedWorkspaceManagementAuthority, member.workspaceId);
+  if (
+    expectedWorkspace.id !== member.workspaceId ||
+    (expectedMember !== undefined && (
+      expectedMember.workspaceId !== member.workspaceId ||
+      expectedMember.accountId !== member.accountId ||
+      expectedMember.id !== member.id ||
+      expectedMember.createdAt !== member.createdAt
+    )) ||
+    member.roles.length === 0 ||
+    member.roles.some((role) => !["owner", "admin", "member", "viewer"].includes(role)) ||
+    !["active", "invited", "suspended"].includes(member.status)
+  ) throw new TypeError("Workspace membership replacement is invalid");
+}
+
+/** This is checked again against exact current rows by every durable adapter. */
+export function workspaceMemberMutationAllowed(input: WorkspaceMemberMutationInput): boolean {
+  const { expectedActor: actor, expectedMember: current, member, expectedWorkspace } = input;
+  parseWorkspaceMemberRecord(actor);
+  return actor.workspaceId === member.workspaceId && actor.status === "active" &&
+    (actor.roles.includes("owner") || actor.roles.includes("admin")) &&
+    (input.requiredActorRole !== "owner" || actor.roles.includes("owner")) &&
+    (!(member.roles.includes("owner") || current?.roles.includes("owner")) || actor.roles.includes("owner")) &&
+    (member.accountId !== expectedWorkspace.ownerUserId ||
+      (member.status === "active" && member.roles.includes("owner")));
+}
+
+export function workspaceMemberMutationDropsOwner(input: WorkspaceOwnerMemberRepairInput): boolean {
+  return input.expectedMember?.status === "active" && input.expectedMember.roles.includes("owner") &&
+    (input.member.status !== "active" || !input.member.roles.includes("owner"));
+}
+
+export function validateWorkspaceOwnerMemberRepair(input: WorkspaceOwnerMemberRepairInput): void {
+  validateWorkspaceMemberReplacement(input);
+  if (
+    input.member.accountId !== input.expectedWorkspace.ownerUserId ||
+    input.member.status !== "active" || input.member.roles.length !== 1 || input.member.roles[0] !== "owner"
+  ) throw new TypeError("Workspace owner repair must derive the stored namespace owner");
+}
+
+/** Initial roster authority belongs only to this exact fresh candidate. */
+export function validateWorkspaceInitialOwner(candidate: Workspace, member: WorkspaceMember): void {
+  if (member.createdAt !== candidate.createdAt || member.updatedAt !== candidate.updatedAt) {
+    throw new TypeError("Initial member must match the new Workspace candidate");
+  }
+  validateWorkspaceOwnerMemberRepair({
+    member, expectedWorkspace: candidate,
+    expectedWorkspaceManagementAuthority: { workspaceId: candidate.id, managementState: "active", managementEpoch: 1 },
+  });
+}
+
+/** Existing shared creation is a read, never a membership repair. */
+export function sharedWorkspaceCreationAllowed(current: Workspace, candidate: Workspace, member: WorkspaceMember | undefined): boolean {
+  return (["handle", "displayName", "type", "ownerUserId"] as const).every((key) => current[key] === candidate[key]) &&
+    member?.workspaceId === current.id && member.accountId === current.ownerUserId && isCanonicalActiveWorkspaceOwner(member);
+}
+
+/** Initial roster authority belongs only to this exact fresh personal candidate. */
+export function validatePersonalWorkspaceBootstrapOwnerMember(
+  ownerUserId: string, candidate: Workspace, member: WorkspaceMember,
+): void {
+  if (candidate.ownerUserId !== ownerUserId || candidate.type !== "personal" ||
+    member.createdAt !== candidate.createdAt || member.updatedAt !== candidate.updatedAt) {
+    throw new TypeError("Personal bootstrap member must match the new owner candidate");
+  }
+  validateWorkspaceInitialOwner(candidate, member);
 }

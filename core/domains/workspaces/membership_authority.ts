@@ -144,6 +144,16 @@ export function parseWorkspaceMemberRecord(value: unknown): WorkspaceMember {
   };
 }
 
+/** A malformed row cannot count as authority merely because it contains owner. */
+export function isCanonicalActiveWorkspaceOwner(value: unknown): boolean {
+  try {
+    const member = parseWorkspaceMemberRecord(value);
+    return member.status === "active" && member.roles.includes("owner");
+  } catch {
+    return false;
+  }
+}
+
 function isWorkspaceMemberRecord(
   value: unknown,
 ): value is Record<string, unknown> {
