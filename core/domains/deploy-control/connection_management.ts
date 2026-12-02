@@ -4,7 +4,7 @@
  * A thin collaborator pulled out of `OpenTofuController`: the write +
  * test + mint methods delegate to the injected {@link ConnectionVault} (guarded
  * by a single `not_implemented` check when no Vault is wired), and the read
- * methods project the {@link OpenTofuControlStore} Connection rows (never
+ * methods project the {@link ProviderConnectionStore} Connection rows (never
  * secret values). The controller holds one instance and re-exposes these on its
  * public API unchanged, so the `/api` connection route layer keeps calling the
  * controller surface. The run-execution path keeps its own direct Vault handle
@@ -20,10 +20,8 @@ import type {
 } from "@takosumi/internal/deploy-control-api";
 import type { PageParams } from "takosumi-contract/pagination";
 import type { ConnectionVault } from "../../adapters/vault/mod.ts";
-import type {
-  OpenTofuControlStore,
-  WorkspaceManagementAuthority,
-} from "./store.ts";
+import type { ProviderConnectionStore } from "../connections/store.ts";
+import type { WorkspaceManagementAuthority } from "../workspaces/management_admission.ts";
 import {
   mapVaultError,
   OpenTofuControllerError,
@@ -32,7 +30,7 @@ import {
 
 /** Connection reads only; writes and credential tests remain Vault operations. */
 type ConnectionReadStore = Pick<
-  OpenTofuControlStore,
+  ProviderConnectionStore,
   "listConnectionsPage" | "listOperatorConnections" | "getConnection"
 >;
 
