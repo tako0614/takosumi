@@ -157,7 +157,7 @@ import { recoveryPlanForStateVersion, stateVersionIdForRecoveryRun } from "../op
 import {
   accountsOidcModuleVariableProfile,
   type AccountsOidcModuleVariableProfile,
-} from "../accounts_oidc_module_variable_profile.ts";
+} from "../../../../contract/reviewed-install-oidc-projection.ts";
 import {
   isWorkspaceManagementAdmissionConflict,
   isRunnerInfrastructureRequeueError,
