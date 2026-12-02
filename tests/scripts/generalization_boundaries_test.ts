@@ -1217,6 +1217,10 @@ describe("generalization boundary scanner", () => {
       },
       {
         path: "dashboard/src/lib/control-api.ts",
+        content: 'if (error.message.includes("pending")) return true;',
+      },
+      {
+        path: "dashboard/src/lib/control-api-error.ts",
         content: "return /source_sync_required/.test(this.message);",
       },
       {
@@ -1226,7 +1230,7 @@ describe("generalization boundary scanner", () => {
       },
     ]);
 
-    expect(violations).toHaveLength(5);
+    expect(violations).toHaveLength(6);
     expect(new Set(violations.map((violation) => violation.ruleId))).toEqual(
       new Set(["control-error-message-inference"]),
     );
@@ -1234,7 +1238,7 @@ describe("generalization boundary scanner", () => {
     expect(
       findGeneralizationBoundaryViolations([
         {
-          path: "dashboard/src/lib/control-api.ts",
+          path: "dashboard/src/lib/control-api-error.ts",
           content:
             'return this.status === 409 && this.reason === "duplicate_capsule";',
         },
