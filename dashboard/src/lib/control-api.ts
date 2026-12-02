@@ -1605,10 +1605,17 @@ export async function reconcileGitInstallPlan(
 /** Read one acknowledged coordinator without advancing or claiming it. */
 export async function getGitInstallPlan(
   installPlanId: string,
-  options: Pick<RequestOpts, "signal" | "isCurrent"> = {},
+  options: Pick<RequestOpts, "signal" | "isCurrent"> & { readonly retryTransient?: boolean } = {},
 ): Promise<GitInstallPlanResponse> {
+  const path = `${BASE}/install-plans/${encodeURIComponent(installPlanId)}`;
   return await withControlDeadline("Install attempt read", options, (scope) =>
-    controlFetch<GitInstallPlanResponse>(`${BASE}/install-plans/${encodeURIComponent(installPlanId)}`, scope));
+    options.retryTransient
+      ? retryTransientControlRead(scope, async () => {
+        const stored = await controlFetch<GitInstallPlanResponse>(path, { ...scope, cache: "no-store" });
+        if (stored?.installPlan && stored.userAction) return stored;
+        throw new ControlApiError(502, "invalid_install_read_response", "The stored install attempt could not be read.");
+      }, resolveGitPlanPollCadence(undefined))
+      : controlFetch<GitInstallPlanResponse>(path, scope));
 }
 
 /** Starts the durable Capsule-local Git revision coordinator. */

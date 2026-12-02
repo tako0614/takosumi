@@ -878,12 +878,16 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
     await driveRun?.catch(() => undefined);
   };
 
-  const refresh = async (expected = epoch, signal?: AbortSignal, ownsRead = () => true): Promise<GitInstallPlanResponse | undefined> => {
+  const refresh = async (
+    expected = epoch,
+    readOptions: { signal?: AbortSignal; ownsRead?: () => boolean; retryTransient?: boolean } = {},
+  ): Promise<GitInstallPlanResponse | undefined> => {
     const current = response();
     if (!current) return undefined;
-    const isCurrent = () => !disposed && expected === epoch && ownsRead();
+    const { signal, ownsRead, retryTransient } = readOptions;
+    const isCurrent = () => !disposed && expected === epoch && (ownsRead?.() ?? true);
     try {
-      const fresh = await getGitInstallPlan(current.installPlan.id, { signal, isCurrent });
+      const fresh = await getGitInstallPlan(current.installPlan.id, { signal, isCurrent, retryTransient });
       return isCurrent() ? accept(fresh, expected) : undefined;
     } catch {
       return undefined;
@@ -1109,10 +1113,19 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
       } catch (cause) {
         if (controller.signal.aborted || !isCurrent()) return undefined;
         // Whatever happened, show the attempt as the server holds it now.
-        const fresh = await refresh(expected, controller.signal);
+        const unconfirmed = outcomeUnknown(cause);
+        const fresh = await refresh(expected, {
+          signal: controller.signal,
+          ownsRead: isCurrent,
+          retryTransient: unconfirmed && kind === "continue",
+        });
         if (controller.signal.aborted || !isCurrent()) return undefined;
+        if (unconfirmed && kind === "continue" && fresh && !fresh.invalidated &&
+          fresh.installPlan.generation > current.installPlan.generation && attemptPastInputs(fresh.installPlan.phase)) {
+          return fresh;
+        }
         // A saved module choice can resume preparation without sending it again.
-        if (outcomeUnknown(cause) && current.userAction.kind === "choose_module" &&
+        if (unconfirmed && current.userAction.kind === "choose_module" &&
           patch.modulePath !== undefined && fresh && !fresh.invalidated &&
           fresh.installPlan.generation > current.installPlan.generation &&
           fresh.installPlan.options.modulePath === patch.modulePath &&
@@ -1120,7 +1133,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
           return fresh;
         }
         setError(
-          outcomeUnknown(cause) && kind === "continue"
+          unconfirmed && kind === "continue"
             ? t("installStore.error.continueUnconfirmed")
             : installErrorMessage(cause),
         );
@@ -1231,7 +1244,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
     if (response()?.userAction.kind !== "provide_inputs") {
       return (await chooseConnection(requirement, connectionId)) ? "selected" : "unavailable";
     }
-    const fresh = await refresh(epoch, undefined, isCurrent);
+    const fresh = await refresh(epoch, { ownsRead: isCurrent });
     if (!isCurrent() || fresh?.userAction.kind !== "provide_inputs") return "unavailable";
     const row = fresh.userAction.connections.find(
       (candidate) =>
