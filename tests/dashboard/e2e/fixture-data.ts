@@ -888,6 +888,7 @@ export function createInstallAttemptFixture(options: InstallAttemptFixtureOption
     }
     attempt.phase = "discarded";
     delete attempt.awaitingInput;
+    delete attempt.invalidated;
     attempt.diagnostic = { code: "install_attempt_discarded", message: "The install attempt was discarded." };
     attempt.generation += 1;
     return respond(attempt);

@@ -13,15 +13,29 @@ interface InstallStartReceipt {
   readonly latest?: ResolvedStoreVersion;
 }
 
+type InstallReceiptScope = readonly [principalId: string, accountId: string, workspaceId: string | undefined];
+
+function receiptKey(intent: readonly unknown[]): string {
+  const input = new TextEncoder().encode(JSON.stringify(intent));
+  // Self-hosted HTTP sites can use sessionStorage without having crypto.subtle.
+  return `takosumi.install-start:${bytesToHex(sha256(input))}`;
+}
+
 /** The receipt matches an exact intent without storing the Git URL or input. */
 export function installStartReceiptKey(
-  scope: readonly [principalId: string, accountId: string, workspaceId: string | undefined],
+  scope: InstallReceiptScope,
   fromStore: boolean,
   request: CreateGitInstallAttemptRequest,
 ): string {
-  const input = new TextEncoder().encode(JSON.stringify([scope, fromStore, request]));
-  // Self-hosted HTTP sites can use sessionStorage without having crypto.subtle.
-  return `takosumi.install-start:${bytesToHex(sha256(input))}`;
+  return receiptKey([scope, fromStore, request]);
+}
+
+export function installRestartReceiptKey(
+  scope: InstallReceiptScope,
+  discardedAttemptId: string,
+  request: CreateGitInstallAttemptRequest,
+): string {
+  return receiptKey([scope, discardedAttemptId, request]);
 }
 
 export function readInstallStartReceipt(storageKey: string): InstallStartReceipt | undefined {

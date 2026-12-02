@@ -55,6 +55,7 @@ import { currentWorkspaceId } from "../../lib/workspace-state.ts";
 import { clearCapsuleListCache } from "../../lib/capsule-list.ts";
 import { t } from "../../i18n/index.ts";
 import {
+  installRestartReceiptKey,
   installStartReceiptKey,
   readInstallStartReceipt,
   releaseInstallStartReceipt,
@@ -508,6 +509,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
         readonly workspaceId?: string;
         readonly body: string;
         readonly key: string;
+      readonly storageKey?: string;
         readonly latest?: ResolvedStoreVersion;
       }
     | undefined;
@@ -551,9 +553,14 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
     return typed !== undefined && typed !== current && !appNameValue(typed);
   };
 
+  const restartReceiptKey = (plan: GitInstallPlan, request = restartRequest(plan)) => installRestartReceiptKey(
+    [options.principalId, options.accountId, legacyWorkspaceContext], plan.id, request,
+  );
+
   const view = createMemo<InstallView>(() => {
     const current = mutating();
-    const derived = deriveInstallView(response(), {
+    const held = response();
+    const derived = deriveInstallView(held, {
       starting: current === "start",
       driving: driving(),
       mutating: current !== undefined && current !== "answer",
@@ -571,6 +578,12 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
       nameInvalid: nameInvalid(),
       answersKept: sheet() !== undefined,
     });
+    if (derived.stage === "discarded" && held) {
+      const storageKey = restartReceiptKey(held.installPlan);
+      if (current === "restart" || pendingStart?.storageKey === storageKey || readInstallStartReceipt(storageKey)) {
+        return { ...derived, primary: "restart", primaryBlocked: current !== undefined };
+      }
+    }
     return { ...derived, canDiscard: derived.canDiscard && !reviewHeld() };
   });
 
@@ -877,8 +890,8 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
     }
   };
 
-  const pendingInstallKey = (workspaceId: string | undefined, body: string) =>
-    pendingStart && pendingStart.workspaceId === workspaceId && pendingStart.body === body
+  const pendingInstallKey = (workspaceId: string | undefined, body: string, storageKey?: string) =>
+    pendingStart && pendingStart.workspaceId === workspaceId && pendingStart.body === body && pendingStart.storageKey === storageKey
       ? pendingStart.key : undefined;
 
   /** POST one attempt; an unconfirmed POST is resent with the same key. */
@@ -887,15 +900,17 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
     request: CreateGitInstallAttemptRequest,
     isCurrent: () => boolean,
     latest?: ResolvedStoreVersion,
-    initial?: { readonly key: string; readonly replay: boolean; readonly beforeDispatch: () => void },
+    receipt?: { readonly key: string; readonly replay: boolean; readonly storageKey: string },
   ): Promise<GitInstallPlanResponse> => {
     const body = JSON.stringify(request);
-    const key = initial?.key ?? pendingInstallKey(workspaceId, body) ?? randomUuid();
-    pendingStart = { workspaceId, body, key, latest };
+    const key = receipt?.key ?? pendingInstallKey(workspaceId, body) ?? randomUuid();
+    pendingStart = { workspaceId, body, key, latest, storageKey: receipt?.storageKey };
     try {
       const created = await createGitInstallAttempt(workspaceId, request, key, {
         isCurrent,
-        ...(initial ? { beforeDispatch: initial.beforeDispatch } : {}),
+        ...(receipt
+          ? { beforeDispatch: () => retainInstallStartReceipt(receipt.storageKey, { key, ...(latest ? { latest } : {}) }) }
+          : {}),
       });
       // A success status can reach the browser even when the receipt body is
       // lost. Keep the same key and pinned source until a receipt arrives.
@@ -906,7 +921,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
       pendingStart = undefined;
       return created;
     } catch (cause) {
-      if (!initial?.replay && !outcomeUnknown(cause)) pendingStart = undefined;
+      if (!receipt?.replay && !outcomeUnknown(cause)) pendingStart = undefined;
       throw cause;
     }
   };
@@ -954,6 +969,33 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
     return true;
   };
 
+  const startWithReceipt = async ({
+    workspaceId, request, storageKey, retainedKey, latest, expected, isCurrent,
+  }: {
+    readonly workspaceId: string | undefined;
+    readonly request: CreateGitInstallAttemptRequest;
+    readonly storageKey: string;
+    readonly retainedKey?: string;
+    readonly latest?: ResolvedStoreVersion;
+    readonly expected: number;
+    readonly isCurrent: () => boolean;
+  }): Promise<boolean> => {
+    const previousKey = retainedKey ?? pendingInstallKey(workspaceId, JSON.stringify(request), storageKey);
+    const key = previousKey ?? randomUuid();
+    try {
+      const created = await postAttempt(workspaceId, request, isCurrent, latest, {
+        key, replay: previousKey !== undefined, storageKey,
+      });
+      if (!isCurrent() || !adoptNewAttempt(created, expected, { latest })) return false;
+      releaseInstallStartReceipt(storageKey, key);
+      return true;
+    } catch (cause) {
+      // A refusal of a replay does not resolve whether the first POST committed.
+      if (!previousKey && isCurrent() && !outcomeUnknown(cause)) releaseInstallStartReceipt(storageKey, key);
+      throw cause;
+    }
+  };
+
   /** Install: the only place an attempt begins. */
   const start = async (
     candidate: InstallCandidate,
@@ -993,7 +1035,7 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
         const pending = pendingStart;
         // Retry an unconfirmed start with its original release if the rest of
         // the request still matches. A fresh start resolves the current release.
-        if (pending?.latest && pending.workspaceId === workspaceId) {
+        if (pending?.latest && pending.workspaceId === workspaceId && pending.storageKey === storageKey) {
           const pinned = attemptCreateRequest({ ...candidate, ref: pending.latest.commit });
           if (JSON.stringify(pinned) === pending.body) latest = pending.latest;
         }
@@ -1001,24 +1043,9 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
       }
       if (!stillStartingHere()) return;
       const request = attemptCreateRequest({ ...candidate, ref: latest?.commit ?? ref });
-      const previousKey = retained?.key ?? pendingInstallKey(workspaceId, JSON.stringify(request));
-      const key = previousKey ?? randomUuid();
-      try {
-        const created = await postAttempt(workspaceId, request, stillStartingHere, latest, {
-          key,
-          replay: previousKey !== undefined,
-          beforeDispatch: () => retainInstallStartReceipt(storageKey, { key, ...(latest ? { latest } : {}) }),
-        });
-        if (stillStartingHere() && adoptNewAttempt(created, expected, { latest })) {
-          releaseInstallStartReceipt(storageKey, key);
-        }
-      } catch (cause) {
-        // A refusal of a replay does not resolve whether the first POST committed.
-        if (!previousKey && stillStartingHere() && !outcomeUnknown(cause)) {
-          releaseInstallStartReceipt(storageKey, key);
-        }
-        throw cause;
-      }
+      await startWithReceipt({
+        workspaceId, request, storageKey, retainedKey: retained?.key, latest, expected, isCurrent: stillStartingHere,
+      });
     } catch (cause) {
       if (stillOpening()) setError(installErrorMessage(cause));
     } finally {
@@ -1696,11 +1723,16 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
         : await discardInstallAttempt(latest.installPlan, wait, isCurrent);
       const workspaceId = legacyWorkspaceContext;
       if (!discarded || !isCurrent() || (legacyWorkspaceContext && currentWorkspaceId() !== legacyWorkspaceSelection)) return false;
-      clearCaches(workspaceId);
       const latestVersion = resolvedVersion();
+      if (!accept(discarded, expected)) return false;
+      clearCaches(workspaceId);
+      const request = restartRequest(discarded.installPlan);
+      const storageKey = restartReceiptKey(discarded.installPlan, request);
+      const saved = readInstallStartReceipt(storageKey);
       expected = ++epoch;
-      const created = await postAttempt(workspaceId, restartRequest(discarded.installPlan), isCurrent);
-      return adoptNewAttempt(created, expected, { latest: latestVersion });
+      return await startWithReceipt({
+        workspaceId, request, storageKey, retainedKey: saved?.key, latest: saved?.latest ?? latestVersion, expected, isCurrent,
+      });
     } catch (cause) {
       if (isCurrent()) setError(installErrorMessage(cause));
       return false;
