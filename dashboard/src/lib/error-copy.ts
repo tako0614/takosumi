@@ -21,8 +21,8 @@
  * safe to render; `detail`, when present, is the raw error text a caller MAY
  * fold behind a `common.details` disclosure. It is never required.
  */
-import { ControlApiError } from "./control-api.ts";
-import { ApiError } from "../views/account/lib/http.ts";
+import { ControlApiError } from "./control-api-error.ts";
+import { ApiError } from "./account-api-error.ts";
 import type { MessageKey } from "../i18n/index.ts";
 
 /** The dashboard translator — the `t` exported by `i18n/index.ts`. */
