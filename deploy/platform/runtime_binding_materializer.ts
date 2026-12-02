@@ -25,7 +25,7 @@ import {
   RuntimeBindingDerivationKeyError,
   requireRuntimeBindingDerivationKey,
 } from "../../core/domains/deploy-control/runtime_binding_derivation_key.ts";
-import { createCloudflareD1OpenTofuControlStore } from "../../worker/src/d1_opentofu_store.ts";
+import { createCloudflareD1OpenTofuControlStore } from "../../core/adapters/storage/control-d1/store.ts";
 import type { D1Database as ControlD1Database } from "../../worker/src/bindings.ts";
 import {
   deriveCapsulePublicOidcClientIdentity,

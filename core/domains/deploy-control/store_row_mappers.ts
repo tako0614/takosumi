@@ -6,8 +6,8 @@
  * query-builder values), so it carries no Postgres/SQLite dialect type and is
  * byte-identical between the Postgres-backed `SqlOpenTofuControlStore`
  * (`store_sql.ts`) and the D1/SQLite-backed `CloudflareD1OpenTofuControlStore`
- * (`worker/src/d1_opentofu_store.ts`). Both stores import these instead of keeping
- * local duplicates; the dialect-specific query builders, upsert/guard statement
+ * (`core/adapters/storage/control-d1/store.ts`). Both stores reuse these mappers.
+ * The dialect-specific query builders, upsert/guard statement
  * builders, error sniffers, raw-SQL plumbing, and DDL/migration code stay in each
  * store.
  *

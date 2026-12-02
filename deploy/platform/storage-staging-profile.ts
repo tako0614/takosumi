@@ -5,7 +5,7 @@ import type { CloudflareWorkerEnv } from "./worker.ts";
 import { createStoredObjectOwnerResolver } from "../../worker/src/stored-object-owner-resolver.ts";
 import { storedDigest, StoredServiceUsageError } from "../../worker/src/stored-service-usage.ts";
 import { WorkspacesService } from "../../core/domains/workspaces/mod.ts";
-import { createCloudflareD1OpenTofuControlStore } from "../../worker/src/d1_opentofu_store.ts";
+import { createCloudflareD1OpenTofuControlStore } from "../../core/adapters/storage/control-d1/store.ts";
 import { decodeCursor } from "takosumi-contract/pagination";
 import { OpenTofuControllerError } from "../../core/domains/deploy-control/errors.ts";
 
