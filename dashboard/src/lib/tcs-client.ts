@@ -202,7 +202,8 @@ export async function fetchTcsListingsPage(
     readOptions(query.signal),
   );
   if (!res.ok) throw new Error(`listings ${res.status}`);
-  return sanitizeTcsListingsPage((await res.json()) as TcsListingsPage, base);
+  const body: unknown = await res.json();
+  return sanitizeTcsListingsPage(body, base);
 }
 
 export async function fetchTcsListing(
@@ -224,7 +225,8 @@ export async function fetchTcsListing(
   );
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`listing ${res.status}`);
-  return sanitizeTcsListing((await res.json()) as TcsListing, base);
+  const body: unknown = await res.json();
+  return sanitizeTcsListing(body, base);
 }
 
 export async function fetchTcsReviewsPage(
@@ -275,8 +277,8 @@ function tcsListingPath(id: string): string | undefined {
   return `/${segments.map(encodeURIComponent).join("/")}`;
 }
 
-export function sanitizeTcsListing(listing: TcsListing, base?: string): TcsListing {
-  const unsafe = listing as TcsListing & Record<string, unknown>;
+function sanitizeTcsListing(listing: unknown, base: string): TcsListing {
+  const unsafe = listing as Record<string, unknown>;
   const {
     inputs: _inputs,
     installExperience: _installExperience,
@@ -294,6 +296,8 @@ export function sanitizeTcsListing(listing: TcsListing, base?: string): TcsListi
   const rating = sanitizeRating(unsafeRating);
   const gallery = base ? sanitizeGallery(unsafeGallery, base) : [];
   const releaseNotes = localized(unsafeReleaseNotes);
+  // Preserve the Store's remaining presentation fields when projecting the
+  // canonical source and the fields this client validates.
   return {
     ...rest,
     source: sanitizeTcsListingSource(unsafe.source),
@@ -301,7 +305,7 @@ export function sanitizeTcsListing(listing: TcsListing, base?: string): TcsListi
     ...(rating ? { rating } : {}),
     ...(gallery.length > 0 ? { gallery } : {}),
     ...(releaseNotes ? { releaseNotes } : {}),
-  } as unknown as TcsListing;
+  } as TcsListing;
 }
 
 export function sanitizeTcsListingSource(value: unknown): TcsListingSource {
@@ -320,7 +324,7 @@ export function sanitizeTcsListingSource(value: unknown): TcsListingSource {
 function sanitizeTcsListingsPage(page: unknown, base: string): TcsListingsPage {
   if (!isRecord(page) || !Array.isArray(page.items)) throw new Error("invalid listings page");
   return {
-    items: page.items.map((listing) => sanitizeTcsListing(listing as TcsListing, base)),
+    items: page.items.map((listing) => sanitizeTcsListing(listing, base)),
     ...(typeof page.nextCursor === "string" && page.nextCursor.length > 0
       ? { nextCursor: page.nextCursor }
       : {}),
