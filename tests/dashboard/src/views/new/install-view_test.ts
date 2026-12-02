@@ -43,10 +43,11 @@ describe("attempt-driven install page", () => {
     expect(post).toMatch(/createGitInstallAttempt\(workspaceId, request, key, \{\s*isCurrent,/u);
     // …is reached from the Install action, from starting over and from
     // preparing again after a change, nowhere else.
-    const callers = controller.match(/await postAttempt\(/gu) ?? [];
-    expect(callers).toHaveLength(3);
-    expect(between(controller, "const start = async", "const resume = () =>")).toContain("await postAttempt(");
-    expect(between(controller, "const restart = async", "const reload = async")).toContain("await postAttempt(");
+    expect(controller.match(/await postAttempt\(/gu)).toHaveLength(2);
+    expect(controller.match(/await startWithReceipt\(/gu)).toHaveLength(2);
+    expect(between(controller, "const startWithReceipt = async", "const start = async")).toContain("await postAttempt(");
+    expect(between(controller, "const start = async", "const resume = () =>")).toContain("await startWithReceipt(");
+    expect(between(controller, "const restart = async", "const reload = async")).toContain("await startWithReceipt(");
     expect(between(controller, "const replan = async", "// A complete sheet is confirmed")).toContain("await postAttempt(");
     // Preparing again runs for an out-of-date Plan (once per edit, never
     // while typing or with an invalid name), from Continue after it failed,

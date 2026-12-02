@@ -2652,6 +2652,51 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       await expect(installSheet(page)).toBeVisible();
       expect(f.mutations.filter((m) => m === attemptPost)).toHaveLength(2);
     });
+    test("starting over after reloading recovers the replacement accepted before the response was lost", async ({ page }) => {
+      const f = await detailFixture(page, base);
+      await page.goto(sourceUrl);
+      await openInstallSheet(page);
+      const originalUrl = new URL(page.url());
+      const originalId = originalUrl.searchParams.get("installPlan")!;
+      f.attempts.invalidate(originalId);
+      await page.reload();
+      const problem = page.getByTestId("install-attempt-problem");
+      await expect(problem).toHaveAttribute("data-install-stage", "invalidated");
+
+      const starts: { key: string | undefined; body: string | null; id: string }[] = [];
+      await page.route("**/api/v1/install-plans", async (route) => {
+        const request = route.request();
+        if (request.method() !== "POST") return route.fallback();
+        const key = request.headers()["idempotency-key"];
+        const body = request.postData();
+        const saved = f.attempts.handle({ method: "POST", path: "/api/v1/install-plans", idempotencyKey: key, body: request.postDataJSON() })!;
+        expect(saved.status).toBe(starts.length === 0 ? 201 : 200);
+        starts.push({ key, body, id: f.attempts.latest()!.id });
+        if (starts.length === 1) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+        return route.fulfill({ status: saved.status, json: saved.json });
+      });
+
+      const retry = problem.getByRole("button", { name: "Start over", exact: true });
+      await retry.click();
+      await expect(problem).toContainText("Something went wrong");
+      expect(starts).toHaveLength(1);
+      expect(starts[0]!.key).toBeTruthy();
+      expect(starts[0]!.id).not.toBe(originalId);
+      await page.reload();
+      await expect(problem).toHaveAttribute("data-install-stage", "discarded");
+      await expect(retry).toBeEnabled();
+      expect(starts).toHaveLength(1);
+      await retry.click();
+      await expect(installSheet(page)).toBeVisible();
+      await expect(page).toHaveURL((url) => url.searchParams.get("installPlan") === starts[0]!.id);
+      expect(starts).toEqual([starts[0], starts[0]]);
+      expect(f.attempts.log.discards.filter(({ id }) => id === originalId)).toHaveLength(1);
+      expect(f.mutations.some((mutation) => /\/(approve|apply)$/u.test(mutation))).toBe(false);
+      expect(await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("takosumi.install-start:")))).toEqual([]);
+      await page.goto(originalUrl.href);
+      await expect(problem.getByRole("button", { name: "Install again", exact: true })).toBeEnabled();
+      expect(starts).toHaveLength(2);
+    });
     test("a saved review never substitutes another Plan for its saved operation", async ({ page }) => {
       const otherPlanId = "run_other_explicit_review";
       const otherApplyId = "run_other_explicit_apply";
