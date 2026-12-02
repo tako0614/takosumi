@@ -18,6 +18,8 @@ const ROOT = resolve(import.meta.dir, "..");
 const SHA = /^sha256:[a-f0-9]{64}$/u;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
 const ID = /^[a-f0-9]{32}$/u;
+const ACCESS_CLIENT_ID = "TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_ID";
+const ACCESS_CLIENT_SECRET = "TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_SECRET";
 const BASE_SECRETS = ["TAKOSUMI_ACCOUNTS_ES256_PRIVATE_JWK", "TAKOSUMI_ACCOUNTS_OIDC_PAIRWISE_SUBJECT_SECRET", "TAKOSUMI_ACCOUNT_SESSION_HASH_SALT", ...AUTH_STAGING_CLIENTS.map((client) => client.clientSecretEnv), ...AUTH_STAGING_CONTROL_SECRETS];
 
 /** Secrets whose replacement silently changes every RP subject, session or
@@ -900,6 +902,7 @@ export async function runAuthStagingRelease(surface: string, argv: readonly stri
   const identityRotation: AuthStagingIdentityRotationInput | undefined = rotate && previous
     ? { rotate, previousSecrets: previous.secrets, previousSecretsSha256: previous.sha256, confirmation: options["--confirm-rotation"]!, acknowledgeSessionInvalidation }
     : undefined;
+  const publicReadback = createAuthStagingPublicReadback(target.jwksSha256);
   const token = await authToken(target.accountId);
   const provider = nativeProvider(target, token);
   const runtime: AuthStagingReleaseRuntime = {
@@ -923,7 +926,7 @@ export async function runAuthStagingRelease(surface: string, argv: readonly stri
         command([join(ROOT, "node_modules/.bin/wrangler"), "deploy", "--no-bundle", "--config", config]);
       } finally { rmSync(directory, { recursive: true, force: true }); }
     },
-    publicReadback: (version, currentPlan) => verifyPublicAuthStaging(version, currentPlan, target.jwksSha256),
+    publicReadback,
   };
   try {
     const result = await executeAuthStagingRelease({ action: actions[surface] as "bootstrap" | "authority" | "code" | "topology", target, plan, artifact, secrets, confirmation: options["--confirm"], reviewer: options["--reviewer"],
@@ -1002,8 +1005,11 @@ function privateJson(bytes: Uint8Array): unknown {
 }
 
 function command(argv: readonly string[]): string {
+  const env: NodeJS.ProcessEnv = { ...process.env, WRANGLER_SEND_METRICS: "false", WRANGLER_WRITE_LOGS: "false" };
+  delete env[ACCESS_CLIENT_ID];
+  delete env[ACCESS_CLIENT_SECRET];
   try {
-    return execFileSync(argv[0]!, argv.slice(1), { cwd: ROOT, env: { ...process.env, WRANGLER_SEND_METRICS: "false", WRANGLER_WRITE_LOGS: "false" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 600_000, maxBuffer: 16 * 1024 * 1024 });
+    return execFileSync(argv[0]!, argv.slice(1), { cwd: ROOT, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 600_000, maxBuffer: 16 * 1024 * 1024 });
   } catch { throw new Error("auth_staging_owner_command_failed"); }
 }
 
@@ -1033,11 +1039,40 @@ function nativeProvider(target: AuthStagingTarget, token: string): AuthStagingPr
   };
 }
 
-async function verifyPublicAuthStaging(version: string, plan: AuthStagingPlan, jwksSha256: string): Promise<void> {
+export function createAuthStagingPublicReadback(
+  jwksSha256: string,
+  fetcher: (url: string, init: RequestInit) => Promise<Response> = fetch,
+  variables: Readonly<Record<string, string | undefined>> = process.env,
+): AuthStagingReleaseRuntime["publicReadback"] {
+  const headers = new Headers({ "cache-control": "no-cache" });
+  const id = variables[ACCESS_CLIENT_ID];
+  const secret = variables[ACCESS_CLIENT_SECRET];
+  if (id !== undefined || secret !== undefined) {
+    const headerValue = /^[\x21-\x7e]+$/u;
+    if (!id || !secret || !headerValue.test(id) || !headerValue.test(secret)) {
+      throw new Error("auth_staging_access_credentials_invalid");
+    }
+    headers.set("CF-Access-Client-Id", id);
+    headers.set("CF-Access-Client-Secret", secret);
+  }
+  return (version, plan) => verifyPublicAuthStaging(version, plan, jwksSha256, fetcher, headers);
+}
+
+async function verifyPublicAuthStaging(
+  version: string,
+  plan: AuthStagingPlan,
+  jwksSha256: string,
+  fetcher: (url: string, init: RequestInit) => Promise<Response>,
+  headers: Headers,
+): Promise<void> {
   for (const path of ["/healthz", "/readyz", "/.well-known/openid-configuration", "/oauth/jwks"]) {
-    const response = await fetch(`${AUTH_STAGING_ISSUER}${path}`, { redirect: "error", signal: AbortSignal.timeout(10_000), headers: { "cache-control": "no-cache" } });
+    const response = await fetcher(`${AUTH_STAGING_ISSUER}${path}`, { redirect: "error", signal: AbortSignal.timeout(10_000), headers });
+    if (!response.ok || response.headers.get("x-takosumi-worker-version") !== version || response.headers.has("set-cookie")) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error("auth_staging_public_readback_failed");
+    }
     const value = await boundedJson(response);
-    if (!response.ok || response.headers.get("x-takosumi-worker-version") !== version || !record(value) || response.headers.has("set-cookie")) throw new Error("auth_staging_public_readback_failed");
+    if (!record(value)) throw new Error("auth_staging_public_readback_failed");
     if (path === "/readyz" && (value.ok !== true || value.accountsSchemaHead !== 5)) throw new Error("auth_staging_readiness_failed");
     if (path === "/.well-known/openid-configuration" && (value.issuer !== AUTH_STAGING_ISSUER || value.authorization_endpoint !== `${AUTH_STAGING_ISSUER}/oauth/authorize` || value.token_endpoint !== `${AUTH_STAGING_ISSUER}/oauth/token` || value.jwks_uri !== `${AUTH_STAGING_ISSUER}/oauth/jwks`)) throw new Error("auth_staging_discovery_failed");
     if (path === "/oauth/jwks" && (!Array.isArray(value.keys) || value.keys.length === 0 || value.keys.some((key) => !record(key) || key.kty !== "EC" || key.crv !== "P-256" || Object.hasOwn(key, "d")))) throw new Error("auth_staging_jwks_failed");

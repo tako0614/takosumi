@@ -117,6 +117,13 @@ arguments, source overrides and environment overrides are refused. All input fil
 outside Git repositories. Keep them in operator-private mode-0700 custody;
 do not commit realized IDs, credentials, config or release evidence.
 
+If Cloudflare Access protects the staging issuer, supply its service token
+through `TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_ID` and
+`TAKOSUMI_AUTH_STAGING_ACCESS_CLIENT_SECRET` in the operator environment.
+The release tool uses the pair for the four read-only requests to the fixed
+issuer origin `https://auth-staging.takos.jp`. The probes require the expected
+Worker Version, schema, discovery and JWKS, and reject redirects and cookies.
+
 The target is the closed `takosumi.auth-staging-target@v1` JSON shape defined
 in `scripts/auth-staging-release.ts`. It pins the merged source, account/zone,
 current canonical staging Version, exact original canonical config digest,
