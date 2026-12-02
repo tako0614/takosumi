@@ -44,7 +44,7 @@ import { sameProviderSource } from "takosumi-contract/provider-env-rules";
 import { isSecretKey } from "takosumi-contract/redaction";
 import type { SourceSnapshot } from "takosumi-contract/sources";
 import type { CapsuleRequiredInterface, Interface } from "takosumi-contract/interfaces";
-import { accountsOidcModuleVariableProfile } from "../../../../core/domains/deploy-control/accounts_oidc_module_variable_profile.ts";
+import { accountsOidcModuleVariableProfile } from "../../../../contract/reviewed-install-oidc-projection.ts";
 import { capsuleSlug, workspaceSlugSuffix } from "../../../../core/domains/capsules/repository_install_ux_compiler.ts";
 
 import type {
