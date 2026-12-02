@@ -1056,8 +1056,16 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
       } catch (cause) {
         if (controller.signal.aborted || !isCurrent()) return undefined;
         // Whatever happened, show the attempt as the server holds it now.
-        await refresh(expected, controller.signal);
+        const fresh = await refresh(expected, controller.signal);
         if (controller.signal.aborted || !isCurrent()) return undefined;
+        // A saved module choice can resume preparation without sending it again.
+        if (outcomeUnknown(cause) && current.userAction.kind === "choose_module" &&
+          patch.modulePath !== undefined && fresh && !fresh.invalidated &&
+          fresh.installPlan.generation > current.installPlan.generation &&
+          fresh.installPlan.options.modulePath === patch.modulePath &&
+          (canAdvance(fresh) || fresh.userAction.kind === "provide_inputs")) {
+          return fresh;
+        }
         setError(
           outcomeUnknown(cause) && kind === "continue"
             ? t("installStore.error.continueUnconfirmed")

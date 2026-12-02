@@ -2482,6 +2482,67 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       ]);
       expect(f.mutations).not.toContain(applyMutation);
     });
+    for (const outcome of ["saved", "unsaved", "different module"] as const) {
+      test(`an interrupted configuration answer resumes only when readback confirms it (${outcome})`, async ({ page }) => {
+        const chosen = "deploy/cloudflare";
+        const alternative = "deploy/takoform";
+        const f = await detailFixture(page, base, true, false, "not_applicable", {
+          modules: [
+            { path: chosen, providers: [cloudflare] },
+            { path: alternative, providers: ["registry.opentofu.org/tako0614/takoform"] },
+          ],
+        });
+        const source = new URL(sourceUrl, "https://fixture.invalid");
+        source.searchParams.delete("path");
+        await page.goto(source.pathname + source.search);
+        await page.getByRole("button", { name: "Install", exact: true }).click();
+        const chooser = installSheet(page).getByTestId("install-module-chooser");
+        await expect(chooser).toBeVisible();
+        const attemptId = f.attempts.latest()!.id;
+        const attemptPath = `/api/v1/install-plans/${attemptId}`;
+        const reconciles = f.attempts.log.reconciles;
+        const sent: unknown[] = [];
+        await page.route((url) => url.pathname === attemptPath, async (route) => {
+          if (route.request().method() !== "PATCH") return route.fallback();
+          const answer = route.request().postDataJSON();
+          sent.push(answer);
+          if (outcome !== "unsaved") {
+            const committed = f.attempts.handle({
+              method: "PATCH", path: attemptPath,
+              body: { ...answer, modulePath: outcome === "saved" ? chosen : alternative },
+            });
+            expect(committed?.status).toBe(200);
+          }
+          return route.fulfill({ status: 503, json: { error: { code: "unavailable" } } });
+        });
+        const reread = page.waitForResponse((response) =>
+          response.request().method() === "GET" && new URL(response.url()).pathname === attemptPath && response.ok());
+        await chooser.getByRole("button", { name: /^deploy\/cloudflare/u }).click();
+        await reread;
+        if (outcome === "saved") {
+          await expect(installSheet(page).getByTestId("install-required-connection")).toBeVisible();
+          expect(f.attempts.log.reconciles).toBeGreaterThan(reconciles);
+          expect(f.attempts.latest()?.options.modulePath).toBe(chosen);
+        } else {
+          if (outcome === "unsaved") {
+            await expect(installSheet(page).getByRole("alert")).toContainText("Something went wrong");
+            await expect(chooser.getByRole("button", { name: /^deploy\/cloudflare/u })).toBeEnabled();
+            expect(f.attempts.latest()?.options.modulePath).toBeUndefined();
+          } else {
+            const progress = installSheet(page).getByTestId("install-progress");
+            await expect(progress).toHaveAttribute("data-progress", "paused");
+            await expect(progress).toContainText("Something went wrong");
+            expect(f.attempts.latest()?.options.modulePath).toBe(alternative);
+          }
+          expect(f.attempts.log.reconciles).toBe(reconciles);
+        }
+        expect(sent).toEqual([{ expectedGeneration: expect.any(Number), modulePath: chosen }]);
+        expect(f.attempts.log.creates).toHaveLength(1);
+        expect(f.attempts.latest()?.planRunId).toBeUndefined();
+        expect(new URL(page.url()).searchParams.get("installPlan")).toBe(attemptId);
+        expect(f.mutations.filter((entry) => /\/(approve|apply)$/u.test(entry))).toEqual([]);
+      });
+    }
     test("a failed attempt explains why and starts over as a new attempt", async ({ page }) => {
       const f = await detailFixture(page, base, false, false, "not_applicable", {
         failAt: { phase: "analyzing_compatibility", code: "source_sync_failed" },
