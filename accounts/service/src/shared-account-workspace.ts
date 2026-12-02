@@ -9,11 +9,11 @@ import type { TakosumiSubject } from "@takosjp/takosumi-accounts-contract";
 import type { Workspace, WorkspaceMember, WorkspaceRole, WorkspaceType } from "takosumi-contract/workspaces";
 import { WORKSPACE_HANDLE_PATTERN } from "takosumi-contract/workspaces";
 import { OpenTofuControllerError } from "../../../core/domains/deploy-control/errors.ts";
-import { requireAccountSession } from "./account-session.ts";
+import { requireAccountSession, sharedGrantSubjectReader, type SharedHostedSessionContext } from "./account-session.ts";
+export type { SharedHostedSessionContext } from "./account-session.ts";
 import type { ControlPlaneOperations } from "./control-operations.ts";
 import { ensurePersonalWorkspaceForAccount } from "./control-personal-workspace.ts";
 import { errorJson, json, methodNotAllowed, readJsonObject, RequestBodyReadError, withPrivateNoStoreHeaders } from "./http-helpers.ts";
-import { sharedGrantSubjectReader } from "./oidc-routes.ts";
 import type { AccountsStore, TakosumiAccountRecord } from "./store.ts";
 import { measureRequestPhaseOperation, type RequestPhaseObserver } from "./request-phase-diagnostics.ts";
 
@@ -22,19 +22,6 @@ export const SHARED_ACCOUNT_WORKSPACES_PATH = "/api/v1/account/shared-workspaces
 export interface SharedAccountsSessionContext {
   readonly subject: TakosumiSubject;
   readonly sessionId?: string;
-}
-
-/**
- * Constructed only by the trusted RP gateway after its local session and
- * issuer grant verification. The callback checks the same authenticated grant
- * again after awaited owner handshakes. No public route deserializes this
- * context, accepts a subject header, or forwards an issuer browser cookie.
- */
-export interface SharedHostedSessionContext {
-  readonly kind: "shared-hosted-session";
-  readonly canonicalAccountId: TakosumiSubject;
-  readonly activeWorkspaceId?: string;
-  readonly assertCurrentGrant: () => Promise<boolean>;
 }
 
 export type SharedAccountWorkspaceSession = SharedAccountsSessionContext | SharedHostedSessionContext;
