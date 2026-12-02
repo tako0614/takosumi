@@ -17,11 +17,12 @@ import type {
 } from "takosumi-contract/credential-recipe-host";
 import type { ProviderConnectionResolutionEvidence } from "takosumi-contract/provider-resolution";
 import type { Capsule } from "takosumi-contract/capsules";
-import type { PolicyConfig } from "takosumi-contract/install-configs";
+import type { InstallConfig, PolicyConfig } from "takosumi-contract/install-configs";
 import { randomUUID } from "node:crypto";
 import type {
   ProviderBinding,
   ProviderBindings,
+  ProviderBindingSet,
   DestroyProviderConnectionReplacement,
   ProviderConnectionMaterialization,
 } from "takosumi-contract/connections";
@@ -42,7 +43,8 @@ import {
   PROVIDER_CONNECTION_NOT_READY_REASON,
   PROVIDER_CONNECTION_SETUP_REQUIRED_REASON,
 } from "../deploy-control/errors.ts";
-import type { OpenTofuControlStore } from "../deploy-control/store.ts";
+import type { WorkspacePersistenceStore } from "../workspaces/store.ts";
+import type { ProviderConnectionStore } from "./store.ts";
 import {
   effectiveProviderPolicy,
   evaluateProviderConnectionCredentialPolicy,
@@ -270,15 +272,15 @@ export function destroyConnectionCredentialDelivery(
   return [...deliveries.values()].sort((a, b) => compareText(a.connectionId, b.connectionId));
 }
 
-type ProviderBindingReadStore = Pick<
-  OpenTofuControlStore,
-  | "getConnection"
-  | "getInstallConfig"
-  | "getProviderBindingSetByCapsule"
-  | "getWorkspace"
-  | "listConnections"
-  | "listOwnedConnections"
->;
+interface ProviderBindingReadStore extends
+  Pick<ProviderConnectionStore, "getConnection" | "listConnections" | "listOwnedConnections">,
+  Pick<WorkspacePersistenceStore, "getWorkspace"> {
+  getInstallConfig(id: string): Promise<InstallConfig | undefined>;
+  getProviderBindingSetByCapsule(
+    capsuleId: string,
+    environment: string,
+  ): Promise<ProviderBindingSet | undefined>;
+}
 
 export interface ConnectionsServiceDependencies {
   readonly appOwnership?: Pick<AppOwnershipStore, "getOwnership">;

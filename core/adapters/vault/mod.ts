@@ -89,9 +89,10 @@ import {
 import type {
   CommitConnectionTestResultInput,
   ConnectionActorAuthority,
-  OpenTofuControlStore,
-  StoredSecretBlob,
-} from "../../domains/deploy-control/store.ts";
+  ProviderConnectionStore,
+} from "../../domains/connections/store.ts";
+import type { OpenTofuControlStore } from "../../domains/deploy-control/store.ts";
+import type { StoredSecretBlob } from "../../shared/sealed-material.ts";
 import {
   assertWorkspaceManagementAdmission,
   WorkspaceManagementAdmissionConflictError,
@@ -400,10 +401,15 @@ interface ObservedProviderSecretMaterial {
 export type VaultFetch = CredentialDriverFetch;
 
 type VaultControlStore = CapsuleRunCredentialLedger & Pick<
-  OpenTofuControlStore,
+  ProviderConnectionStore,
   | "commitConnectionTestResult"
   | "createConnectionRegistration"
   | "getConnection"
+  | "listConnections"
+  | "markConnectionExpiredIfUnchanged"
+  | "revokeConnectionIfUnchanged"
+> & Pick<
+  OpenTofuControlStore,
   | "getRunnerProfile"
   | "getSecretBlob"
   | "getSource"
@@ -411,9 +417,6 @@ type VaultControlStore = CapsuleRunCredentialLedger & Pick<
   | "getWorkspace"
   | "getWorkspaceManagement"
   | "getWorkspaceMember"
-  | "listConnections"
-  | "markConnectionExpiredIfUnchanged"
-  | "revokeConnectionIfUnchanged"
 >;
 
 export interface StaticSecretConnectionVaultDependencies {
