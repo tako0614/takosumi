@@ -1,4 +1,13 @@
 import {
+  assertWorkspaceBillingBindingRecord,
+  assertWorkspaceBillingClaim,
+  assertWorkspaceBillingIntent,
+  workspaceBillingPreparationMatches,
+  type StoredWorkspaceBillingBindingIntent,
+  type WorkspaceBillingBindingClaimInput,
+  type WorkspaceBillingBindingMutationResult,
+} from "../../../domains/workspace-billing-bindings/store.ts";
+import {
   sharedWorkspaceCreationAllowed,
   validatePersonalWorkspaceBootstrapOwnerMember,
   validateWorkspaceInitialOwner,
@@ -381,13 +390,6 @@ import {
   compatibilityCheckRunCommitDisposition,
   assertCommitBackupRunInput,
   backupRunCommitDisposition,
-  assertWorkspaceBillingIntent,
-  assertWorkspaceBillingClaim,
-  assertWorkspaceBillingBindingRecord,
-  workspaceBillingPreparationMatches,
-  type StoredWorkspaceBillingBindingIntent,
-  type WorkspaceBillingBindingClaimInput,
-  type WorkspaceBillingBindingMutationResult,
   storedCapsuleCompatibilityProviderGraph,
   SourceSnapshotConflictError,
   SourceOwnershipConflictError,

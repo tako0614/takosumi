@@ -1,4 +1,13 @@
 import {
+  assertWorkspaceBillingBindingRecord,
+  assertWorkspaceBillingClaim,
+  assertWorkspaceBillingIntent,
+  workspaceBillingPreparationMatches,
+  type StoredWorkspaceBillingBindingIntent,
+  type WorkspaceBillingBindingClaimInput,
+  type WorkspaceBillingBindingMutationResult,
+} from "../workspace-billing-bindings/store.ts";
+import {
   sharedWorkspaceCreationAllowed,
   validatePersonalWorkspaceBootstrapOwnerMember,
   validateWorkspaceInitialOwner,
@@ -287,10 +296,6 @@ import {
   prepareConnectionRegistration,
   prepareConnectionRevocation,
   prepareConnectionTestResult,
-  assertWorkspaceBillingIntent,
-  assertWorkspaceBillingClaim,
-  assertWorkspaceBillingBindingRecord,
-  workspaceBillingPreparationMatches,
   assertCapsulePlanCreationFence,
   assertPlanRunPreparation,
   assertCapsuleInterfaceMaterializationIntentClaimInput,
@@ -6108,7 +6113,7 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
       : parseWorkspaceMemberRecord(record);
   }
 
-  async getWorkspaceBillingBindingIntent(workspaceId: string): Promise<import("./store.ts").StoredWorkspaceBillingBindingIntent | undefined> {
+  async getWorkspaceBillingBindingIntent(workspaceId: string): Promise<StoredWorkspaceBillingBindingIntent | undefined> {
     const rows = await this.#db.select().from(pgSchema.workspaceBillingIntents).where(eq(pgSchema.workspaceBillingIntents.workspaceId, workspaceId)).limit(1);
     return rows[0] ? this.#decodeWorkspaceBillingIntent(rows[0]) : undefined;
   }
@@ -6118,8 +6123,8 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
     return rows[0] ? this.#decodeWorkspaceBillingBinding(rows[0]) : undefined;
   }
 
-  #decodeWorkspaceBillingIntent(row: typeof pgSchema.workspaceBillingIntents.$inferSelect): import("./store.ts").StoredWorkspaceBillingBindingIntent {
-    const record = row.recordJson as import("./store.ts").StoredWorkspaceBillingBindingIntent;
+  #decodeWorkspaceBillingIntent(row: typeof pgSchema.workspaceBillingIntents.$inferSelect): StoredWorkspaceBillingBindingIntent {
+    const record = row.recordJson as StoredWorkspaceBillingBindingIntent;
     assertWorkspaceBillingIntent(record);
     if (record.workspaceId !== row.workspaceId || record.intentId !== row.intentId || record.billingAuthority !== row.billingAuthority ||
       record.workspaceRef !== row.workspaceRef || record.createdAt !== row.createdAt) throw new TypeError("Workspace billing intent columns disagree");
@@ -6134,7 +6139,7 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
     return structuredClone(record);
   }
 
-  async #workspaceBillingAuthorityMatches(transaction: SqlTransaction, intent: import("./store.ts").StoredWorkspaceBillingBindingIntent): Promise<boolean> {
+  async #workspaceBillingAuthorityMatches(transaction: SqlTransaction, intent: StoredWorkspaceBillingBindingIntent): Promise<boolean> {
     const management = await pgWorkspaceManagementForTransaction(transaction, intent.workspaceId);
     if (management?.managementState !== "active" || management.managementEpoch !== intent.originalAuthority.managementEpoch) return false;
     const snapshot = await this.#workspaceMemberMutationSnapshot(transaction, intent.originalWorkspace, [intent.actorAccountId]);
@@ -6142,7 +6147,7 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
     return actor?.status === "active" && (actor.roles.includes("owner") || actor.roles.includes("admin")) && workspaceMemberExpectedMatches(actor, intent.originalActor);
   }
 
-  async prepareWorkspaceBillingBinding(intent: import("./store.ts").StoredWorkspaceBillingBindingIntent): Promise<import("./store.ts").WorkspaceBillingBindingMutationResult<import("./store.ts").StoredWorkspaceBillingBindingIntent>> {
+  async prepareWorkspaceBillingBinding(intent: StoredWorkspaceBillingBindingIntent): Promise<WorkspaceBillingBindingMutationResult<StoredWorkspaceBillingBindingIntent>> {
     intent = structuredClone(intent);
     assertWorkspaceBillingIntent(intent);
     return await this.#client.transaction(async (transaction) => {
@@ -6165,7 +6170,7 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
     });
   }
 
-  async claimWorkspaceBillingBinding(input: import("./store.ts").WorkspaceBillingBindingClaimInput): Promise<import("./store.ts").WorkspaceBillingBindingMutationResult<WorkspaceBillingBinding>> {
+  async claimWorkspaceBillingBinding(input: WorkspaceBillingBindingClaimInput): Promise<WorkspaceBillingBindingMutationResult<WorkspaceBillingBinding>> {
     input = structuredClone(input);
     assertWorkspaceBillingClaim(input);
     return await this.#client.transaction(async (transaction) => {
