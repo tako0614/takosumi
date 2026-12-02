@@ -2027,6 +2027,44 @@ export function registerInstallDetailCases(mode: string, base: (page: Page, prov
       expect(f.attempts.latest()?.planRunId).toBe(planId);
       expect(f.mutations.filter((entry) => /\/(approve|apply)$/u.test(entry))).toEqual([]);
     });
+    test("a lost settings confirmation survives a transient failure of its readback", async ({ page }) => {
+      const f = await detailFixture(page, base);
+      const attemptPathPattern = /\/api\/v1\/install-plans\/[^/?]+$/u;
+      const readbacks: string[] = [];
+      await page.route(attemptPathPattern, async (route) => {
+        if (route.request().method() !== "GET" || !f.continued()) return route.fallback();
+        readbacks.push(new URL(route.request().url()).pathname);
+        if (readbacks.length === 1) {
+          return route.fulfill({ status: 503, json: { error: "fixture_readback_unavailable" } });
+        }
+        return route.fallback();
+      });
+      await page.addInitScript(() => {
+        const send = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          const response = await send(input, init);
+          if (response.ok && init?.method === "PATCH" &&
+            /^\/api\/v1\/install-plans\/[^/]+$/u.test(new URL(response.url).pathname) &&
+            typeof init.body === "string" && JSON.parse(init.body).continue === true) {
+            // The coordinator accepted the confirmation before the response failed.
+            return new Response(JSON.stringify({ error: "fixture_answer_lost" }), {
+              status: 503,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return response;
+        };
+      });
+      await page.goto(sourceUrl);
+      await openInstallSheet(page);
+      await waitForPlan(page);
+      const attemptPath = `/api/v1/install-plans/${new URL(page.url()).searchParams.get("installPlan")}`;
+      expect(readbacks).toEqual([attemptPath, attemptPath]);
+      expect(f.attempts.log.creates).toHaveLength(1);
+      expect(f.mutations.filter((entry) => entry.startsWith("PATCH "))).toEqual([`PATCH ${attemptPath}`]);
+      expect(f.attempts.latest()?.planRunId).toBe(planId);
+      expect(f.mutations.filter((entry) => /\/(approve|apply)$/u.test(entry))).toEqual([]);
+    });
     test("a stalled reconcile response recovers the saved Plan without another reconcile", async ({ page }) => {
       await page.clock.install();
       const f = await detailFixture(page, base);
