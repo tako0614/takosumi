@@ -45,7 +45,6 @@ import type {
   OutputAllowlistEntry,
   PolicyConfig,
   PublicInstallConfig,
-  PublicCapsule,
 } from "takosumi-contract/install-configs";
 import type { ActivityEvent } from "takosumi-contract/activity";
 import type { Page, PageParams } from "takosumi-contract/pagination";
@@ -60,12 +59,6 @@ import type {
   ProviderResolution,
   PublicProviderResolution,
 } from "takosumi-contract/provider-resolution";
-import {
-  CURRENT_OUTPUT_INCONSISTENT_REASON,
-  type Output,
-  type OutputResponse,
-  type PublicOutput,
-} from "takosumi-contract/outputs";
 import type {
   BackupRecord,
   CreateBackupResponse,
@@ -106,10 +99,8 @@ import {
   controllerErrorResponse,
   isRecord,
   jsonStatus,
-  parseControlPageParams,
   publicApplyActionResponse,
   publicCompatibilityReportResponse,
-  publicStateVersion,
   publicCapsule,
   publicPlanActionResponse,
   publicRun,
@@ -145,8 +136,11 @@ import { handleCapsuleInterfaceLinks } from "./interface-links.ts";
 import { handleCapsuleApp, handleCapsuleRuns } from "./capsule-app.ts";
 import { handleCapsuleActivity } from "./app-activity.ts";
 import {
+  getCapsuleOutput,
   handleCapsuleBackupList,
   handleCapsuleInterfaceMaterializationFailures,
+  listCapsuleStateVersions,
+  publicCapsuleWithAdoptedSourceRevision,
 } from "./capsule-reads.ts";
 import { requireAppAccess, requireOwnerForDelegateCodeChange } from "./app-authorization.ts";
 import type { AppAction } from "takosumi-contract/app-access";
@@ -595,75 +589,6 @@ const API_PATCHABLE_CAPSULE_STATUSES: ReadonlySet<Capsule["status"]> = new Set([
   "error",
 ]);
 
-/**
- * Lists a Capsule's StateVersion ledger for the dashboard session. The caller
- * has already resolved the Capsule and Workspace-permission gated it; storage
- * coordinates and digests stay on the internal seam.
- */
-async function listCapsuleStateVersions(
-  operations: ControlPlaneOperations,
-  capsuleId: string,
-  url: URL,
-): Promise<Response> {
-  const page = parseControlPageParams(url);
-  if (!page.ok) return page.response;
-  const { stateVersions, nextCursor } = await operations.listStateVersions(
-    capsuleId,
-    page.params,
-  );
-  return json({
-    stateVersions: stateVersions.map(publicStateVersion),
-    ...(nextCursor !== undefined ? { nextCursor } : {}),
-  });
-}
-
-/**
- * Follows the already-authorized Capsule's internal current Output cursor.
- * A missing cursor is the normal pre-apply state. A dangling or mismatched
- * cursor is ledger corruption and fails closed instead of returning unrelated
- * Workspace data.
- */
-async function getCapsuleOutput(
-  operations: ControlPlaneOperations,
-  capsule: Capsule,
-): Promise<Response> {
-  const outputId = capsule.currentOutputId;
-  if (!outputId) {
-    return json({ output: null } satisfies OutputResponse);
-  }
-  const output = await operations.getOutput(outputId);
-  if (!isCurrentOutputForCapsule(output, capsule, outputId)) {
-    return errorJson(
-      "failed_precondition",
-      "Capsule current Output is inconsistent.",
-      409,
-      undefined,
-      {},
-      { reason: CURRENT_OUTPUT_INCONSISTENT_REASON },
-    );
-  }
-  return json({ output: publicOutput(output) } satisfies OutputResponse);
-}
-
-function isCurrentOutputForCapsule(
-  output: Output | undefined,
-  capsule: Capsule,
-  outputId: string,
-): output is Output {
-  return Boolean(
-    output &&
-    output.id === outputId &&
-    output.workspaceId === capsule.workspaceId &&
-    output.capsuleId === capsule.id &&
-    output.stateGeneration === capsule.currentStateGeneration,
-  );
-}
-
-function publicOutput(output: Output): PublicOutput {
-  const { rawArtifactRef: _rawArtifactRef, ...publicRecord } = output;
-  return publicRecord;
-}
-
 async function getCapsule(
   operations: ControlPlaneOperations,
   capsuleId: string,
@@ -675,19 +600,6 @@ async function getCapsule(
       capsule,
     ),
   });
-}
-
-async function publicCapsuleWithAdoptedSourceRevision(
-  operations: ControlPlaneOperations,
-  capsule: Capsule,
-): Promise<PublicCapsule> {
-  const projected = publicCapsule(capsule);
-  if (capsule.status === "destroyed" || !capsule.currentStateVersionId) return projected;
-  const adoptedSourceRevision =
-    await operations.getCapsuleAdoptedSourceRevision(capsule.id);
-  return adoptedSourceRevision
-    ? { ...projected, adoptedSourceRevision }
-    : projected;
 }
 
 async function patchCapsule(

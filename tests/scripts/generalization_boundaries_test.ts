@@ -1212,6 +1212,10 @@ describe("generalization boundary scanner", () => {
         content: 'if (message.includes("connection pending")) return true;',
       },
       {
+        path: "accounts/service/src/control/capsule-reads.ts",
+        content: 'if (error.message.includes("current Output")) return retry;',
+      },
+      {
         path: "core/api/deploy_control_shared.ts",
         content: 'if (message === "duplicate") return sanitized;',
       },
@@ -1230,7 +1234,7 @@ describe("generalization boundary scanner", () => {
       },
     ]);
 
-    expect(violations).toHaveLength(6);
+    expect(violations).toHaveLength(7);
     expect(new Set(violations.map((violation) => violation.ruleId))).toEqual(
       new Set(["control-error-message-inference"]),
     );

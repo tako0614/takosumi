@@ -1,13 +1,17 @@
 /**
- * Per-app replacements for Workspace-addressed reads (TASK-0118 Phase 9.1):
- * the app's backups and its Interface materialization failures (with their
- * retry). The `/capsules/:id` dispatcher has already applied the ordinary
- * per-app decision (`view` for reads, `update` for a retry); nothing here
- * reads Workspace membership.
+ * Capsule projections and per-app reads after the `/capsules/:id` dispatcher
+ * authorizes the caller (`view` for reads, `update` for a materialization retry).
  */
-import type { Capsule } from "takosumi-contract/install-configs";
+import type { ListStateVersionsResponse } from "@takosumi/internal/deploy-control-api";
+import type { Capsule, CapsuleAdoptedSourceRevision, PublicCapsule } from "takosumi-contract/capsules";
+import {
+  CURRENT_OUTPUT_INCONSISTENT_REASON,
+  type Output,
+  type OutputResponse,
+  type PublicOutput,
+} from "takosumi-contract/outputs";
 import type { ListBackupsResponse } from "takosumi-contract/backups";
-import { clampPageLimit } from "takosumi-contract/pagination";
+import { clampPageLimit, type PageParams } from "takosumi-contract/pagination";
 import {
   errorJson,
   json,
@@ -19,8 +23,96 @@ import { parseLimit } from "./parse.ts";
 import {
   controlPlaneUnavailable,
   parseControlPageParams,
+  publicCapsule,
+  publicStateVersion,
   type ControlDispatchContext,
 } from "./shared.ts";
+
+/**
+ * Lists a Capsule's StateVersion ledger for the dashboard session. The caller
+ * has already resolved the Capsule and Workspace-permission gated it; storage
+ * coordinates and digests stay on the internal seam.
+ */
+export async function listCapsuleStateVersions(
+  operations: {
+    listStateVersions(capsuleId: string, params: PageParams): Promise<ListStateVersionsResponse>;
+  },
+  capsuleId: string,
+  url: URL,
+): Promise<Response> {
+  const page = parseControlPageParams(url);
+  if (!page.ok) return page.response;
+  const { stateVersions, nextCursor } = await operations.listStateVersions(
+    capsuleId,
+    page.params,
+  );
+  return json({
+    stateVersions: stateVersions.map(publicStateVersion),
+    ...(nextCursor !== undefined ? { nextCursor } : {}),
+  });
+}
+
+/**
+ * Follows the already-authorized Capsule's internal current Output cursor.
+ * A missing cursor is the normal pre-apply state. A dangling or mismatched
+ * cursor is ledger corruption and fails closed instead of returning unrelated
+ * Workspace data.
+ */
+export async function getCapsuleOutput(
+  operations: { getOutput(id: string): Promise<Output | undefined> },
+  capsule: Capsule,
+): Promise<Response> {
+  const outputId = capsule.currentOutputId;
+  if (!outputId) {
+    return json({ output: null } satisfies OutputResponse);
+  }
+  const output = await operations.getOutput(outputId);
+  if (!isCurrentOutputForCapsule(output, capsule, outputId)) {
+    return errorJson(
+      "failed_precondition",
+      "Capsule current Output is inconsistent.",
+      409,
+      undefined,
+      {},
+      { reason: CURRENT_OUTPUT_INCONSISTENT_REASON },
+    );
+  }
+  return json({ output: publicOutput(output) } satisfies OutputResponse);
+}
+
+function isCurrentOutputForCapsule(
+  output: Output | undefined,
+  capsule: Capsule,
+  outputId: string,
+): output is Output {
+  return Boolean(
+    output &&
+    output.id === outputId &&
+    output.workspaceId === capsule.workspaceId &&
+    output.capsuleId === capsule.id &&
+    output.stateGeneration === capsule.currentStateGeneration,
+  );
+}
+
+function publicOutput(output: Output): PublicOutput {
+  const { rawArtifactRef: _rawArtifactRef, ...publicRecord } = output;
+  return publicRecord;
+}
+
+export async function publicCapsuleWithAdoptedSourceRevision(
+  operations: {
+    getCapsuleAdoptedSourceRevision(capsuleId: string): Promise<CapsuleAdoptedSourceRevision | undefined>;
+  },
+  capsule: Capsule,
+): Promise<PublicCapsule> {
+  const projected = publicCapsule(capsule);
+  if (capsule.status === "destroyed" || !capsule.currentStateVersionId) return projected;
+  const adoptedSourceRevision =
+    await operations.getCapsuleAdoptedSourceRevision(capsule.id);
+  return adoptedSourceRevision
+    ? { ...projected, adoptedSourceRevision }
+    : projected;
+}
 
 /** `GET /api/v1/capsules/:id/backups`: backups taken of this app, newest first. */
 export async function handleCapsuleBackupList(
