@@ -1,6 +1,6 @@
 // runner/lib/exec.ts
 //
-// Subprocess execution + OpenTofu plan/output readers + capped HTTP body reader.
+// Subprocess execution + OpenTofu plan/output readers.
 //
 // Pure code-motion out of runner/entrypoint.ts (P3 god-file split). No
 // behavior change; see runner/entrypoint.ts for the re-exported public surface.
@@ -26,6 +26,7 @@ import {
 import { noteRunDeadlineReached, remainingRunBudgetMs } from "./run_deadline.ts";
 
 export type { SpawnedCommand } from "./types.ts";
+export { readResponseBytesWithCap } from "./transport.ts";
 
 /**
  * Upper bound of the window between asking a command the run deadline is
@@ -37,43 +38,6 @@ export type { SpawnedCommand } from "./types.ts";
  * by its own profile timeout keeps exactly its previous behaviour.
  */
 const COMMAND_INTERRUPT_GRACE_MAX_MS = 30_000;
-
-export async function readResponseBytesWithCap(
-  response: Pick<Request, "headers" | "body">,
-  maxBytes: number,
-  label: string,
-): Promise<Uint8Array<ArrayBuffer>> {
-  const declared = response.headers.get("content-length");
-  if (declared !== null) {
-    const parsed = Number.parseInt(declared, 10);
-    if (Number.isFinite(parsed) && parsed > maxBytes) {
-      await response.body?.cancel().catch(() => {});
-      throw new Error(`${label} declares ${parsed} bytes, cap is ${maxBytes}`);
-    }
-  }
-  if (!response.body) return new Uint8Array();
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => {});
-      throw new Error(`${label} exceeds ${maxBytes} bytes`);
-    }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
-}
 
 export async function runRequiredCommand(
   command: readonly string[],

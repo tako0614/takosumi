@@ -46,7 +46,8 @@ import {
   shredCredentialDir,
 } from "./util.ts";
 import { redactCredentialOutput } from "./redaction.ts";
-import { readResponseBytesWithCap, runRequiredCommand, runCommand } from "./exec.ts";
+import { runRequiredCommand, runCommand } from "./exec.ts";
+import { readResponseBytesWithCap } from "./transport.ts";
 import { enterCommandPhaseHome } from "./phase_home.ts";
 import { readGitCurlRuntime } from "./git_curl_runtime.ts";
 import {
