@@ -25,8 +25,13 @@ import {
   UI_SURFACE_INTERFACE_VERSION,
   UI_SURFACE_OPEN_PERMISSION,
 } from "takosumi-contract";
-import { decodeCursor, encodeCursor } from "takosumi-contract/pagination";
 import { errorJson, json, methodNotAllowed, stringValue } from "../http-helpers.ts";
+import {
+  decodeLauncherCursor,
+  encodeLauncherCursor,
+  isLauncherSurfaceCursor,
+  LAUNCHER_MAX_APPS,
+} from "./app-launcher-cursor.ts";
 import { accountAppAllowed, resolveAccountAppScope } from "./app-scope.ts";
 import {
   controlPlaneUnavailable,
@@ -35,15 +40,11 @@ import {
 } from "./shared.ts";
 
 const LAUNCHER_DEFAULT_APPS = 20;
-const LAUNCHER_MAX_APPS = 50;
 /** Launcher candidates in one store page. */
 const LAUNCHER_SURFACES_PER_PAGE = 50;
 /** Match the app view's bounded candidate-page window. */
 const LAUNCHER_SURFACE_PAGE_LIMIT = 5;
 const LAUNCHER_READ_CONCURRENCY = 8;
-/** Distinguishes launcher cursors from other keyset cursors. */
-const LAUNCHER_CURSOR_MARK = "ui-surfaces";
-const LAUNCHER_SURFACE_CURSOR_MARK = "ui-surfaces:surface";
 /**
  * Candidate apps one page may decide for a restricted credential (a
  * delegate app's token decides each of its user's apps); the page ends
@@ -80,36 +81,10 @@ export async function handleAccountUiSurfaces(
   const capsuleId = stringValue(rawCapsuleId ?? undefined);
   const page = parseControlPageParams(ctx.url);
   if (!page.ok) return page.response;
-  let after: string | undefined;
-  const pending = new Map<string, string>();
-  if (page.params.cursor !== undefined) {
-    const cursor = decodeCursor(page.params.cursor);
-    if (cursor?.createdAt === LAUNCHER_CURSOR_MARK) {
-      after = cursor.id;
-    } else if (cursor?.createdAt === LAUNCHER_SURFACE_CURSOR_MARK) {
-      try {
-        const value = JSON.parse(cursor.id) as { after?: unknown; pending?: unknown; capsuleId?: unknown } | null;
-        if (!value || typeof value.after !== "string" || !value.after ||
-          value.capsuleId !== (capsuleId ?? null) || !Array.isArray(value.pending) ||
-          value.pending.length === 0 || value.pending.length > LAUNCHER_MAX_APPS) throw new Error();
-        after = value.after;
-        let previous: string | undefined;
-        for (const entry of value.pending) {
-          if (!Array.isArray(entry) || entry.length !== 2 ||
-            typeof entry[0] !== "string" || !entry[0] || entry[0] > after ||
-            (previous !== undefined && entry[0] <= previous) || typeof entry[1] !== "string") throw new Error();
-          const position = decodeCursor(entry[1]);
-          if (!position?.createdAt || !position.id) throw new Error();
-          pending.set(entry[0], entry[1]);
-          previous = entry[0];
-        }
-      } catch {
-        return errorJson("invalid_request", "cursor is malformed", 400);
-      }
-    } else {
-      return errorJson("invalid_request", "cursor is malformed", 400);
-    }
-  }
+  const cursor = decodeLauncherCursor(page.params.cursor, capsuleId);
+  if (!cursor) return errorJson("invalid_request", "cursor is malformed", 400);
+  let after = cursor.after;
+  const pending = cursor.pending;
   const limit = Math.min(page.params.limit ?? LAUNCHER_DEFAULT_APPS, LAUNCHER_MAX_APPS);
   const resolved = await resolveAccountAppScope(ctx, {
     expandDelegate: true,
@@ -142,8 +117,7 @@ export async function handleAccountUiSurfaces(
   let remainingExtraPages = LAUNCHER_MAX_APPS - window.length;
   let surfacesIncomplete = false;
   const retainContinuation = (appId: string, cursor: string | undefined): void => {
-    const position = decodeCursor(cursor);
-    if (position?.createdAt && position.id) continuations.set(appId, cursor!);
+    if (isLauncherSurfaceCursor(cursor)) continuations.set(appId, cursor);
     else surfacesIncomplete = true;
   };
   let next = 0;
@@ -193,18 +167,12 @@ export async function handleAccountUiSurfaces(
   );
   // Carry only bounded keyset positions, never rows or authorization. Apps
   // already completed before `after` must not be delivered again on resumption.
-  const nextCursor = continuations.size > 0
-    ? encodeCursor({
-      createdAt: LAUNCHER_SURFACE_CURSOR_MARK,
-      id: JSON.stringify({
-        after,
-        pending: [...continuations].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0),
-        capsuleId: capsuleId ?? null,
-      }),
-    })
-    : examined < candidates.length && after
-    ? encodeCursor({ createdAt: LAUNCHER_CURSOR_MARK, id: after })
-    : undefined;
+  const nextCursor = encodeLauncherCursor({
+    after,
+    pending: continuations,
+    capsuleId,
+    hasMoreApps: examined < candidates.length,
+  });
   return json(
     {
       interfaces: perApp.flat(),
