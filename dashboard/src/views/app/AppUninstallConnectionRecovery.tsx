@@ -8,7 +8,7 @@ import { providerName } from "../../lib/app-page.ts";
 import { getCapsuleProviderBindingSet, listProviderConnectionsWithSignal, type CapsuleAppView } from "../../lib/control-api.ts";
 import { providerConnectionDisplayName } from "../../lib/provider-connections.ts";
 import { appUninstallRecoveryConnections, isUninstallReplacementReady, readUninstallPreflight } from "../../lib/capsule-uninstall.ts";
-import { verifiedCloudflareAccountId } from "../../../../providers/cloudflare/settings.ts";
+import { verifiedCloudflareAccountId } from "../../../../providers/cloudflare/connection-verification.ts";
 
 function replacementConnectionLabel(connection: ProviderConnection, original: boolean, now?: number): string {
   const displayName = providerConnectionDisplayName(connection);
