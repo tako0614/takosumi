@@ -6,7 +6,7 @@ import type { RepositoryManifestDocument } from "takosumi-contract/repository-ma
 import type { Source, SourceSnapshot } from "takosumi-contract/sources";
 import {
   adoptRepoOwnedInstallConfig,
-  previewRepoOwnedInstallConfig,
+  ensureRepoOwnedInstallConfig,
 } from "../../../../accounts/service/src/control/repo-owned-install-config.ts";
 import type { ControlPlaneOperations } from "../../../../accounts/service/src/control-operations.ts";
 import { mergeInstallContextVariables } from "../../../../core/domains/deploy-control/validation.ts";
@@ -177,7 +177,7 @@ describe("repository-owned install context mappings", () => {
     });
     expect(JSON.stringify(adopted)).not.toContain(source.workspaceId);
 
-    const preview = await previewRepoOwnedInstallConfig(input(base, ops));
+    const preview = await ensureRepoOwnedInstallConfig(input(base, ops));
     expect(preview.status).toBe("accepted");
     if (preview.status !== "accepted") return;
     expect(preview.installConfig.installContextVariableMapping).toEqual(
@@ -221,7 +221,7 @@ describe("repository-owned install context mappings", () => {
       });
     }
 
-    const retry = await previewRepoOwnedInstallConfig(input(base, ops));
+    const retry = await ensureRepoOwnedInstallConfig(input(base, ops));
     expect(retry.status).toBe("accepted");
     if (retry.status !== "accepted") return;
     expect(retry.installConfig.id).toBe(preview.installConfig.id);
@@ -230,7 +230,7 @@ describe("repository-owned install context mappings", () => {
       id: base.id,
       installContextVariableMapping: { legacy_capsule: "capsule_id" },
     });
-    const changed = await previewRepoOwnedInstallConfig(
+    const changed = await ensureRepoOwnedInstallConfig(
       input(changedBaseMap),
     );
     expect(changed.status).toBe("accepted");

@@ -130,8 +130,8 @@ import {
   stringRecordValue,
 } from "./parse.ts";
 import {
+  ensureRepoOwnedInstallConfig,
   latestSourceSnapshotForSource,
-  previewRepoOwnedInstallConfig,
   resolveRepoOwnedInstallModulePath,
 } from "./repo-owned-install-config.ts";
 import {
@@ -557,7 +557,7 @@ export async function handleSources(
           400,
         );
       }
-      const preview = await previewRepoOwnedInstallConfig({
+      const preview = await ensureRepoOwnedInstallConfig({
         operations,
         source,
         sourceSnapshot: latestSnapshot,
