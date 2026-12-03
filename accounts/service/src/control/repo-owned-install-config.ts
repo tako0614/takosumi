@@ -93,8 +93,9 @@ export interface RepoOwnedInstallConfigAdoptionInput {
   readonly compatibilityReport?: CapsuleCompatibilityReport;
   readonly requireReviewedValues?: boolean;
   /**
-   * Exact active Workspace-management authority captured before async
-   * preparation. It is forwarded only to the durable insert-only write.
+   * Exact Workspace-management authority captured before async preparation.
+   * Used for a compatibility check when a report is missing and for the
+   * insert-only InstallConfig write when ensuring a preview.
    */
   readonly expectedWorkspaceManagementAuthority?: WorkspaceManagementAuthority;
 }
@@ -504,20 +505,33 @@ export type RepoOwnedInstallConfigPreviewResult =
       readonly installConfig: InstallConfig;
     };
 
-/**
- * Persist an idempotent DB-owned preview before the dashboard renders setup.
- * Its identity is derived from the exact snapshot/module/base configuration and
- * compiled result, so retries cannot create unbounded catalog rows.
- */
-export async function previewRepoOwnedInstallConfig(
-  input: RepoOwnedInstallConfigAdoptionInput & {
-    readonly compatibilityReport: CapsuleCompatibilityReport;
-    readonly installingPrincipalId: string;
-    /** Optional coordinator scope for one create-only initial authority. */
-    readonly identityScope?: string;
-    /** False returns the exact row without writing it ahead of the atomic create. */
-    readonly persist?: boolean;
+type RepoOwnedInstallConfigPreviewInput = RepoOwnedInstallConfigAdoptionInput & {
+  readonly compatibilityReport: CapsuleCompatibilityReport;
+  readonly installingPrincipalId: string;
+  /** Optional coordinator scope for one create-only initial authority. */
+  readonly identityScope?: string;
+};
+
+/** Resolve the exact configuration from an existing report without persisting it. */
+export function previewRepoOwnedInstallConfig(
+  input: RepoOwnedInstallConfigPreviewInput & {
+    /** Retained for Plan callers that explicitly request a read-only preview. */
+    readonly persist?: false;
   },
+): Promise<RepoOwnedInstallConfigPreviewResult> {
+  return resolveRepoOwnedInstallConfig(input, "preview");
+}
+
+/** Ensure an exact, idempotent DB-owned preview before the dashboard renders setup. */
+export function ensureRepoOwnedInstallConfig(
+  input: RepoOwnedInstallConfigPreviewInput,
+): Promise<RepoOwnedInstallConfigPreviewResult> {
+  return resolveRepoOwnedInstallConfig(input, "ensure");
+}
+
+async function resolveRepoOwnedInstallConfig(
+  input: RepoOwnedInstallConfigPreviewInput,
+  mode: "preview" | "ensure",
 ): Promise<RepoOwnedInstallConfigPreviewResult> {
   const adoption = await adoptRepoOwnedInstallConfig({
     ...input,
@@ -629,7 +643,7 @@ export async function previewRepoOwnedInstallConfig(
     // concurrent retry converge through the create-if-absent store seam.
   }
 
-  if (input.persist === false) {
+  if (mode === "preview") {
     return { status: "accepted", installConfig: expected };
   }
   const created = await input.operations.capsules.createInstallConfigIfAbsent(

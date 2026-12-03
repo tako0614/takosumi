@@ -12,6 +12,7 @@ import {
   adoptRepoOwnedInstallConfig,
   hydrateRepoOwnedStoreConfig,
   neutralInstallPresentation,
+  ensureRepoOwnedInstallConfig,
   previewRepoOwnedInstallConfig,
   resolveRepoOwnedInstallModulePath,
   type RepoOwnedInstallConfigAdoptionInput,
@@ -674,13 +675,19 @@ test("repository install preview recovers only its full deterministic config ide
     compatibilityReport,
   } as const;
 
-  const first = await previewRepoOwnedInstallConfig(input);
+  const preview = await previewRepoOwnedInstallConfig(input);
+  expect(preview.status).toBe("accepted");
+  if (preview.status !== "accepted") throw new Error("preview was not accepted");
+  expect(stored).toBeUndefined();
+
+  const first = await ensureRepoOwnedInstallConfig(input);
   expect(first.status).toBe("accepted");
-  if (first.status !== "accepted") throw new Error("preview was not accepted");
+  if (first.status !== "accepted") throw new Error("preview was not persisted");
+  expect(first.installConfig.id).toBe(preview.installConfig.id);
   expect(stored).toEqual(first.installConfig);
 
   stored = { ...first.installConfig, modulePath: "different/module" };
-  const conflicted = await previewRepoOwnedInstallConfig(input);
+  const conflicted = await ensureRepoOwnedInstallConfig(input);
   expect(conflicted).toMatchObject({
     status: "invalid",
     diagnostic: {
@@ -737,7 +744,7 @@ test("preview reads uncaptured repository presentation from the adopted module",
       createInstallConfigIfAbsent: async () => true,
     },
   } as unknown as ControlPlaneOperations;
-  const result = await previewRepoOwnedInstallConfig({
+  const result = await ensureRepoOwnedInstallConfig({
     operations,
     source,
     sourceSnapshot: snapshotForNestedModule,
@@ -831,7 +838,7 @@ test("repository runtime profile is carried into the deterministic preview", asy
   if (adopted.status !== "accepted") return;
   expect(adopted.runtimeBindingMaterialization).toEqual(runtimeProfile);
 
-  const preview = await previewRepoOwnedInstallConfig(input);
+  const preview = await ensureRepoOwnedInstallConfig(input);
   expect(preview.status).toBe("accepted");
   if (preview.status !== "accepted") return;
   expect(preview.installConfig.runtimeBindingMaterialization).toEqual(
