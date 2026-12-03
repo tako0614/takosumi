@@ -262,15 +262,16 @@ async function listInstallConfigs(
     view.view === "store"
       ? sharedConfigs.filter((config) => config.store?.source !== undefined)
       : [...sharedConfigs, ...scoped]
-  ).sort(
-    (a, b) =>
-      a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
-  );
+  ).sort(compareInstallConfigs);
   const { items, nextCursor } = pageSorted(merged, page.params);
   return json({
     installConfigs: items.map(publicInstallConfig),
     ...(nextCursor !== undefined ? { nextCursor } : {}),
   });
+}
+
+export function compareInstallConfigs(a: InstallConfig, b: InstallConfig): number {
+  return a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
 }
 
 export function isSelectableInstallConfig(config: InstallConfig): boolean {
