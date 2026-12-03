@@ -10,8 +10,8 @@
 import {
   type HostedResourceInventoryItem,
   listHostedResourceInventoryPage,
-  loadHostedResourceContribution,
 } from "./hosted-resources.ts";
+import { loadHostedResourceContribution } from "./hosted-resource-catalog.ts";
 
 /** Upper bound on pages read for one app page view. */
 export const APP_HOSTED_RESOURCE_PAGE_LIMIT = 8;
