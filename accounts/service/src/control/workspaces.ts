@@ -63,10 +63,6 @@ import type {
   PublicProviderResolution,
 } from "takosumi-contract/provider-resolution";
 import type {
-  PublicStateVersion,
-  StateVersion,
-} from "takosumi-contract/state-versions";
-import type {
   BackupRecord,
   CreateBackupResponse,
   CreateRestoreRequest,
@@ -107,7 +103,6 @@ import {
   parseControlPageParams,
   publicApplyActionResponse,
   publicCompatibilityReportResponse,
-  publicStateVersion,
   publicCapsule,
   publicPlanActionResponse,
   publicRun,
@@ -146,6 +141,7 @@ import {
 } from "./run-group-retirement.ts";
 import { handleWorkspaceInstallPlans } from "./install-plans.ts";
 import { handleWorkspaceInstalledApps } from "./installed-apps.ts";
+import { readWorkspaceCurrentStateVersions } from "./workspace-current-state-versions.ts";
 
 function sourceWorkspaceId(
   source: Readonly<{ workspaceId?: string }>,
@@ -1380,116 +1376,12 @@ async function listWorkspaceCurrentStateVersions(
   );
   if (listed instanceof Response) return listed;
   const { items, nextCursor } = listed;
-  const stateVersions = operations.listStateVersionsByIds
-    ? await listCurrentStateVersionsFromIdsRead(operations, workspaceId, items)
-    : operations.listStateVersionsByWorkspace
-      ? await listCurrentStateVersionsFromWorkspaceRead(
-          operations,
-          workspaceId,
-          items,
-        )
-      : await listCurrentStateVersionsFromSingleReads(
-          operations,
-          workspaceId,
-          items,
-        );
+  const stateVersions = await readWorkspaceCurrentStateVersions(operations, workspaceId, items);
   return json({
     stateVersions,
     ...(nextCursor !== undefined ? { nextCursor } : {}),
   });
 }
-
-async function listCurrentStateVersionsFromWorkspaceRead(
-  operations: ControlPlaneOperations,
-  workspaceId: string,
-  capsules: readonly Capsule[],
-): Promise<readonly PublicStateVersion[]> {
-  const currentIds = new Set(currentStateVersionIds(capsules));
-  if (currentIds.size === 0) return [];
-  const byId = publicStateVersionMap(
-    (await operations.listStateVersionsByWorkspace!(workspaceId)).filter(
-      (stateVersion) => currentIds.has(stateVersion.id),
-    ),
-    workspaceId,
-  );
-  return currentStateVersionsInCapsuleOrder(capsules, byId);
-}
-
-async function listCurrentStateVersionsFromIdsRead(
-  operations: ControlPlaneOperations,
-  workspaceId: string,
-  capsules: readonly Capsule[],
-): Promise<readonly PublicStateVersion[]> {
-  const currentIds = currentStateVersionIds(capsules);
-  if (currentIds.length === 0) return [];
-  const byId = publicStateVersionMap(
-    await operations.listStateVersionsByIds!(currentIds),
-    workspaceId,
-  );
-  return currentStateVersionsInCapsuleOrder(capsules, byId);
-}
-
-function currentStateVersionIds(
-  capsules: readonly Capsule[],
-): readonly string[] {
-  return capsules
-    .map(capsuleCurrentStateVersionId)
-    .filter((id): id is string => id !== undefined && id.length > 0);
-}
-
-function capsuleCurrentStateVersionId(capsule: Capsule): string | undefined {
-  return capsule.currentStateVersionId ?? capsule.currentStateVersionId;
-}
-
-function publicStateVersionMap(
-  stateVersions: readonly StateVersion[],
-  workspaceId: string,
-): ReadonlyMap<string, PublicStateVersion> {
-  return new Map(
-    stateVersions
-      .filter((stateVersion) => stateVersion.workspaceId === workspaceId)
-      .map((stateVersion) => [
-        stateVersion.id,
-        publicStateVersion(stateVersion),
-      ]),
-  );
-}
-
-function currentStateVersionsInCapsuleOrder(
-  capsules: readonly Capsule[],
-  stateVersionsById: ReadonlyMap<string, PublicStateVersion>,
-): readonly PublicStateVersion[] {
-  return capsules
-    .map((capsule) => {
-      const id = capsuleCurrentStateVersionId(capsule);
-      return id ? stateVersionsById.get(id) : undefined;
-    })
-    .filter((row): row is PublicStateVersion => row !== undefined);
-}
-
-async function listCurrentStateVersionsFromSingleReads(
-  operations: ControlPlaneOperations,
-  workspaceId: string,
-  capsules: readonly Capsule[],
-): Promise<readonly PublicStateVersion[]> {
-  const stateVersions = await Promise.all(
-    capsules.map(async (capsule) => {
-      const currentId = capsuleCurrentStateVersionId(capsule);
-      if (!currentId) return undefined;
-      try {
-        const { stateVersion } = await operations.getStateVersion(currentId);
-        if (stateVersion.workspaceId !== workspaceId) return undefined;
-        return publicStateVersion(stateVersion);
-      } catch {
-        return undefined;
-      }
-    }),
-  );
-  return stateVersions.filter(
-    (row): row is PublicStateVersion => row !== undefined,
-  );
-}
-
 
 async function createRestoreRun(
   request: Request,
