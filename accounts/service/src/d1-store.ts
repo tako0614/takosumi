@@ -378,6 +378,39 @@ function duplicateBearerCandidate(
   );
 }
 
+// Key-based document operations use the persisted bucket to select the row shape.
+interface D1AccountDocumentRecords {
+  readonly access_tokens: TokenRecord;
+  readonly account_sessions: AccountSessionRecord;
+  readonly accounts: TakosumiAccountRecord;
+  readonly auth_code_token_links: AuthCodeTokenLinkDocument;
+  readonly authorization_codes: AuthorizationCodeRecord;
+  readonly consumed_authorization_codes: ConsumedAuthCodeDocument;
+  readonly oidc_clients: OidcClientRecord;
+  readonly passkey_challenges: PasskeyChallengeDocument;
+  readonly passkey_credentials: PasskeyCredentialRecord;
+  readonly personal_access_token_secrets: { readonly tokenId: string };
+  readonly personal_access_tokens: PersonalAccessTokenRecord;
+  readonly privacy_requests: PrivacyRequestRecord;
+  readonly refresh_chain_access_tokens: RefreshChainAccessTokenDocument;
+  readonly refresh_chain_links: RefreshChainLinkDocument;
+  readonly refresh_tokens: TokenRecord;
+  readonly revoked_refresh_roots: RevokedRefreshRootDocument;
+  readonly upstream_identities: UpstreamIdentityRecord;
+}
+
+type D1DocumentBucket = keyof D1AccountDocumentRecords;
+
+// Writes need a single bucket so the record matches the bucket receiving it.
+type D1DocumentWriteRecord<
+  Bucket extends D1DocumentBucket,
+  Selection = Bucket,
+> = Bucket extends D1DocumentBucket
+  ? [Selection] extends [Bucket]
+    ? D1AccountDocumentRecords[Bucket]
+    : never
+  : never;
+
 class D1AccountsDocumentIndexStore {
   readonly #binding: D1Database;
   readonly #db: D1AccountsDrizzleDatabase;
@@ -387,10 +420,10 @@ class D1AccountsDocumentIndexStore {
     this.#db = drizzle(binding as never, { schema: d1AccountsSchema });
   }
 
-  async put<T>(
-    bucket: string,
+  async put<Bucket extends D1DocumentBucket>(
+    bucket: Bucket,
     key: string,
-    record: T,
+    record: NoInfer<D1DocumentWriteRecord<Bucket>>,
     indexes: readonly D1IndexEntry[],
   ): Promise<void> {
     const document = JSON.stringify(record);
@@ -409,7 +442,7 @@ class D1AccountsDocumentIndexStore {
   }
 
   async refreshIndexEntries(
-    bucket: string,
+    bucket: D1DocumentBucket,
     key: string,
     indexes: readonly D1IndexEntry[],
   ): Promise<void> {
@@ -421,7 +454,10 @@ class D1AccountsDocumentIndexStore {
     ]);
   }
 
-  async get<T>(bucket: string, key: string): Promise<T | undefined> {
+  async get<Bucket extends D1DocumentBucket>(
+    bucket: Bucket,
+    key: string,
+  ): Promise<D1AccountDocumentRecords[Bucket] | undefined> {
     const row = await this.#db
       .select({ document: d1AccountsDocuments.document })
       .from(d1AccountsDocuments)
@@ -432,10 +468,10 @@ class D1AccountsDocumentIndexStore {
         ),
       )
       .get();
-    return row ? (JSON.parse(row.document) as T) : undefined;
+    return row ? (JSON.parse(row.document) as D1AccountDocumentRecords[Bucket]) : undefined;
   }
 
-  async delete(bucket: string, key: string): Promise<void> {
+  async delete(bucket: D1DocumentBucket, key: string): Promise<void> {
     await this.#runAtomic([
       this.#binding
         .prepare(
@@ -483,17 +519,19 @@ class D1AccountsDocumentIndexStore {
     return rows.map((row) => JSON.parse(row.document) as T);
   }
 
-  async listBucket<T>(bucket: string): Promise<T[]> {
+  async listBucket<Bucket extends D1DocumentBucket>(
+    bucket: Bucket,
+  ): Promise<D1AccountDocumentRecords[Bucket][]> {
     const rows = await this.#db
       .select({ document: d1AccountsDocuments.document })
       .from(d1AccountsDocuments)
       .where(eq(d1AccountsDocuments.bucket, bucket))
       .orderBy(asc(d1AccountsDocuments.key));
-    return rows.map((row) => JSON.parse(row.document) as T);
+    return rows.map((row) => JSON.parse(row.document) as D1AccountDocumentRecords[Bucket]);
   }
 
   #deleteDocumentIndexEntriesStatement(
-    bucket: string,
+    bucket: D1DocumentBucket,
     key: string,
   ): D1PreparedStatement {
     return this.#binding
@@ -504,7 +542,7 @@ class D1AccountsDocumentIndexStore {
   }
 
   #insertIndexEntryStatement(
-    bucket: string,
+    bucket: D1DocumentBucket,
     key: string,
     index: D1IndexEntry,
   ): D1PreparedStatement {
@@ -908,7 +946,7 @@ export class D1AccountsStore implements AccountsStore {
     sessionId: string,
   ): Promise<AccountSessionRecord | undefined> {
     const sessionHash = await this.#hashSessionId(sessionId);
-    const stored = await this.#get<AccountSessionRecord>(
+    const stored = await this.#get(
       "account_sessions",
       sessionHash,
     );
@@ -1059,7 +1097,7 @@ export class D1AccountsStore implements AccountsStore {
   async findPersonalAccessToken(
     token: string,
   ): Promise<PersonalAccessTokenRecord | undefined> {
-    const secret = await this.#get<{ tokenId: string }>(
+    const secret = await this.#get(
       "personal_access_token_secrets",
       await hashSecret(token),
     );
@@ -1072,7 +1110,7 @@ export class D1AccountsStore implements AccountsStore {
     subject: TakosumiSubject,
     tokenId: string,
   ): Promise<PersonalAccessTokenRecord | undefined> {
-    const record = await this.#get<PersonalAccessTokenRecord>(
+    const record = await this.#get(
       "personal_access_tokens",
       tokenId,
     );
@@ -1264,7 +1302,7 @@ export class D1AccountsStore implements AccountsStore {
     // rather than minting a second child family. The previous read-then-#put
     // overwrote the child link, letting two concurrent rotations both
     // "succeed" and double-spend the parent.
-    return await this.#putIfAbsentWithIndexes<RefreshChainLinkDocument>(
+    return await this.#putIfAbsentWithIndexes(
       "refresh_chain_links",
       parentHash,
       { parentHash, childHash, rootHash, createdAt: Date.now() },
@@ -1281,7 +1319,7 @@ export class D1AccountsStore implements AccountsStore {
 
   async getRefreshChainChild(token: string): Promise<string | undefined> {
     const hash = await hashSecret(token);
-    const link = await this.#get<RefreshChainLinkDocument>(
+    const link = await this.#get(
       "refresh_chain_links",
       hash,
     );
@@ -1291,7 +1329,7 @@ export class D1AccountsStore implements AccountsStore {
   async revokeRefreshChain(rootToken: string): Promise<readonly string[]> {
     const presentedHash = await hashSecret(rootToken);
     const rootHash = await this.#resolveRefreshChainRootHash(presentedHash);
-    await this.#put<RevokedRefreshRootDocument>(
+    await this.#put(
       "revoked_refresh_roots",
       rootHash,
       { rootHash, revokedAt: Date.now() },
@@ -1317,7 +1355,7 @@ export class D1AccountsStore implements AccountsStore {
     const rootHash = await this.#resolveRefreshChainRootHash(presentedHash);
     const accessHash = await hashSecret(accessToken);
     const linkKey = `${rootHash}\n${accessHash}`;
-    await this.#put<RefreshChainAccessTokenDocument>(
+    await this.#put(
       "refresh_chain_access_tokens",
       linkKey,
       { rootHash, accessTokenHash: accessHash, createdAt: Date.now() },
@@ -1337,7 +1375,7 @@ export class D1AccountsStore implements AccountsStore {
 
   async markAuthorizationCodeConsumed(code: string): Promise<void> {
     const codeHash = await hashSecret(code);
-    await this.#put<ConsumedAuthCodeDocument>(
+    await this.#put(
       "consumed_authorization_codes",
       codeHash,
       { codeHash, consumedAt: Date.now() },
@@ -1346,7 +1384,7 @@ export class D1AccountsStore implements AccountsStore {
 
   async isAuthorizationCodeConsumed(code: string): Promise<boolean> {
     const codeHash = await hashSecret(code);
-    const row = await this.#get<ConsumedAuthCodeDocument>(
+    const row = await this.#get(
       "consumed_authorization_codes",
       codeHash,
     );
@@ -1372,7 +1410,7 @@ export class D1AccountsStore implements AccountsStore {
     // refresh pair, but the table is keyed on the tuple for symmetry
     // with the postgres PRIMARY KEY).
     const linkKey = `${codeHash}\n${accessHash}\n${refreshRootHash}`;
-    await this.#put<AuthCodeTokenLinkDocument>(
+    await this.#put(
       "auth_code_token_links",
       linkKey,
       {
@@ -1420,7 +1458,7 @@ export class D1AccountsStore implements AccountsStore {
   }
 
   async #resolveRefreshChainRootHash(presentedHash: string): Promise<string> {
-    const direct = await this.#get<RefreshChainLinkDocument>(
+    const direct = await this.#get(
       "refresh_chain_links",
       presentedHash,
     );
@@ -1457,7 +1495,7 @@ export class D1AccountsStore implements AccountsStore {
   }
 
   async #revokeRefreshChainByRootHash(rootHash: string): Promise<void> {
-    await this.#put<RevokedRefreshRootDocument>(
+    await this.#put(
       "revoked_refresh_roots",
       rootHash,
       { rootHash, revokedAt: Date.now() },
@@ -1472,7 +1510,7 @@ export class D1AccountsStore implements AccountsStore {
   async isRefreshRootRevoked(token: string): Promise<boolean> {
     const presentedHash = await hashSecret(token);
     const rootHash = await this.#resolveRefreshChainRootHash(presentedHash);
-    const revoked = await this.#get<RevokedRefreshRootDocument>(
+    const revoked = await this.#get(
       "revoked_refresh_roots",
       rootHash,
     );
@@ -1568,7 +1606,7 @@ export class D1AccountsStore implements AccountsStore {
     challenge: string,
     expiresAt: number,
   ): Promise<void> {
-    await this.#put<PasskeyChallengeDocument>("passkey_challenges", key, {
+    await this.#put("passkey_challenges", key, {
       challenge,
       expiresAt,
     });
@@ -1582,7 +1620,7 @@ export class D1AccountsStore implements AccountsStore {
     // isolates/replicas even when consumed concurrently: only one caller
     // gets the row back. An expired row is still removed and treated as
     // absent.
-    const taken = await this.#take<PasskeyChallengeDocument>(
+    const taken = await this.#take(
       "passkey_challenges",
       key,
     );
@@ -1591,10 +1629,10 @@ export class D1AccountsStore implements AccountsStore {
     return taken.challenge;
   }
 
-  async #put<T>(
-    bucket: string,
+  async #put<Bucket extends D1DocumentBucket>(
+    bucket: Bucket,
     key: string,
-    record: T,
+    record: NoInfer<D1DocumentWriteRecord<Bucket>>,
     indexes: readonly D1IndexEntry[] = [],
   ): Promise<void> {
     await this.initialize();
@@ -1604,10 +1642,10 @@ export class D1AccountsStore implements AccountsStore {
   // Raw D1 helper kept intentionally: Drizzle's D1 insert result shape is
   // driver-specific, while these account flows need SQLite `INSERT OR IGNORE`
   // plus an exact affected-row count to preserve atomic claim semantics.
-  async #putIfAbsent<T>(
-    bucket: string,
+  async #putIfAbsent<Bucket extends D1DocumentBucket>(
+    bucket: Bucket,
     key: string,
-    record: T,
+    record: NoInfer<D1DocumentWriteRecord<Bucket>>,
   ): Promise<boolean> {
     await this.initialize();
     const result = await this.#db
@@ -1629,10 +1667,10 @@ export class D1AccountsStore implements AccountsStore {
    * document, false when the key already existed. Used by the atomic
    * refresh-chain rotation claim (G6).
    */
-  async #putIfAbsentWithIndexes<T>(
-    bucket: string,
+  async #putIfAbsentWithIndexes<Bucket extends D1DocumentBucket>(
+    bucket: Bucket,
     key: string,
-    record: T,
+    record: NoInfer<D1DocumentWriteRecord<Bucket>>,
     indexes: readonly D1IndexEntry[] = [],
   ): Promise<boolean> {
     await this.initialize();
@@ -1649,12 +1687,15 @@ export class D1AccountsStore implements AccountsStore {
     return true;
   }
 
-  async #get<T>(bucket: string, key: string): Promise<T | undefined> {
+  async #get<Bucket extends D1DocumentBucket>(
+    bucket: Bucket,
+    key: string,
+  ): Promise<D1AccountDocumentRecords[Bucket] | undefined> {
     await this.initialize();
-    return await this.#documents.get<T>(bucket, key);
+    return await this.#documents.get(bucket, key);
   }
 
-  async #delete(bucket: string, key: string): Promise<void> {
+  async #delete(bucket: D1DocumentBucket, key: string): Promise<void> {
     await this.initialize();
     await this.#documents.delete(bucket, key);
   }
@@ -1662,7 +1703,10 @@ export class D1AccountsStore implements AccountsStore {
   // Raw D1 helper kept intentionally: D1 needs single-shot delete-and-return
   // behavior for authorization codes and passkey challenges. Keeping the
   // RETURNING statement visible prevents accidental read-then-delete rewrites.
-  async #take<T>(bucket: string, key: string): Promise<T | undefined> {
+  async #take<Bucket extends D1DocumentBucket>(
+    bucket: Bucket,
+    key: string,
+  ): Promise<D1AccountDocumentRecords[Bucket] | undefined> {
     await this.initialize();
     const row = await this.#db
       .prepare(
@@ -1677,7 +1721,7 @@ export class D1AccountsStore implements AccountsStore {
       )
       .bind(bucket, key)
       .run();
-    return JSON.parse(row.document) as T;
+    return JSON.parse(row.document) as D1AccountDocumentRecords[Bucket];
   }
 
   async #deleteIndexEntries(
@@ -1693,9 +1737,11 @@ export class D1AccountsStore implements AccountsStore {
     return await this.#documents.listByIndex<T>(indexName, indexKey);
   }
 
-  async #listBucket<T>(bucket: string): Promise<T[]> {
+  async #listBucket<Bucket extends D1DocumentBucket>(
+    bucket: Bucket,
+  ): Promise<D1AccountDocumentRecords[Bucket][]> {
     await this.initialize();
-    return await this.#documents.listBucket<T>(bucket);
+    return await this.#documents.listBucket(bucket);
   }
 
   async #selectLastChangeCount(): Promise<number> {
