@@ -409,36 +409,8 @@ async function listAppDashboardNotifications(
   if (!listed?.ok) return listed === undefined ? [] : undefined;
   const shown = listed.page.events;
   if (shown.length === 0) return [];
-  const capsuleIds = [
-    ...new Set(
-      shown
-        .map(dashboardActivityCapsuleId)
-        .filter((id): id is string => id !== undefined),
-    ),
-  ];
-  const remainingMs = remainingDashboardProjectionMs(deadline);
-  const capsules =
-    capsuleIds.length === 0 || remainingMs === 0
-      ? []
-      : await optionalDashboardProjection(
-          operations.capsules.getCapsulesByIds(capsuleIds),
-          [],
-          remainingMs,
-        );
-  const capsulesById = new Map(
-    capsules.map((capsule) => [capsule.id, capsule] as const),
-  );
-  return shown.map((event) => {
-    const capsuleId = dashboardActivityCapsuleId(event);
-    return {
-      event: compactDashboardActivityEvent(
-        event,
-        dashboardActivityCapsuleName(event, capsulesById),
-      ),
-      workspaceHandle: event.workspaceId,
-      ...(capsuleId ? { capsuleId } : {}),
-    };
-  });
+  const names = readDashboardNotificationCapsules(operations, shown, deadline);
+  return projectDashboardNotifications(shown, names === undefined ? [] : await names);
 }
 
 async function listDashboardNotifications(
@@ -483,6 +455,17 @@ async function listDashboardNotifications(
   )).flat());
   const shown = events.filter((event) => visible.has(event));
   if (shown.length === 0) return [];
+  const names = readDashboardNotificationCapsules(operations, shown, deadline);
+  return projectDashboardNotifications(shown, names === undefined ? [] : await names, handles);
+}
+
+function readDashboardNotificationCapsules(
+  operations: {
+    readonly capsules: Pick<ControlPlaneOperations["capsules"], "getCapsulesByIds">;
+  },
+  shown: readonly ActivityEvent[],
+  deadline: number,
+): Promise<readonly Capsule[]> | undefined {
   const capsuleIds = [
     ...new Set(
       shown
@@ -491,24 +474,36 @@ async function listDashboardNotifications(
     ),
   ];
   const remainingMs = remainingDashboardProjectionMs(deadline);
-  const capsules =
-    capsuleIds.length === 0 || remainingMs === 0
-      ? []
-      : await optionalDashboardProjection(
-          operations.capsules.getCapsulesByIds(capsuleIds),
-          [],
-          remainingMs,
-        );
+  return capsuleIds.length === 0 || remainingMs === 0
+    ? undefined
+    : optionalDashboardProjection(
+        operations.capsules.getCapsulesByIds(capsuleIds),
+        [],
+        remainingMs,
+      );
+}
+
+function projectDashboardNotifications(
+  shown: readonly ActivityEvent[],
+  capsules: readonly Capsule[],
+  workspaceHandles?: ReadonlyMap<string, string>,
+): readonly DashboardNotificationFeedEntry[] {
   const capsulesById = new Map(
     capsules.map((capsule) => [capsule.id, capsule] as const),
   );
-  return shown.map((event) => ({
-    event: compactDashboardActivityEvent(
-      event,
-      dashboardActivityCapsuleName(event, capsulesById),
-    ),
-    workspaceHandle: handles.get(event.workspaceId) ?? event.workspaceId,
-  }));
+  return shown.map((event) => {
+    const capsuleId = workspaceHandles === undefined
+      ? dashboardActivityCapsuleId(event)
+      : undefined;
+    return {
+      event: compactDashboardActivityEvent(
+        event,
+        dashboardActivityCapsuleName(event, capsulesById),
+      ),
+      workspaceHandle: workspaceHandles?.get(event.workspaceId) ?? event.workspaceId,
+      ...(capsuleId ? { capsuleId } : {}),
+    };
+  });
 }
 
 function remainingDashboardProjectionMs(deadline: number): number {
