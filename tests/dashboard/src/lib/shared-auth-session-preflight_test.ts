@@ -17,10 +17,8 @@ import { apiFetch } from "../../../../dashboard/src/views/account/lib/http.ts";
 import { loadCommercialBillingTransactions } from "../../../../dashboard/src/lib/commercial-billing.ts";
 import { listWorkspacesCached, clearWorkspaceListCache } from "../../../../dashboard/src/lib/workspace-list.ts";
 import { listAuthorizedUiSurfaces } from "../../../../dashboard/src/lib/ui-surface-interfaces.ts";
-import {
-  listHostedResourceInventoryPage,
-  loadHostedResourceContribution,
-} from "../../../../dashboard/src/lib/hosted-resources.ts";
+import { listHostedResourceInventoryPage } from "../../../../dashboard/src/lib/hosted-resources.ts";
+import { loadHostedResourceContribution } from "../../../../dashboard/src/lib/hosted-resource-catalog.ts";
 import {
   clearDashboardBootstrapCache,
   fetchDashboardBootstrap,

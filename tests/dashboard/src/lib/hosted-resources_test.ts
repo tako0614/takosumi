@@ -1,16 +1,16 @@
 /**
- * Hosted-resource contribution client (lib/hosted-resources.ts). The
- * standalone hosted-resources screen left the UI (TASK-0115): an app's page
- * shows what that app created. The client stays for that page.
+ * Hosted-resource discovery and inventory reads for the app page.
  */
 import { expect, test } from "bun:test";
 import {
-  HOSTED_RESOURCE_INVENTORY_KIND,
   loadHostedResourceContribution,
-  listHostedResourceInventoryPage,
   parsePlatformExtensionCatalog,
-  parseHostedResourceInventory,
   resolveHostedResourceContribution,
+} from "../../../../dashboard/src/lib/hosted-resource-catalog.ts";
+import {
+  HOSTED_RESOURCE_INVENTORY_KIND,
+  listHostedResourceInventoryPage,
+  parseHostedResourceInventory,
 } from "../../../../dashboard/src/lib/hosted-resources.ts";
 
 const hostedExtension = (overrides: Record<string, unknown> = {}) => ({
