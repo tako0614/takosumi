@@ -15,7 +15,7 @@ import {
   DEFAULT_PROVIDER_LOCKFILE_ARTIFACT_MAX_BYTES,
 } from "./constants.ts";
 import { isRecord, safeRunId, digestBytes } from "./util.ts";
-import { readResponseBytesWithCap } from "./exec.ts";
+import { readResponseBytesWithCap } from "./transport.ts";
 
 // Stores the full `tofu show -json tfplan` JSON next to the plan binary so the
 // DO/relay can promote it. The DO already promotes the tfplan binary; the
