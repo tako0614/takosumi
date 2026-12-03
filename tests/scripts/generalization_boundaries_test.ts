@@ -1265,6 +1265,10 @@ describe("generalization boundary scanner", () => {
           "function accessIssueFromText(value: string) { return value.includes('pending'); }",
       },
       {
+        path: "dashboard/src/views/runs/run-apply-recovery.ts",
+        content: "if (error.message.includes('pending')) return retry;",
+      },
+      {
         path: "core/domains/deploy-control/projection.ts",
         content:
           "function classifiedErrorDiagnostic(message: string) { return message.includes('credential'); }",
@@ -1288,7 +1292,10 @@ describe("generalization boundary scanner", () => {
       },
     ]);
 
-    expect(violations).toHaveLength(6);
+    expect(violations).toHaveLength(7);
+    expect(violations.map((violation) => violation.path)).toContain(
+      "dashboard/src/views/runs/run-apply-recovery.ts",
+    );
     expect(new Set(violations.map((violation) => violation.ruleId))).toEqual(
       new Set(["diagnostic-message-inference"]),
     );
