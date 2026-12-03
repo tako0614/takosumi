@@ -20,7 +20,7 @@ import {
   parseSourceCredentials,
   parseSourceSyncSource,
 } from "../../../runner/entrypoint.ts";
-import { RUN_ROOT } from "../../../runner/lib/constants.ts";
+import type { JsonRecord } from "../../../runner/lib/types.ts";
 import {
   parseLsRemoteRef,
   resolveSourceCommit,
@@ -30,7 +30,6 @@ import {
   readRepositoryInstallMetadata,
   readRepositoryManifest,
   readRepositoryModules,
-  runSourceSync,
   shellQuote,
   shallowCloneAtCommit,
   SOURCE_REF_NOT_FOUND_CODE,
@@ -616,11 +615,60 @@ test("parseSourceCredentials returns empty for an absent credentials field", () 
   });
 });
 
+// Run the policy mock in a child so it cannot affect other runner tests.
+async function runLocalSourceSync(
+  fixtureRoot: string,
+  runId: string,
+  request: unknown,
+): Promise<JsonRecord> {
+  const policyUrl = new URL("../../../runner/lib/policy.ts", import.meta.url).href;
+  const sourceUrl = new URL("../../../runner/lib/source_sync.ts", import.meta.url).href;
+  const child = Bun.spawn([process.execPath, "--no-env-file", "-e", `
+    import { mock } from "bun:test";
+    const policy = await import(${JSON.stringify(policyUrl)});
+    const validate = policy.assertResolvedHostNotBlocked;
+    const resolveFixtureHost = async (host) =>
+      host === "github.com" ? ["93.184.216.34"] : [];
+    mock.module(${JSON.stringify(policyUrl)}, () => ({
+      ...policy,
+      assertResolvedHostNotBlocked: (host, label, resolver) =>
+        validate(host, label, resolver ?? resolveFixtureHost),
+    }));
+
+    const { runId, request } = await Bun.stdin.json();
+    const { runSourceSync } = await import(${JSON.stringify(sourceUrl)});
+    try {
+      console.log(JSON.stringify({ result: await runSourceSync(runId, request) }));
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      console.log(JSON.stringify({ error: error.message }));
+    }
+  `], {
+    env: {
+      PATH: `${join(fixtureRoot, "bin")}:${Bun.env.PATH ?? "/usr/bin:/bin"}`,
+      HOME: fixtureRoot,
+      TMPDIR: fixtureRoot,
+      TAKOSUMI_OPENTOFU_RUN_ROOT: join(fixtureRoot, "runs"),
+    },
+    stdin: new Blob([JSON.stringify({ runId, request })]),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  expect(exitCode, stderr).toBe(0);
+  const outcome = JSON.parse(stdout) as { result: JsonRecord } | { error: string };
+  if ("error" in outcome) throw new Error(outcome.error);
+  return outcome.result;
+}
+
 test("runSourceSync recomputes module discovery while reusing an unchanged archive", async () => {
   const runId = `source_reuse_${crypto.randomUUID().replace(/-/g, "")}`;
-  const workspaceRoot = join(RUN_ROOT, runId);
   const fixtureRoot = await mkdtemp(join(tmpdir(), "takosumi-source-reuse-"));
-  const previousPath = Bun.env.PATH;
+  const workspaceRoot = join(fixtureRoot, "runs", runId);
   try {
     const repositoryRoot = join(fixtureRoot, "repo");
     git(fixtureRoot, ["init", "-b", "main", "repo"]);
@@ -673,9 +721,8 @@ test("runSourceSync recomputes module discovery while reusing an unchanged archi
       ].join("\n"),
     );
     await chmod(gitWrapper, 0o755);
-    Bun.env.PATH = `${fakeBin}:${previousPath ?? ""}`;
 
-    const result = await runSourceSync(runId, {
+    const result = await runLocalSourceSync(fixtureRoot, runId, {
       action: "source_sync",
       source: {
         url: "https://github.com/acme/repo.git",
@@ -760,18 +807,14 @@ test("runSourceSync recomputes module discovery while reusing an unchanged archi
     expect(git(sourceRoot, ["rev-parse", "HEAD"])).toBe(resolvedCommit);
     await expect(stat(join(workspaceRoot, "source.tar.zst"))).rejects.toThrow();
   } finally {
-    if (previousPath === undefined) delete Bun.env.PATH;
-    else Bun.env.PATH = previousPath;
-    await rm(workspaceRoot, { recursive: true, force: true });
     await rm(fixtureRoot, { recursive: true, force: true });
   }
 });
 
 test("runSourceSync rejects a tracked symlink before archive creation or reuse", async () => {
   const runId = `source_symlink_${crypto.randomUUID().replace(/-/g, "")}`;
-  const workspaceRoot = join(RUN_ROOT, runId);
   const fixtureRoot = await mkdtemp(join(tmpdir(), "takosumi-source-symlink-"));
-  const previousPath = Bun.env.PATH;
+  const workspaceRoot = join(fixtureRoot, "runs", runId);
   const secretTarget = "tracked symlink target must not enter diagnostics";
   try {
     const repositoryRoot = join(fixtureRoot, "repo");
@@ -809,7 +852,6 @@ test("runSourceSync rejects a tracked symlink before archive creation or reuse",
       ].join("\n"),
     );
     await chmod(gitWrapper, 0o755);
-    Bun.env.PATH = `${fakeBin}:${previousPath ?? ""}`;
 
     const request = {
       action: "source_sync",
@@ -834,7 +876,7 @@ test("runSourceSync rejects a tracked symlink before archive creation or reuse",
 
     let failure: unknown;
     try {
-      await runSourceSync(runId, request);
+      await runLocalSourceSync(fixtureRoot, runId, request);
     } catch (error) {
       failure = error;
     }
@@ -847,9 +889,6 @@ test("runSourceSync rejects a tracked symlink before archive creation or reuse",
     expect(errorText).not.toContain(secretTarget);
     expect(errorText).not.toContain("tracked-link.tf");
   } finally {
-    if (previousPath === undefined) delete Bun.env.PATH;
-    else Bun.env.PATH = previousPath;
-    await rm(workspaceRoot, { recursive: true, force: true });
     await rm(fixtureRoot, { recursive: true, force: true });
   }
 });
