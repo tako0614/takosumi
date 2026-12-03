@@ -19,12 +19,14 @@ import type {
   JsonRecord,
   RunWorkspace,
   CommandContext,
+  PreparedProviderCredentialFiles,
   RunnerPolicyBeforeInitOptions,
   StrictProviderMirrorAttestation,
   ProviderMirrorInit,
   PlanScopeSelector,
   TerraformTreeProviderScan,
 } from "./types.ts";
+import type { RunnerPhaseTimer } from "./timing.ts";
 import {
   DEFAULT_PROVIDER_MIRROR_PATH,
   PROVIDER_PLUGIN_CACHE_DIR_ENV,
@@ -74,6 +76,40 @@ export function assertRunnerPolicyForRequest(
     runnerProfile,
     commandContextFromRequest(request, runnerProfile),
   );
+}
+
+export function measureProviderScanPolicy(
+  timer: RunnerPhaseTimer,
+  input: {
+    readonly request: unknown;
+    /** Read the selected root after phase timing starts. */
+    readonly rootDir: () => string;
+    readonly runnerProfile: JsonRecord | undefined;
+    readonly preparedCredentials: Pick<PreparedProviderCredentialFiles, "context">;
+  },
+): Promise<{
+  readonly providerScan: TerraformTreeProviderScan;
+  readonly requiredProviders: readonly string[];
+}> {
+  return timer.measure("provider_scan_policy", async () => {
+    const providerScan = await requiredProvidersForGeneratedRoot(
+      input.request,
+      input.rootDir(),
+    );
+    const requiredProviders = providerScan.providers;
+    assertRunnerPolicyBeforeInit(
+      input.request,
+      input.runnerProfile,
+      input.preparedCredentials.context,
+      {
+        allowProviderFreeGeneratedRoot:
+          generatedRootScanHasNoProviderUsage(providerScan),
+        requiredProviders,
+        providerScanComplete: providerScan.complete,
+      },
+    );
+    return { providerScan, requiredProviders };
+  });
 }
 
 export async function requiredProvidersForGeneratedRoot(
