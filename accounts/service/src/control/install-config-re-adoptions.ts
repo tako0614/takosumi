@@ -41,8 +41,11 @@ import {
   adoptRepoOwnedInstallConfig,
   resolveRepoOwnedInstallModulePath,
 } from "./repo-owned-install-config.ts";
+import {
+  parsePlanIdempotencyKey,
+  planIdempotencyKeyRequiredResponse,
+} from "./idempotency-key.ts";
 
-const MAX_IDEMPOTENCY_KEY_BYTES = 256;
 const MAX_REASON_BYTES = 256;
 const MAX_REVIEWED_USER_VARIABLE_JSON_DEPTH = 32;
 const MAX_REVIEWED_USER_VARIABLE_JSON_NODES = 4_096;
@@ -108,15 +111,8 @@ export async function handleCapsuleInstallConfigReAdoption(
   method: string,
 ): Promise<Response> {
   if (method !== "POST") return methodNotAllowed("POST");
-  const key = idempotencyKey(ctx.request.headers.get("idempotency-key"));
-  if (!key) {
-    return errorJson(
-      "idempotency_key_required",
-      `Idempotency-Key is required and must be at most ${MAX_IDEMPOTENCY_KEY_BYTES} bytes.`,
-      400,
-      ctx.request,
-    );
-  }
+  const key = parsePlanIdempotencyKey(ctx.request.headers.get("idempotency-key"));
+  if (!key) return planIdempotencyKeyRequiredResponse(ctx.request);
   const body = await readJsonObject(ctx.request);
   const request = body ? parseRequest(body) : undefined;
   if (!request) {
@@ -1105,15 +1101,6 @@ function exactString(value: unknown): string | undefined {
 
 function optionalString(value: unknown): string | undefined {
   return value === undefined ? undefined : exactString(value);
-}
-
-function idempotencyKey(raw: string | null): string | undefined {
-  if (!raw || raw.trim() !== raw || /[\u0000-\u001f\u007f]/u.test(raw)) {
-    return undefined;
-  }
-  return new TextEncoder().encode(raw).byteLength <= MAX_IDEMPOTENCY_KEY_BYTES
-    ? raw
-    : undefined;
 }
 
 function idempotencyConflict(request: Request): Response {

@@ -48,8 +48,11 @@ import {
 import { requireResourceAccess } from "./app-authorization.ts";
 import { declaredRepositoryManifestModulePath } from "./repo-owned-install-config.ts";
 import { readPendingRepositoryReAdoption, readPendingRepositoryReAdoptionReceipt } from "./install-config-re-adoptions.ts";
+import {
+  parsePlanIdempotencyKey,
+  planIdempotencyKeyRequiredResponse,
+} from "./idempotency-key.ts";
 
-const MAX_IDEMPOTENCY_KEY_BYTES = 256;
 const MAX_DIAGNOSTIC_CODE = 64;
 const MAX_DIAGNOSTIC_REASON = 128;
 const MAX_DIAGNOSTIC_MESSAGE = 256;
@@ -78,15 +81,8 @@ export async function handleCapsuleRevisionPlans(
   method: string,
 ): Promise<Response> {
   if (method !== "POST") return methodNotAllowed("POST");
-  const key = idempotencyKey(ctx.request.headers.get("idempotency-key"));
-  if (!key) {
-    return errorJson(
-      "idempotency_key_required",
-      `Idempotency-Key is required and must be at most ${MAX_IDEMPOTENCY_KEY_BYTES} bytes.`,
-      400,
-      ctx.request,
-    );
-  }
+  const key = parsePlanIdempotencyKey(ctx.request.headers.get("idempotency-key"));
+  if (!key) return planIdempotencyKeyRequiredResponse(ctx.request);
   const body = await readJsonObject(ctx.request);
   const request = body ? parseCreateRevisionRequest(body) : undefined;
   if (!request) {
@@ -1323,15 +1319,6 @@ function safeGitRef(value: unknown): string | undefined {
     return undefined;
   }
   return value;
-}
-
-function idempotencyKey(raw: string | null): string | undefined {
-  if (!raw || raw.trim() !== raw || /[\u0000-\u001f\u007f]/u.test(raw)) {
-    return undefined;
-  }
-  return new TextEncoder().encode(raw).byteLength <= MAX_IDEMPOTENCY_KEY_BYTES
-    ? raw
-    : undefined;
 }
 
 function isStoredGitRevisionPlan(

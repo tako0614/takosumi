@@ -129,8 +129,11 @@ import {
 } from "./shared.ts";
 import { mayApproveInterfaceProvider, requireResourceAccess } from "./app-authorization.ts";
 import { newInstallName, repositorySourceName } from "./install-names.ts";
+import {
+  parsePlanIdempotencyKey,
+  planIdempotencyKeyRequiredResponse,
+} from "./idempotency-key.ts";
 
-const MAX_IDEMPOTENCY_KEY_BYTES = 256;
 const CONNECTION_REFERENCE_PATTERN = /^conn_[0-9A-Za-z]{8,64}$/u;
 const PROVIDER_SOURCE_PATTERN =
   /^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?\/[a-z0-9_-]+\/[a-z0-9_-]+$/u;
@@ -158,15 +161,8 @@ export async function handleWorkspaceInstallPlans(
   const delegateCapsuleId = options.delegateCapsuleId;
   if (method === "GET") return await listOpenInstallAttempts(ctx, workspaceId);
   if (method !== "POST") return methodNotAllowed("GET, POST");
-  const key = idempotencyKey(ctx.request.headers.get("idempotency-key"));
-  if (!key) {
-    return errorJson(
-      "idempotency_key_required",
-      `Idempotency-Key is required and must be at most ${MAX_IDEMPOTENCY_KEY_BYTES} bytes.`,
-      400,
-      ctx.request,
-    );
-  }
+  const key = parsePlanIdempotencyKey(ctx.request.headers.get("idempotency-key"));
+  if (!key) return planIdempotencyKeyRequiredResponse(ctx.request);
   const body = await readJsonObject(ctx.request);
   const attempt = body && body.mode !== undefined
     ? parseCreateAttemptRequest(body)
@@ -4195,15 +4191,6 @@ function installPlanRunActor(planId: string): string {
 
 function installPlanId(): string {
   return `gip_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
-}
-
-function idempotencyKey(raw: string | null): string | undefined {
-  if (!raw || raw.trim() !== raw || /[\u0000-\u001f\u007f]/u.test(raw)) {
-    return undefined;
-  }
-  return new TextEncoder().encode(raw).byteLength <= MAX_IDEMPOTENCY_KEY_BYTES
-    ? raw
-    : undefined;
 }
 
 function providerBindingRequests(
