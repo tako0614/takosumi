@@ -1228,13 +1228,20 @@ describe("generalization boundary scanner", () => {
         content: "return /source_sync_required/.test(this.message);",
       },
       {
+        path: "dashboard/src/lib/source-snapshot-wait.ts",
+        content: 'if (error.message.includes("Source still syncing")) return retry;',
+      },
+      {
         path: "scripts/smoke-platform-control-plane.ts",
         content:
           'if (error.message.startsWith("cloudflare resource preflight failed:")) return retry;',
       },
     ]);
 
-    expect(violations).toHaveLength(7);
+    expect(violations).toHaveLength(8);
+    expect(violations.map((violation) => violation.path)).toContain(
+      "dashboard/src/lib/source-snapshot-wait.ts",
+    );
     expect(new Set(violations.map((violation) => violation.ruleId))).toEqual(
       new Set(["control-error-message-inference"]),
     );
