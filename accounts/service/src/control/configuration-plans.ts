@@ -71,8 +71,11 @@ import {
   publicCapsule,
   resolveProviderBindings,
 } from "./shared.ts";
+import {
+  parsePlanIdempotencyKey,
+  planIdempotencyKeyRequiredResponse,
+} from "./idempotency-key.ts";
 
-const MAX_IDEMPOTENCY_KEY_BYTES = 256;
 const MAX_CONFIGURATION_VARIABLES = 256;
 const MAX_CONFIGURATION_VARIABLE_NAME_BYTES = 128;
 const MAX_CONFIGURATION_PATCH_BYTES = 256 * 1024;
@@ -148,15 +151,8 @@ export async function handleCapsuleConfigurationPlans(
   if (body && Object.hasOwn(body, "resume")) {
     return await resumeConfigurationPlan(ctx, capsule, body);
   }
-  const key = idempotencyKey(ctx.request.headers.get("idempotency-key"));
-  if (!key) {
-    return errorJson(
-      "idempotency_key_required",
-      `Idempotency-Key is required and must be at most ${MAX_IDEMPOTENCY_KEY_BYTES} bytes.`,
-      400,
-      ctx.request,
-    );
-  }
+  const key = parsePlanIdempotencyKey(ctx.request.headers.get("idempotency-key"));
+  if (!key) return planIdempotencyKeyRequiredResponse(ctx.request);
   const request = body ? parseRequest(body) : undefined;
   if (!request) {
     return errorJson(
@@ -1871,15 +1867,6 @@ export async function configurationTargetInstallConfigId(input: {
 
 function digestSuffix(digest: string): string {
   return digest.replace(/^sha256:/u, "").slice(0, 16);
-}
-
-function idempotencyKey(raw: string | null): string | undefined {
-  if (!raw || raw.trim() !== raw || /[\u0000-\u001f\u007f]/u.test(raw)) {
-    return undefined;
-  }
-  return new TextEncoder().encode(raw).byteLength <= MAX_IDEMPOTENCY_KEY_BYTES
-    ? raw
-    : undefined;
 }
 
 function authorityConflict(request: Request): Response {
