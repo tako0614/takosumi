@@ -962,6 +962,7 @@ const RULES: readonly BoundaryRule[] = [
     appliesTo: (path) =>
       path === "accounts/service/src/control/shared.ts" ||
       path === "accounts/service/src/control/capsules.ts" ||
+      path === "accounts/service/src/control/capsule-reads.ts" ||
       path === "core/api/deploy_control_shared.ts" ||
       path === "dashboard/src/lib/control-api.ts" ||
       path === "dashboard/src/lib/control-api-error.ts" ||
