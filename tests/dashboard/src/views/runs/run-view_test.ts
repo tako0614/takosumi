@@ -87,7 +87,9 @@ describe("RunView", () => {
 
   test("timeout recovery uses the exact Apply Run -> Plan Run relation", () => {
     const recovery = readFileSync(resolve(import.meta.dir, "../../../../../dashboard/src/lib/apply-run-recovery.ts"), "utf8");
-    expect(source).toContain("recoverApplyRun(attempt.plan,");
+    const controller = readFileSync(resolve(import.meta.dir, "../../../../../dashboard/src/views/runs/run-apply-recovery.ts"), "utf8");
+    expect(source).toContain("createRunApplyRecovery(ownsApply)");
+    expect(controller).toContain("recoverApplyRun(attempt.plan,");
     expect(recovery).toContain("listPlanApplyRuns(plan,");
     expect(recovery).toContain("current?.id === candidate.id && matchesReviewedApplyRun(plan, current)");
     expect(recovery).not.toContain("Date.parse(");

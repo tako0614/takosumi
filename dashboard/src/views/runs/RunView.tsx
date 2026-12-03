@@ -140,7 +140,7 @@ import { appPageHref } from "../../lib/app-links.ts";
 import AppPhoneSection from "../app/AppPhoneSection.tsx";
 import { fetchFailedMessage } from "../../lib/error-copy.ts";
 import { observeRun } from "./run-observation.ts";
-import { recoverApplyRun } from "../../lib/apply-run-recovery.ts";
+import { createRunApplyRecovery, type ApplyAttempt } from "./run-apply-recovery.ts";
 import {
   createLastGoodValue,
   readyOrUndefined,
@@ -545,10 +545,10 @@ function Inner(props: { readonly session: SessionRecord }) {
     props.session.primaryAccountId ?? props.session.subject,
     runId(),
   ]);
-  let applyReadController: AbortController | undefined;
+  const applyRecovery = createRunApplyRecovery(ownsApply);
   onCleanup(() => {
     disposed = true;
-    applyReadController?.abort();
+    applyRecovery.abort();
   });
   const appHandoff = appHandoffFromSearch(
     typeof location === "undefined" ? "" : location.search,
@@ -1007,15 +1007,13 @@ function Inner(props: { readonly session: SessionRecord }) {
   const [needsConfirm, setNeedsConfirm] = createSignal(false);
   const [stalePlanId, setStalePlanId] = createSignal<string>();
   const stalePlan = () => runId() === stalePlanId();
-  type ApplyAttempt = { readonly plan: Run; readonly epoch: number };
-  const [unconfirmedApply, setUnconfirmedApply] = createSignal<ApplyAttempt>();
-  const [checkingApply, setCheckingApply] = createSignal(false);
-  const ownsApply = ({ plan, epoch }: ApplyAttempt): boolean => {
+  const { unconfirmed: unconfirmedApply, checking: checkingApply, recover: recoverApply } = applyRecovery;
+  function ownsApply({ plan, epoch }: ApplyAttempt): boolean {
     const current = runLatest();
     return !disposed && epoch === runEpoch && runId() === plan.id &&
       current?.id === plan.id && current.capsuleId === plan.capsuleId &&
       current.workspaceId === plan.workspaceId && current.type === plan.type;
-  };
+  }
   const leavingReview = new DOMException("The Run review is navigating away.", "AbortError");
   const guardRunDispatch = () => {
     // Dispatch runs after authentication. A write that was sent can still
@@ -1150,27 +1148,9 @@ function Inner(props: { readonly session: SessionRecord }) {
       changeCounts().delete > 0 ||
       !changeCountsKnown());
 
-  const recoverApply = async (attempt: ApplyAttempt): Promise<Run | undefined> => {
-    if (!ownsApply(attempt) || unconfirmedApply() !== attempt) return;
-    const controller = new AbortController();
-    applyReadController?.abort();
-    applyReadController = controller;
-    setCheckingApply(true);
-    try {
-      return await recoverApplyRun(attempt.plan, {
-        signal: controller.signal,
-        isCurrent: () => ownsApply(attempt) && unconfirmedApply() === attempt,
-      });
-    } finally {
-      if (applyReadController === controller) {
-        applyReadController = undefined;
-        if (ownsApply(attempt)) setCheckingApply(false);
-      }
-    }
-  };
   const finishApply = async (envelope: unknown, attempt: ApplyAttempt) => {
     if (!ownsApply(attempt)) return;
-    setUnconfirmedApply(undefined);
+    applyRecovery.clearUnconfirmed();
     setNeedsConfirm(false);
     setApplied(true);
     clearWorkspaceProjectionCaches(attempt.plan.workspaceId);
@@ -1217,7 +1197,7 @@ function Inner(props: { readonly session: SessionRecord }) {
         setStalePlanId(currentRun.id);
       }
       if (!(error instanceof ControlApiIndeterminateError) || error.operation !== "apply") throw error;
-      setUnconfirmedApply(attempt);
+      applyRecovery.markUnconfirmed(attempt);
       const recovered = await recoverApply(attempt);
       if (!ownsApply(attempt)) return;
       if (!recovered) throw error;
@@ -1377,9 +1357,7 @@ function Inner(props: { readonly session: SessionRecord }) {
     pendingRestart = undefined;
     revisionRetryAttempts.clear();
     rollbackAttemptKeys.clear();
-    applyReadController?.abort();
-    setUnconfirmedApply(undefined);
-    setCheckingApply(false);
+    applyRecovery.reset();
     deploy.clearError();
     recheckApply.clearError();
     retryPlan.clearError();
