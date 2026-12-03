@@ -36,7 +36,6 @@ import {
   type CommercialBillingSummary,
   type CommercialBillingTransaction,
   loadCommercialBilling,
-  loadCommercialBillingTransactions,
   openCommercialBillingPortal,
   updateCommercialBillingAutoRecharge,
 } from "../../lib/commercial-billing.ts";
@@ -52,6 +51,7 @@ import {
   billingReturnUrl,
   checkoutReturnUrl,
 } from "../../lib/billing-return-url.ts";
+import { createCommercialBillingTransactions } from "./commercial-billing-transactions.ts";
 
 interface Props {
   readonly basePath: `/${string}`;
@@ -72,7 +72,6 @@ const TRANSACTION_STATUS_KEYS: Readonly<Record<string, MessageKey>> = {
   charged: "billing.commercial.transaction.status.charged",
   reversed: "billing.commercial.transaction.status.reversed",
 };
-const TRANSACTION_PAGE_LIMIT = 20;
 
 type CompleteCommercialBillingSnapshot = {
   readonly configuration: CommercialBillingConfiguration;
@@ -84,20 +83,6 @@ export default function CommercialBillingPanel(props: Props) {
     () => ({ basePath: props.basePath, workspaceId: props.workspaceId }),
     loadCommercialBilling,
   );
-  const [transactionDetailsOpen, setTransactionDetailsOpen] =
-    createSignal(false);
-  const [transactionPage, { refetch: refetchTransactions }] = createResource(
-    () =>
-      transactionDetailsOpen()
-        ? { basePath: props.basePath, workspaceId: props.workspaceId }
-        : undefined,
-    ({ basePath, workspaceId }) =>
-      loadCommercialBillingTransactions({
-        basePath,
-        workspaceId,
-        limit: TRANSACTION_PAGE_LIMIT,
-      }),
-  );
   const [customerType, setCustomerType] =
     createSignal<CommercialBillingCustomerType>("individual");
   const [country, setCountry] = createSignal("");
@@ -107,14 +92,6 @@ export default function CommercialBillingPanel(props: Props) {
   const [actionError, setActionError] = createSignal<string>();
   const [autoRecharge, setAutoRecharge] =
     createSignal<CommercialBillingAutoRechargeSettings>();
-  const [transactionItems, setTransactionItems] = createSignal<
-    readonly CommercialBillingTransaction[]
-  >([]);
-  const [transactionNextCursor, setTransactionNextCursor] =
-    createSignal<string>();
-  const [transactionError, setTransactionError] = createSignal<unknown>();
-  const [transactionLoadMoreBusy, setTransactionLoadMoreBusy] =
-    createSignal(false);
   const checkoutResult = initialCheckoutResult();
 
   // SolidJS throws when an errored resource accessor is read. Keep those
@@ -141,11 +118,6 @@ export default function CommercialBillingPanel(props: Props) {
       ? current.configuration
       : undefined;
   });
-  const transactionPageValue = createMemo(() => {
-    if (transactionPage.error) return undefined;
-    return transactionPage();
-  });
-
   createEffect(() => {
     const current = snapshotValue();
     const account = current?.billing?.account;
@@ -156,19 +128,10 @@ export default function CommercialBillingPanel(props: Props) {
     }
   });
 
-  createEffect(() => {
-    const error = transactionPage.error;
-    const page = transactionPageValue();
-    if (error) {
-      setTransactionError(error);
-      return;
-    }
-    if (page) {
-      setTransactionItems(page.items);
-      setTransactionNextCursor(page.nextCursor);
-      setTransactionError(undefined);
-    }
-  });
+  const transactions = createCommercialBillingTransactions(() => ({
+    basePath: props.basePath,
+    workspaceId: props.workspaceId,
+  }));
 
   const hasEstablishedProfile = createMemo(() => {
     const current = snapshotValue();
@@ -363,30 +326,9 @@ export default function CommercialBillingPanel(props: Props) {
     if (current) setAutoRecharge({ ...current, ...patch });
   };
 
-  const loadMoreTransactions = async () => {
-    const cursor = transactionNextCursor();
-    if (!cursor || transactionLoadMoreBusy()) return;
-    setTransactionLoadMoreBusy(true);
-    setTransactionError(undefined);
-    try {
-      const page = await loadCommercialBillingTransactions({
-        basePath: props.basePath,
-        workspaceId: props.workspaceId,
-        limit: TRANSACTION_PAGE_LIMIT,
-        cursor,
-      });
-      setTransactionItems((current) => [...current, ...page.items]);
-      setTransactionNextCursor(page.nextCursor);
-    } catch (error) {
-      setTransactionError(error);
-    } finally {
-      setTransactionLoadMoreBusy(false);
-    }
-  };
-
   const handleTransactionToggle = (event: Event) => {
     const details = event.currentTarget as HTMLDetailsElement | null;
-    if (details?.open) setTransactionDetailsOpen(true);
+    if (details?.open) transactions.open();
   };
 
   return (
@@ -814,16 +756,16 @@ export default function CommercialBillingPanel(props: Props) {
                   </span>
                   <span>{t("common.details")}</span>
                 </summary>
-                <Show when={transactionDetailsOpen()}>
+                <Show when={transactions.opened()}>
                   <div class="wb-billing-history-body">
                     <DataTable
                       columns={transactionColumns()}
-                      rows={transactionItems()}
-                      loading={transactionPage.loading}
+                      rows={transactions.items()}
+                      loading={transactions.loading()}
                       error={
-                        transactionError()
+                        transactions.error()
                           ? t("billing.commercial.transaction.error", {
-                              message: friendlyError(transactionError(), t)
+                              message: friendlyError(transactions.error(), t)
                                 .message,
                             })
                           : undefined
@@ -831,27 +773,21 @@ export default function CommercialBillingPanel(props: Props) {
                       rowKey={(transaction) => transaction.transactionId}
                       empty={t("billing.commercial.transaction.empty")}
                     />
-                    <Show when={transactionError()}>
+                    <Show when={transactions.error()}>
                       <Button
                         size="sm"
                         variant="secondary"
-                        onClick={() => void refetchTransactions()}
+                        onClick={() => void transactions.retry()}
                       >
                         {t("common.retry")}
                       </Button>
                     </Show>
-                    <Show
-                      when={
-                        transactionNextCursor() &&
-                        !transactionPage.loading &&
-                        !transactionError()
-                      }
-                    >
+                    <Show when={transactions.canLoadMore()}>
                       <Button
                         size="sm"
                         variant="secondary"
-                        busy={transactionLoadMoreBusy()}
-                        onClick={() => void loadMoreTransactions()}
+                        busy={transactions.loadingMore()}
+                        onClick={() => void transactions.loadMore()}
                       >
                         {t("billing.commercial.transaction.more")}
                       </Button>
