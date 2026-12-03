@@ -1,6 +1,6 @@
 import type { Capsule, CapsuleAppView, ProviderConnection } from "./control-api.ts";
 import { sameProviderSource } from "takosumi-contract/provider-env-rules";
-import { verifiedCloudflareAccountId } from "../../../providers/cloudflare/settings.ts";
+import { verifiedCloudflareAccountId } from "../../../providers/cloudflare/connection-verification.ts";
 import { isAppRemovalRun } from "./app-access.ts";
 import { runMutationOutcomeUnknown } from "./run-errors.ts";
 import { formatDateTime, t, type MessageKey } from "../i18n/index.ts";

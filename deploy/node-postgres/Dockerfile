@@ -41,6 +41,7 @@ COPY contract /work/contract
 COPY accounts/contract /work/accounts/contract
 COPY providers/install-settings.ts /work/providers/install-settings.ts
 COPY providers/cloudflare/settings.ts /work/providers/cloudflare/settings.ts
+COPY providers/cloudflare/connection-verification.ts /work/providers/cloudflare/connection-verification.ts
 COPY dashboard /work/dashboard
 RUN cd dashboard && bun install --frozen-lockfile
 RUN cd dashboard && bun run build
