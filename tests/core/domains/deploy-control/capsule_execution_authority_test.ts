@@ -1,5 +1,8 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { Miniflare } from "miniflare";
+import { cp, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ApplyRun, PlanRun } from "@takosumi/internal/deploy-control-api";
 import type { Run } from "takosumi-contract/runs";
 import type {
@@ -36,6 +39,7 @@ import { postgresStorageMigrationStatements } from "../../../../core/adapters/st
 import {
   CloudflareD1OpenTofuControlStore,
   ensureD1OpenTofuLedgerSchema,
+  verifyD1OpenTofuLedgerSchemaPredeployed,
 } from "../../../../worker/src/d1_opentofu_store.ts";
 import {
   PGliteSqlClient,
@@ -123,6 +127,70 @@ function recordingSqlClient(
 afterEach(async () => {
   await Promise.all(clients.splice(0).map((client) => client.close()));
 });
+
+function nativeGitGenerationRuntime(directory: string): Miniflare {
+  return new Miniflare({
+    compatibilityDate: "2026-07-17",
+    modules: [workerdD1Module("git-generation-workerd.mjs")],
+    d1Databases: { CONTROL: "git-generation-workerd" },
+    d1Persist: join(directory, "d1"),
+  });
+}
+
+async function createNativeGitGenerationBaseline(): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), "takosumi-git-generation-baseline-"));
+  try {
+    const runtime = nativeGitGenerationRuntime(directory);
+    try {
+      const database = workerdD1Database(runtime);
+      await ensureD1OpenTofuLedgerSchema(database);
+      await verifyD1OpenTofuLedgerSchemaPredeployed(database);
+      const contents = await database.prepare(
+        "select (exists(select 1 from workspaces) or exists(select 1 from git_install_plans)) as seeded",
+      ).first<{ readonly seeded: number }>();
+      if (contents?.seeded !== 0) {
+        throw new Error("Native Git generation schema fixture is not empty");
+      }
+    } finally {
+      await runtime.dispose();
+    }
+    return directory;
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+let nativeGitGenerationBaseline: Promise<string> | undefined;
+afterAll(() =>
+  nativeGitGenerationBaseline?.then(
+    (directory) => rm(directory, { recursive: true, force: true }),
+    () => undefined,
+  )
+);
+
+async function openNativeGitGenerationDatabase() {
+  const baseline = await (nativeGitGenerationBaseline ??= createNativeGitGenerationBaseline());
+  const directory = await mkdtemp(join(tmpdir(), "takosumi-git-generation-native-"));
+  let runtime: Miniflare | undefined;
+  const close = async () => {
+    try {
+      await runtime?.dispose();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  };
+  try {
+    // Copy the schema only after its owner has closed. Each case retains a
+    // distinct mutable database, a fresh Workerd and regular bootstrap mode.
+    await cp(join(baseline, "d1"), join(directory, "d1"), { recursive: true });
+    runtime = nativeGitGenerationRuntime(directory);
+    return { database: workerdD1Database(runtime), close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
 
 function capsule(status: Capsule["status"] = "active"): Capsule {
   return {
@@ -1947,13 +2015,8 @@ describe("Capsule execution authority", () => {
   for (const operation of ["install", "revision"] as const) {
     for (const retainedReal of [false, true]) {
       test(`D1 ${operation} coordinator ${retainedReal ? "reclaims retained real generation" : "writes integer generation"} after lease expiry`, async () => {
-        const runtime = new Miniflare({
-          compatibilityDate: "2026-07-17",
-          modules: [workerdD1Module("git-generation-workerd.mjs")],
-          d1Databases: { CONTROL: "git-generation-workerd" },
-        });
+        const { database, close } = await openNativeGitGenerationDatabase();
         try {
-          const database = workerdD1Database(runtime);
           const management = new CloudflareD1OpenTofuControlStore(database);
           await management.putWorkspace({
             id: WORKSPACE_ID,
@@ -2077,7 +2140,7 @@ describe("Capsule execution authority", () => {
             plan: { ...resumed.claim.plan, phase: "compiling_install" },
           })).toMatchObject({ status: "completed", plan: { generation: 2, phase: "compiling_install" } });
         } finally {
-          await runtime.dispose();
+          await close();
         }
       }, 30_000);
     }
