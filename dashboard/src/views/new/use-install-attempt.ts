@@ -716,25 +716,24 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
   createEffect(
     on([options.attemptId, currentWorkspaceId], ([attemptId, workspaceId]) => {
       const held = untrack(response);
-      if (held && legacyWorkspaceContext && legacyWorkspaceSelection !== workspaceId) {
-        // Never let an attempt keep writing under a workspace the person left.
-        epoch += 1;
-        halt();
-        setResponse(undefined);
-        setAcceptedLatest(undefined);
-        forgetSession();
-        setError(undefined);
-        options.onLeft(held.installPlan);
-        return;
-      }
-      if (attemptId && held?.installPlan.id === attemptId) return;
+      const leavesLegacyWorkspace = held && legacyWorkspaceContext && legacyWorkspaceSelection !== workspaceId;
+      // A legacy attempt cannot stay active after leaving its Workspace, even with the same URL.
+      if (!leavesLegacyWorkspace && attemptId && held?.installPlan.id === attemptId) return;
+
       epoch += 1;
       halt();
       setResponse(undefined);
       setAcceptedLatest(undefined);
-      setLoadFailed(false);
-      setError(undefined);
+      if (!leavesLegacyWorkspace) {
+        setLoadFailed(false);
+        setError(undefined);
+      }
       forgetSession();
+      if (leavesLegacyWorkspace) {
+        setError(undefined);
+        options.onLeft(held.installPlan);
+        return;
+      }
       if (!attemptId) return;
       legacyWorkspaceContext = undefined;
       legacyWorkspaceSelection = workspaceId;
