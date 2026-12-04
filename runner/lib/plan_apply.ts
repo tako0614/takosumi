@@ -94,10 +94,13 @@ import {
   providerInstallationEvidence,
   prepareStrictProviderMirrorInit,
   withProviderPluginCacheInitLock,
-  summaryFromPlanJson,
-  resourceChangesFromPlanJson,
-  plannedOutputsFromPlanJson,
 } from "./providers.ts";
+import {
+  firstMissingRequiredOutput,
+  plannedOutputsFromPlanJson,
+  resourceChangesFromPlanJson,
+  summaryFromPlanJson,
+} from "./plan_json_projection.ts";
 import { runSourceBuild } from "./source_build.ts";
 
 export {
@@ -617,22 +620,6 @@ export async function initPlanAndBuildResponse(
       ),
     ],
   };
-}
-
-function firstMissingRequiredOutput(
-  planJson: string,
-  requiredNames: readonly string[],
-): string | undefined {
-  if (requiredNames.length === 0) return undefined;
-  const plan: unknown = JSON.parse(planJson);
-  const version = stringField(plan, "format_version");
-  const root = recordField(recordField(plan, "configuration"), "root_module");
-  if (!version || !/^1\.\d+$/u.test(version) || !isRecord(root)) return undefined;
-  // OpenTofu omits the declaration map when the root has no outputs.
-  const outputs = root.outputs;
-  if (outputs === undefined) return requiredNames[0];
-  if (!isRecord(outputs)) return undefined;
-  return requiredNames.find((name) => !Object.hasOwn(outputs, name));
 }
 
 export function mergeBuildLog(
