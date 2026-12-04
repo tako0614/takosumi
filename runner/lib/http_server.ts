@@ -45,7 +45,8 @@ import {
   handleProviderLockfileRestoreRequest,
   handleStateArtifactRequest,
 } from "./artifacts.ts";
-import { runBackup, runRelease } from "./backup.ts";
+import { runBackup } from "./backup.ts";
+import { runRelease } from "./release.ts";
 import {
   runPlan,
   runReviewedPlanApply,
