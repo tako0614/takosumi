@@ -160,6 +160,7 @@ const RULES: readonly BoundaryRule[] = [
       "Capsule variables are ordinary OpenTofu inputs; service connectivity requires an explicit Interface/InterfaceBinding mapping",
     appliesTo: (path) =>
       path === "core/domains/deploy-control/run-engine/run_engine.ts" ||
+      path === "core/domains/deploy-control/run-engine/prepared_plan_inputs.ts" ||
       path === "lib/rootgen/src/mod.ts",
     patterns: [
       /\bSERVICE_CONNECTION_VARIABLES\b/,

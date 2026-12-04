@@ -363,57 +363,14 @@ import {
   withRunExecutionRenewal,
 } from "./run_execution_renewal.ts";
 import { readFailedFirstApplyCleanupEvidence } from "./failed_first_apply_cleanup_evidence.ts";
+import {
+  assertPlanHasNoRetiredDependencies,
+  moduleDispatchFromInputs,
+  requirePreparedPlanRunInputs,
+  verifiedRollbackInstallConfig,
+} from "./prepared_plan_inputs.ts";
 
-/**
- * Reads module dispatch fields off the persisted plan-run-inputs sidecar.
- * Defensive copies are not needed because the store hands back its own records
- * and the runner job only reads.
- */
-export function moduleDispatchFromInputs(
-  inputs:
-    | {
-        readonly generatedRoot?: DispatchGeneratedRoot;
-        readonly operatorModule?: RunModuleDispatch["operatorModule"];
-        readonly workspaceOutputAllowlist?: InstallConfig["outputAllowlist"];
-        readonly outputAllowlist?: InstallConfig["outputAllowlist"];
-        readonly sourceBuild?: InstallConfig["sourceBuild"];
-        readonly lifecycleActions?: InstallConfig["lifecycleActions"];
-        readonly stateAdoption?: DispatchStateAdoption;
-        readonly priorState?: DispatchPriorState;
-        readonly runtimeInputs?: readonly DispatchRuntimeInputs[];
-        readonly privateRunFileSlots?: InstallConfig["privateRunFiles"];
-      }
-    | undefined,
-): RunModuleDispatch {
-  if (!inputs) return {};
-  return {
-    ...(inputs.generatedRoot ? { generatedRoot: inputs.generatedRoot } : {}),
-    ...(inputs.operatorModule
-      ? {
-          operatorModule: inputs.operatorModule,
-          legacySourcelessDestroyRecovery: true as const,
-        }
-      : {}),
-    ...(inputs.workspaceOutputAllowlist
-      ? { workspaceOutputAllowlist: inputs.workspaceOutputAllowlist }
-      : {}),
-    ...(inputs.outputAllowlist
-      ? { outputAllowlist: inputs.outputAllowlist }
-      : {}),
-    ...(inputs.sourceBuild ? { sourceBuild: inputs.sourceBuild } : {}),
-    ...(inputs.lifecycleActions
-      ? { lifecycleActions: inputs.lifecycleActions }
-      : {}),
-    ...(inputs.stateAdoption ? { stateAdoption: inputs.stateAdoption } : {}),
-    ...(inputs.priorState ? { priorState: inputs.priorState } : {}),
-    ...(inputs.runtimeInputs && inputs.runtimeInputs.length > 0
-      ? { runtimeInputs: inputs.runtimeInputs }
-      : {}),
-    ...(inputs.privateRunFileSlots && inputs.privateRunFileSlots.length > 0
-      ? { privateRunFileSlots: inputs.privateRunFileSlots }
-      : {}),
-  };
-}
+export { moduleDispatchFromInputs } from "./prepared_plan_inputs.ts";
 
 interface RuntimeSecretRetirementIntent {
   readonly workspaceId: string;
@@ -2309,7 +2266,7 @@ export class RunEngine {
   async runtimeInputsForPlanRun(
     planRun: PlanRun,
   ): Promise<readonly DispatchRuntimeInputs[] | undefined> {
-    const inputs = await this.#requirePreparedPlanRunInputs(planRun);
+    const inputs = await requirePreparedPlanRunInputs(this.#store, planRun);
     return inputs.runtimeInputs;
   }
 
@@ -3132,7 +3089,7 @@ export class RunEngine {
         storedAuthority.managementEpoch !== expectedWorkspaceManagementAuthority.managementEpoch) {
       throw new PlanRunPreparationConflictError(planRunId);
     }
-    await this.#requirePreparedPlanRunInputs(planRun);
+    await requirePreparedPlanRunInputs(this.#store, planRun);
     const profile = await this.#requireRunnerProfile(planRun.runnerProfileId);
     const stale = await this.#staleQueuedSourceSyncPlan(planRun);
     if (stale) {
@@ -3992,16 +3949,6 @@ export class RunEngine {
     return provenance;
   }
 
-  async #verifiedRollbackInstallConfig(plan: PlanRun): Promise<InstallConfig | undefined> {
-    const reference = plan.rollbackInstallConfig;
-    if (!reference || plan.origin?.kind !== "rollback") return undefined;
-    // Workspace-owned settings are insert-only. Shared templates can be
-    // patched after detachment and cannot serve as durable rollback evidence.
-    const config = await this.#store.getInstallConfig(reference.id);
-    return config?.id === reference.id && config.workspaceId === plan.workspaceId &&
-      await stableJsonDigest(config) === reference.digest ? config : undefined;
-  }
-
   /** Resolve the saved mapping used to produce the selected state. */
   async #stateVariableConfiguration(
     capsule: Capsule,
@@ -4039,7 +3986,7 @@ export class RunEngine {
     }
 
     if (state.plan.rollbackInstallConfig) {
-      const historical = await this.#verifiedRollbackInstallConfig(state.plan);
+      const historical = await verifiedRollbackInstallConfig(this.#store, state.plan);
       if (!historical) throw unavailable();
       return historical;
     }
@@ -4917,7 +4864,7 @@ export class RunEngine {
   ): Promise<ApplyRunResponse> {
     requireNonEmptyString(request.planRunId, "planRunId");
     const planRun = await this.#requirePlanRun(request.planRunId);
-    await this.#assertPlanHasNoRetiredDependencies(planRun);
+    await assertPlanHasNoRetiredDependencies(this.#store, planRun);
     // A §19 drift_check is a read-only signal: it can NEVER be applied (Phase 8).
     // Rejected up front, independent of status, so a succeeded drift check cannot
     // be promoted into a write run.
@@ -5090,7 +5037,7 @@ export class RunEngine {
     // sourceSnapshotId is unchanged + still resolvable, mirroring the
     // digest/generation guards. Runs without a recorded snapshot are unaffected.
     await this.#verification.revalidateSourceSnapshot(planRun);
-    const planInputs = await this.#requirePreparedPlanRunInputs(planRun);
+    const planInputs = await requirePreparedPlanRunInputs(this.#store, planRun);
     await this.#revalidateModuleVariableMaterialization(
       planRun,
       planInputs,
@@ -5749,7 +5696,7 @@ export class RunEngine {
     if (stale) return (await this.#failUnclaimedPlanRun(planRun, stale)).run;
     let inputs: PlanRunInputs;
     try {
-      inputs = await this.#requirePreparedPlanRunInputs(planRun);
+      inputs = await requirePreparedPlanRunInputs(this.#store, planRun);
     } catch (error) {
       return (await this.#failUnclaimedPlanRun(planRun, error)).run;
     }
@@ -5932,7 +5879,7 @@ export class RunEngine {
     let inputs: PlanRunInputs | undefined;
     if (!planRun.appliedApplyRunId) {
       try {
-        inputs = await this.#requirePreparedPlanRunInputs(planRun);
+        inputs = await requirePreparedPlanRunInputs(this.#store, planRun);
       } catch (error) {
         if (observesReceipt && await inspectReceipt() !== "ordinary") return await this.getApplyRun(runId);
         if (receiptOnly) throw error;
@@ -6158,93 +6105,6 @@ export class RunEngine {
       `dependency_retired: Capsule ${capsuleId} has retired dependencies; operator data maintenance is required before planning (including destroy/uninstall); see docs/operations/retired-dependency-maintenance.md`,
       { reason: "dependency_retired" },
     );
-  }
-
-  /** Refuses historical pins and retained dependency rows before execution. */
-  async #assertPlanHasNoRetiredDependencies(planRun: PlanRun): Promise<void> {
-    const capsuleId = planRun.capsuleId ?? planRun.capsuleContext?.capsuleId;
-    if (
-      planRun.dependencySnapshotId === undefined &&
-      (!capsuleId || !(await this.#store.hasRetiredDependenciesForConsumer(capsuleId)))
-    ) return;
-    throw new OpenTofuControllerError(
-      "dependency_retired",
-      `dependency_retired: plan run ${planRun.id} has retired dependency inputs; create a new plan`,
-      { reason: "dependency_retired" },
-    );
-  }
-
-  /**
-   * Loads and authenticates the exact plaintext preparation bundle committed
-   * atomically with a PlanRun. Historical/torn rows deliberately fail closed:
-   * neither restart repair nor Apply may synthesize `{}` or a different root.
-   */
-  async #requirePreparedPlanRunInputs(planRun: PlanRun): Promise<PlanRunInputs> {
-    await this.#assertPlanHasNoRetiredDependencies(planRun);
-    const executionInputsDigest = planRun.executionInputsDigest?.trim();
-    if (!executionInputsDigest) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        `plan_run_inputs_unprepared: plan run ${planRun.id} has no exact preparation digest`,
-        { reason: "plan_run_inputs_unprepared" },
-      );
-    }
-    const inputs = await this.#store.getPlanRunInputs(planRun.id);
-    if (!inputs) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        `plan_run_inputs_missing: plan run ${planRun.id} has no exact prepared inputs`,
-        { reason: "plan_run_inputs_missing" },
-      );
-    }
-    if (
-      inputs.planRunId !== planRun.id ||
-      !Object.prototype.hasOwnProperty.call(inputs, "variables")
-    ) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        `plan_run_inputs_corrupt: plan run ${planRun.id} inputs do not match their owner`,
-        { reason: "plan_run_inputs_corrupt" },
-      );
-    }
-    let variables: Readonly<Record<string, JsonValue>>;
-    try {
-      variables = normalizeVariables(inputs.variables);
-    } catch {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        `plan_run_inputs_corrupt: plan run ${planRun.id} variables are not valid JSON input`,
-        { reason: "plan_run_inputs_corrupt" },
-      );
-    }
-    const normalizedInputs: PlanRunInputs = { ...inputs, variables };
-    if ((await stableJsonDigest(variables)) !== planRun.variablesDigest) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        `plan_run_inputs_corrupt: plan run ${planRun.id} variables changed after preparation`,
-        { reason: "plan_run_inputs_corrupt" },
-      );
-    }
-    const actualDigest = await stableJsonDigest(
-      planRunExecutionInputsDigestMaterial(normalizedInputs),
-    );
-    if (actualDigest !== executionInputsDigest) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        `plan_run_inputs_corrupt: plan run ${planRun.id} exact preparation digest changed`,
-        { reason: "plan_run_inputs_corrupt" },
-      );
-    }
-    if (stableStringify(planRun.rollbackInstallConfig ?? null) !==
-      stableStringify(inputs.rollbackInstallConfig ?? null) ||
-      (planRun.rollbackInstallConfig && !await this.#verifiedRollbackInstallConfig(planRun))) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        "The earlier version's verified input mapping is no longer available.",
-        { reason: "rollback_applied_variables_unproven" },
-      );
-    }
-    return normalizedInputs;
   }
 
   /** Allocates the opaque raw-output destination before runner dispatch. */
@@ -9456,7 +9316,7 @@ export class RunEngine {
       if (
         planRun?.id === input.run.planRunId &&
         planRun.workspaceId === input.run.workspaceId
-      ) inputs = await this.#requirePreparedPlanRunInputs(planRun);
+      ) inputs = await requirePreparedPlanRunInputs(this.#store, planRun);
     } catch (error) {
       const invalidProof = error instanceof OpenTofuControllerError &&
         isRecord(error.details) &&
@@ -10275,7 +10135,7 @@ export class RunEngine {
     // (spec invariant 10) just before dispatch, mirroring the digest/generation
     // pre-flight checks.
     await this.#verification.revalidateSourceSnapshot(planRun);
-    await this.#assertPlanHasNoRetiredDependencies(planRun);
+    await assertPlanHasNoRetiredDependencies(this.#store, planRun);
     await this.#verification.assertCapsuleCompatibilityAllowsRun(planRun);
     await this.#billing.assertApplyBillingAllowed(planRun);
     return plannedCapsule;
