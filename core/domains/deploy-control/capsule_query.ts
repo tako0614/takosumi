@@ -8,10 +8,9 @@ import type {
 import type { Capsule, PublicCapsule } from "takosumi-contract/capsules";
 import {
   CURRENT_OUTPUT_INCONSISTENT_REASON,
-  type Output,
   type OutputResponse,
-  type PublicOutput,
 } from "takosumi-contract/outputs";
+import { projectCurrentCapsuleOutput } from "../../../contract/internal-capsule-output.ts";
 import type { PageParams } from "takosumi-contract/pagination";
 import type { OpenTofuControlStore } from "./store.ts";
 import { OpenTofuControllerError, requireNonEmptyString } from "./errors.ts";
@@ -89,14 +88,15 @@ export class CapsuleQuery {
     if (!outputId) return { output: null };
 
     const output = await this.#store.getOutput(outputId);
-    if (!isCurrentOutputForCapsule(output, capsule, outputId)) {
+    const projected = projectCurrentCapsuleOutput(output, capsule, outputId);
+    if (projected === undefined) {
       throw new OpenTofuControllerError(
         "failed_precondition",
         `capsule ${capsule.id} current Output is inconsistent`,
         { reason: CURRENT_OUTPUT_INCONSISTENT_REASON },
       );
     }
-    return { output: publicOutput(output) };
+    return { output: projected };
   }
 
   async listCapsulesForScheduledSweep(limit: number): Promise<readonly Capsule[]> {
@@ -150,23 +150,4 @@ export class CapsuleQuery {
     }
     return { stateVersion };
   }
-}
-
-function isCurrentOutputForCapsule(
-  output: Output | undefined,
-  capsule: Capsule,
-  outputId: string,
-): output is Output {
-  return Boolean(
-    output &&
-    output.id === outputId &&
-    output.workspaceId === capsule.workspaceId &&
-    output.capsuleId === capsule.id &&
-    output.stateGeneration === capsule.currentStateGeneration,
-  );
-}
-
-function publicOutput(output: Output): PublicOutput {
-  const { rawArtifactRef: _rawArtifactRef, ...publicRecord } = output;
-  return publicRecord;
 }

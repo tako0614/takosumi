@@ -8,8 +8,8 @@ import {
   CURRENT_OUTPUT_INCONSISTENT_REASON,
   type Output,
   type OutputResponse,
-  type PublicOutput,
 } from "takosumi-contract/outputs";
+import { projectCurrentCapsuleOutput } from "../../../../contract/internal-capsule-output.ts";
 import type { ListBackupsResponse } from "takosumi-contract/backups";
 import { clampPageLimit, type PageParams } from "takosumi-contract/pagination";
 import {
@@ -67,7 +67,8 @@ export async function getCapsuleOutput(
     return json({ output: null } satisfies OutputResponse);
   }
   const output = await operations.getOutput(outputId);
-  if (!isCurrentOutputForCapsule(output, capsule, outputId)) {
+  const projected = projectCurrentCapsuleOutput(output, capsule, outputId);
+  if (projected === undefined) {
     return errorJson(
       "failed_precondition",
       "Capsule current Output is inconsistent.",
@@ -77,27 +78,9 @@ export async function getCapsuleOutput(
       { reason: CURRENT_OUTPUT_INCONSISTENT_REASON },
     );
   }
-  return json({ output: publicOutput(output) } satisfies OutputResponse);
+  return json({ output: projected } satisfies OutputResponse);
 }
 
-function isCurrentOutputForCapsule(
-  output: Output | undefined,
-  capsule: Capsule,
-  outputId: string,
-): output is Output {
-  return Boolean(
-    output &&
-    output.id === outputId &&
-    output.workspaceId === capsule.workspaceId &&
-    output.capsuleId === capsule.id &&
-    output.stateGeneration === capsule.currentStateGeneration,
-  );
-}
-
-function publicOutput(output: Output): PublicOutput {
-  const { rawArtifactRef: _rawArtifactRef, ...publicRecord } = output;
-  return publicRecord;
-}
 
 export async function publicCapsuleWithAdoptedSourceRevision(
   operations: {
