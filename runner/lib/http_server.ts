@@ -50,8 +50,8 @@ import { runRelease } from "./release.ts";
 import {
   runPlan,
   runReviewedPlanApply,
-  runCompatibilityCheck,
 } from "./plan_apply.ts";
+import { runCompatibilityCheck } from "./compatibility.ts";
 import { classifyOpenTofuFailure } from "./exec.ts";
 import type { RuntimeSecretFileSystem } from "./runtime_secrets.ts";
 import {
