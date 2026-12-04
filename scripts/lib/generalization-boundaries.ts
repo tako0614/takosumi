@@ -970,6 +970,7 @@ const RULES: readonly BoundaryRule[] = [
       path === "accounts/service/src/control/capsule-reads.ts" ||
       path === "core/api/deploy_control_shared.ts" ||
       path === "dashboard/src/lib/control-api.ts" ||
+      path === "dashboard/src/lib/control-transport.ts" ||
       path === "dashboard/src/lib/control-api-error.ts" ||
       path === "dashboard/src/lib/source-snapshot-wait.ts" ||
       path === "scripts/smoke-platform-control-plane.ts",
