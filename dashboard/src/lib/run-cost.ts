@@ -9,8 +9,9 @@
  * apply. Every amount is the backend's plan-time value; nothing is computed
  * here.
  */
-import { locale } from "../i18n/index.ts";
 import type { RunCostInfo } from "./control-api.ts";
+
+export { formatUsdMicros } from "./billing-format.ts";
 
 /** One Run cost read. A failure is kept as `unavailable`, never as "no cost". */
 export type RunCostRead =
@@ -86,13 +87,4 @@ export function runCostDisplayHasContent(state: RunCostDisplayState): boolean {
     case "not_applicable":
       return state.cost.blocked;
   }
-}
-
-export function formatUsdMicros(value: number): string {
-  return new Intl.NumberFormat(locale() === "ja" ? "ja-JP" : "en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: value % 10_000 === 0 ? 2 : 6,
-  }).format(value / 1_000_000);
 }

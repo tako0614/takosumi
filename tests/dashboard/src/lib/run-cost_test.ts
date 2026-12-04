@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { locale, setLocale } from "../../../../dashboard/src/i18n/index.ts";
+import { formatUsdMicros as formatBillingUsdMicros } from "../../../../dashboard/src/lib/billing-format.ts";
 import type { RunCostInfo } from "../../../../dashboard/src/lib/control-api.ts";
 import {
   formatUsdMicros,
@@ -103,6 +104,7 @@ describe("runCostDisplayState", () => {
 
 describe("formatUsdMicros", () => {
   test("formats micro-dollars in the active locale", () => {
+    expect(formatUsdMicros).toBe(formatBillingUsdMicros);
     const previousLocale = locale();
     try {
       setLocale("en");

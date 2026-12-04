@@ -12,8 +12,8 @@ import "../../styles/wave-a.css";
 import { For, Match, Show, Switch } from "solid-js";
 import { t } from "../../i18n/index.ts";
 import { hasPlatformExtensionCapability } from "../../lib/runtime-capabilities.ts";
+import { formatUsdMicros } from "../../lib/billing-format.ts";
 import {
-  formatUsdMicros,
   runCostDisplayHasContent,
   type RunCostDisplayState,
 } from "../../lib/run-cost.ts";
