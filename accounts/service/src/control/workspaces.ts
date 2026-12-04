@@ -48,12 +48,7 @@ import type {
   PublicInstallConfig,
   PublicCapsule,
 } from "takosumi-contract/install-configs";
-import {
-  parseScopeBoundaryPolicy,
-  UI_SURFACE_INTERFACE_TYPE,
-  UI_SURFACE_INTERFACE_VERSION,
-  UI_SURFACE_OPEN_PERMISSION,
-} from "takosumi-contract";
+import { parseScopeBoundaryPolicy } from "takosumi-contract";
 import type { ActivityEvent } from "takosumi-contract/activity";
 import type { Page, PageParams } from "takosumi-contract/pagination";
 import type { ProviderConnection } from "takosumi-contract/connections";
@@ -96,7 +91,6 @@ import {
   type ControlDispatchContext,
   type ControlSession,
   canAccessWorkspace,
-  controlPlaneUnavailable,
   controllerErrorCode,
   controllerErrorResponse,
   jsonStatus,
@@ -142,6 +136,11 @@ import {
 import { handleWorkspaceInstallPlans } from "./install-plans.ts";
 import { handleWorkspaceInstalledApps } from "./installed-apps.ts";
 import { readWorkspaceCurrentStateVersions } from "./workspace-current-state-versions.ts";
+import {
+  startWorkspaceUiSurfaceRead,
+  workspaceUiSurfaceOwnerIds,
+  workspaceUiSurfacePageResponse,
+} from "./app-launcher.ts";
 
 function sourceWorkspaceId(
   source: Readonly<{ workspaceId?: string }>,
@@ -307,68 +306,15 @@ export async function handleWorkspaces(
     }
     if (leaf === "ui-surfaces" && segments.length === 3) {
       if (method !== "GET") return methodNotAllowed("GET");
-      if (!operations.interfaces) return controlPlaneUnavailable();
-      const rawCapsuleId = url.searchParams.get("capsuleId");
-      if (rawCapsuleId !== null && !stringValue(rawCapsuleId)) {
-        return errorJson(
-          "invalid_request",
-          "capsuleId must be a non-empty string",
-          400,
-        );
-      }
-      const capsuleId = stringValue(rawCapsuleId ?? undefined);
-      const parsedPage = parseControlPageParams(url);
-      if (!parsedPage.ok) return parsedPage.response;
-      const candidatePage =
-        await operations.interfaces.listAuthorizedUiSurfaceCandidatesForPrincipalPage(
-          { workspaceId, phase: "Resolved" },
-          ctx.session.subject,
-          UI_SURFACE_OPEN_PERMISSION,
-          parsedPage.params,
-          capsuleId,
-        );
-      const capsuleIds = [
-        ...new Set(
-          candidatePage.items
-            .filter((iface) => iface.metadata.ownerRef.kind === "Capsule")
-            .map((iface) => iface.metadata.ownerRef.id),
-        ),
-      ];
+      const read = startWorkspaceUiSurfaceRead(operations, workspaceId, url, ctx);
+      if (!read.ok) return read.response;
+      const candidatePage = await read.page;
+      const capsuleIds = workspaceUiSurfaceOwnerIds(candidatePage.items);
       const capsules =
         capsuleIds.length > 0
           ? await operations.capsules.getCapsulesByIds(capsuleIds)
           : [];
-      const capsuleById = new Map(
-        capsules.map((candidate) => [candidate.id, candidate]),
-      );
-      const interfaces = candidatePage.items.flatMap((iface) => {
-        if (iface.metadata.ownerRef.kind === "Capsule") {
-          const owner = capsuleById.get(iface.metadata.ownerRef.id);
-          return owner?.workspaceId === workspaceId &&
-            (owner.status === "active" || owner.status === "stale") &&
-            iface.metadata.workspaceId === workspaceId &&
-            iface.spec.type === UI_SURFACE_INTERFACE_TYPE &&
-            iface.spec.version === UI_SURFACE_INTERFACE_VERSION &&
-            iface.status.phase === "Resolved"
-            ? [iface]
-            : [];
-        }
-        return [];
-      });
-      // InterfaceService owns current Binding and lifecycle authorization. The
-      // account-plane projection narrows that authorized result to the exact
-      // launcher protocol version; type-specific document/URL safety remains
-      // the dashboard consumer's responsibility.
-      return json(
-        {
-          interfaces,
-          ...(candidatePage.nextCursor
-            ? { nextCursor: candidatePage.nextCursor }
-            : {}),
-        },
-        200,
-        { "cache-control": "no-store" },
-      );
+      return workspaceUiSurfacePageResponse(workspaceId, candidatePage, capsules);
     }
     if (
       leaf === "source-ref-resolutions" &&
