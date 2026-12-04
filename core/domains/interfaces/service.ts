@@ -78,6 +78,7 @@ import {
   readAuthorizedInterfacePage,
 } from "./runtime_catalog.ts";
 import { createAppDataAuthorityReader } from "./app_data_authority.ts";
+import { createRuntimeBindingReadback } from "./runtime_binding_readback.ts";
 export { InterfaceServiceError, validateCapsuleInterfaceBlueprints } from "./blueprint_validation.ts";
 export type { InterfaceServiceErrorCode } from "./blueprint_validation.ts";
 
@@ -347,6 +348,7 @@ export type InterfaceBindingServiceMaterialization =
 
 export class InterfaceService {
   readonly #stores: InterfaceStores;
+  readonly #runtimeBindingReadback: ReturnType<typeof createRuntimeBindingReadback>;
   readonly #appDataAuthority: ReturnType<typeof createAppDataAuthorityReader>;
   readonly #capsules?: InterfaceServiceOptions["capsules"];
   readonly #linkApprovalPolicy: InterfaceLinkApprovalPolicy;
@@ -372,13 +374,19 @@ export class InterfaceService {
     const appAccess = options.appAccess;
     const appOwnership = options.appOwnership;
     this.#capsules = options.capsules;
+    this.#runtimeBindingReadback = createRuntimeBindingReadback({
+      capsules: this.#capsules,
+      isMissingInterfaceOwner,
+      getBindings: () => this.#stores.bindings,
+      getLinks: () => this.#stores.links,
+    });
     this.#appDataAuthority = createAppDataAuthorityReader({
       appAccess,
       appOwnership,
       capsules: this.#capsules,
       getLinks: () => this.#stores.links,
       bindingLinkActive: (binding, iface, permission) =>
-        this.#bindingLinkActive(binding, iface, permission),
+        this.#runtimeBindingReadback.bindingLinkActive(binding, iface, permission),
     });
     this.#captureLinkWriteAuthority = options.captureLinkWriteAuthority;
     this.#linkApprovalPolicy = options.linkApprovalPolicy ?? new SameWorkspaceInterfaceLinkApprovalPolicy();
@@ -681,7 +689,7 @@ export class InterfaceService {
             if (isMissingInterfaceOwner(error)) break;
             throw error;
           }
-          if (!(await this.#linkProviderAvailable(link, iface, workspaceId))) break;
+          if (!(await this.#runtimeBindingReadback.linkProviderAvailable(link, iface, workspaceId))) break;
           const permissions = requirement.permissions.filter((permission) => link.requestedPermissions.includes(permission) && link.approvedPermissions.includes(permission));
           try {
             await this.#ensureLinkedPrincipalBinding(link, iface, principalId, permissions, requirement.delivery);
@@ -1151,30 +1159,6 @@ export class InterfaceService {
     }
   }
 
-  async #linkProviderAvailable(link: InterfaceLink, iface: Interface, workspaceId: string, capsuleCache?: Map<string, Capsule | undefined>): Promise<boolean> {
-    if (iface.metadata.workspaceId !== workspaceId || iface.metadata.id !== link.providerInterfaceId || iface.metadata.ownerRef.kind !== "Capsule" || iface.metadata.ownerRef.id !== link.providerCapsuleId || iface.status.phase !== "Resolved" || iface.status.observedGeneration !== iface.metadata.generation || iface.status.resolvedRevision < 1 || iface.spec.type !== link.interface.type || iface.spec.version !== link.interface.version) return false;
-    if (this.#capsules) {
-      let consumer: Capsule;
-      let provider: Capsule;
-      try {
-        const getCapsule = async (id: string): Promise<Capsule> => {
-          if (capsuleCache?.has(id)) {
-            const cached = capsuleCache.get(id);
-            if (!cached) throw new InterfaceServiceError("not_found", "Capsule not found");
-            return cached;
-          }
-          const capsule = await this.#capsules!.getCapsule(id);
-          capsuleCache?.set(id, capsule);
-          return capsule;
-        };
-        [consumer, provider] = await Promise.all([getCapsule(link.consumerCapsuleId), getCapsule(link.providerCapsuleId)]);
-      }
-      catch (error) { if (isMissingInterfaceOwner(error)) return false; throw error; }
-      if (consumer.workspaceId !== workspaceId || provider.workspaceId !== workspaceId || !["active", "stale"].includes(consumer.status) || !["active", "stale"].includes(provider.status)) return false;
-    }
-    return true;
-  }
-
   async #ensureLinkedPrincipalBinding(link: InterfaceLink, iface: Interface, principalId: string, permissions: readonly string[], delivery: CreateInterfaceBindingRequest["delivery"], preparing = false): Promise<void> {
     const history = await this.#stores.bindings.listByInterface(iface.metadata.id);
     const sameLink = history.filter((binding) => binding.spec.subjectRef.kind === "Principal" && binding.spec.subjectRef.id === principalId && binding.metadata.materializedFrom?.source === "capsule_required_interface" && binding.metadata.materializedFrom.linkId === link.id);
@@ -1228,25 +1212,11 @@ export class InterfaceService {
     }
     try {
       const binding = await this.createBinding(iface.metadata.id, { subjectRef: { kind: "Principal", id: principalId }, permissions, delivery }, undefined, { requiredInterfaceLinkId: link.id, requiredInterfaceCapsuleId: link.consumerCapsuleId, requiredInterfaceKey: link.requirementKey, requiredInterfaceType: link.interface.type, requiredInterfaceVersion: link.interface.version });
-      if (!preparing && !(await this.#bindingLinkActive(binding, iface))) await this.revokeBinding(iface.metadata.id, binding.metadata.id, undefined, "Superseded");
+      if (!preparing && !(await this.#runtimeBindingReadback.bindingLinkActive(binding, iface))) await this.revokeBinding(iface.metadata.id, binding.metadata.id, undefined, "Superseded");
     } catch (error) {
       if (!(error instanceof InterfaceServiceError) || error.code !== "already_exists") throw error;
       if (preparing) throw new InterfaceServiceError("conflict", "selected provider Principal grant changed concurrently");
     }
-  }
-
-  async #bindingLinkActive(binding: InterfaceBinding, iface: Interface, permission?: string, cache?: { links: Map<string, InterfaceLink | undefined>; capsules: Map<string, Capsule | undefined> }): Promise<boolean> {
-    const source = binding.metadata.materializedFrom;
-    if (source?.source !== "capsule_required_interface") return true;
-    const lookupKey = source.linkId ?? `legacy:${source.capsuleId}:${source.requirementKey}`;
-    let link = cache?.links.get(lookupKey);
-    if (!cache?.links.has(lookupKey)) {
-      link = source.linkId
-        ? await this.#stores.links.get(source.linkId)
-        : await this.#stores.links.getCurrent({ consumerCapsuleId: source.capsuleId, requirementKey: source.requirementKey });
-      cache?.links.set(lookupKey, link);
-    }
-    return !!link && link.state === "active" && link.providerInterfaceId === iface.metadata.id && link.providerCapsuleId === iface.metadata.ownerRef.id && link.consumerCapsuleId === source.capsuleId && link.requirementKey === source.requirementKey && link.interface.type === source.interfaceType && link.interface.version === source.interfaceVersion && link.deliveryType === binding.spec.delivery.type && (permission ? (link.requestedPermissions.includes(permission) && link.approvedPermissions.includes(permission)) : binding.spec.permissions.every((granted) => link.requestedPermissions.includes(granted) && link.approvedPermissions.includes(granted))) && await this.#linkProviderAvailable(link, iface, binding.metadata.workspaceId, cache?.capsules);
   }
 
   async get(id: string): Promise<Interface> {
@@ -1496,7 +1466,7 @@ export class InterfaceService {
       allowSafetyRecovery: true,
     });
     validatePermissionToken(permission, "permission");
-    const bindings = await this.#principalBindings(
+    const bindings = await this.#runtimeBindingReadback.principalBindings(
       iface,
       requireText(subjectId, "subjectId"),
       permission.trim(),
@@ -1518,7 +1488,7 @@ export class InterfaceService {
   ): Promise<readonly InterfaceBinding[]> {
     const iface = await this.reconcile(interfaceId, { allowSafetyRecovery: true });
     validatePermissionToken(permission, "permission");
-    const bindings = await this.#principalBindings(
+    const bindings = await this.#runtimeBindingReadback.principalBindings(
       iface,
       requireText(subjectId, "subjectId"),
       permission.trim(),
@@ -1565,7 +1535,7 @@ export class InterfaceService {
       throw new InterfaceServiceError("not_found", "Interface not found");
     }
     const binding = (
-      await this.#principalBindings(iface, subjectId, permission, principal.consumer)
+      await this.#runtimeBindingReadback.principalBindings(iface, subjectId, permission, principal.consumer)
     ).find(
       (candidate) =>
         candidate.metadata.workspaceId === workspaceId &&
@@ -1715,7 +1685,7 @@ export class InterfaceService {
       !resourceStillAuthorized ||
       !resourceClaimStillCurrent ||
       !currentBinding ||
-      !(await this.#bindingLinkActive(currentBinding, currentInterface, permission)) ||
+      !(await this.#runtimeBindingReadback.bindingLinkActive(currentBinding, currentInterface, permission)) ||
       (principal.consumer !== undefined &&
         !bindingServesRuntimeConsumer(currentBinding, currentInterface, principal.consumer)) ||
       currentBinding.metadata.workspaceId !== workspaceId ||
@@ -1877,7 +1847,7 @@ export class InterfaceService {
       }
       return (
         bindingCurrent &&
-        binding !== undefined && await this.#bindingLinkActive(binding, iface, input.permission) &&
+        binding !== undefined && await this.#runtimeBindingReadback.bindingLinkActive(binding, iface, input.permission) &&
         (await this.#claimOAuth2Resource(iface, resource)) === "claimed"
       );
     } catch {
@@ -3083,35 +3053,6 @@ export class InterfaceService {
       "conflict",
       "InterfaceBinding refresh did not converge",
     );
-  }
-
-  async #principalBindings(
-    iface: Interface,
-    subjectId: string,
-    permission: string,
-    consumer?: InterfaceRuntimeConsumer,
-  ): Promise<readonly InterfaceBinding[]> {
-    if (iface.status.phase !== "Resolved") return [];
-    const bindings = (
-      await this.#stores.bindings.listByInterface(iface.metadata.id)
-    ).filter(
-      (binding) =>
-        binding.spec.subjectRef.kind === "Principal" &&
-        binding.spec.subjectRef.id === subjectId &&
-        binding.spec.permissions.includes(permission) &&
-        binding.status.phase === "Ready" &&
-        binding.status.observedInterfaceRevision ===
-          iface.status.resolvedRevision,
-    );
-    const accepted: InterfaceBinding[] = [];
-    // This cache lives only for this read. The post-issuer authority check uses
-    // fresh storage reads, so revocations during credential issuance still win.
-    const cache = { links: new Map<string, InterfaceLink | undefined>(), capsules: new Map<string, Capsule | undefined>() };
-    for (const binding of bindings) {
-      if (consumer !== undefined && !bindingServesRuntimeConsumer(binding, iface, consumer)) continue;
-      if (await this.#bindingLinkActive(binding, iface, permission, cache)) accepted.push(binding);
-    }
-    return accepted;
   }
 
   async #claimOAuth2Resource(
