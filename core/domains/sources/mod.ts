@@ -78,9 +78,9 @@ import {
   type ArtifactReferenceAllocator,
 } from "../../adapters/storage/artifact-references.ts";
 import { stableStringify } from "../../shared/runtime/digest.ts";
-import { CAPSULE_SOURCE_REVISION_LINEAGE_MISMATCH_REASON, getCapsuleAdoptedSourceSnapshot } from "../deploy-control/capsule_source_revision.ts";
-import { MAX_SOURCE_RECONCILIATION_CAPSULES } from "../deploy-control/source_sync_settlement.ts";
-import { convergeOwnedSourceLane, isLiveSourceLaneCapsule } from "../deploy-control/owned_source_lane.ts";
+import { CAPSULE_SOURCE_REVISION_LINEAGE_MISMATCH_REASON } from "../deploy-control/capsule_source_revision.ts";
+import { convergeOwnedSourceLane } from "../deploy-control/owned_source_lane.ts";
+import { createSourceReconciliationRuns, isImmutableSourceRevision } from "./source_reconciliation.ts";
 import type { AppListViewer } from "../app-ownership/list-visibility.ts";
 
 // Git already has a provider-neutral spelling for the remote's configured
@@ -90,11 +90,6 @@ const DEFAULT_REF = "HEAD";
 const DEFAULT_PATH = ".";
 const REPOSITORY_INSTALL_METADATA_PATH = ".well-known/tcs.json";
 const SOURCE_SYNC_REQUEUE_STALE_MS = 10 * 60 * 1000;
-const IMMUTABLE_SOURCE_REVISION = /^[0-9a-f]{40}$/iu;
-
-function isImmutableSourceRevision(value: string): boolean {
-  return IMMUTABLE_SOURCE_REVISION.test(value);
-}
 
 function sameGitRef(left: unknown, right: unknown): boolean {
   return (
@@ -939,7 +934,14 @@ export class SourcesService {
         stored = result.status === "conflict" ? await this.#requireSource(sourceId) : result.source;
       }
       stored = await convergeOwnedSourceLane(this.#store, sourceId, this.#now) ?? stored;
-      return await this.#createReconciliationSyncs(stored, authority, options.scheduled === true);
+      return await createSourceReconciliationRuns(
+        stored,
+        options.scheduled === true,
+        this.#store,
+        this.#appOwnership,
+        (address, actorAccountId) =>
+          this.#createSync(stored.id, { intent: "observe", dedupe: true }, address, authority, actorAccountId),
+      );
     } catch (error) {
       if (error instanceof OpenTofuControllerError &&
         (error.code === "invalid_argument" ||
@@ -957,43 +959,6 @@ export class SourcesService {
       }
       throw error;
     }
-  }
-
-  async #createReconciliationSyncs(
-    stored: StoredSource,
-    authority: WorkspaceManagementAuthority,
-    scheduled: boolean,
-  ): Promise<readonly CreateSourceSyncResponse[]> {
-    const addresses = new Map<string, { readonly ref: string; readonly path: string }>();
-    const addAddress = (ref: string, path: string) => {
-      if (scheduled && isImmutableSourceRevision(ref)) return;
-      addresses.set(JSON.stringify([ref, path]), { ref, path });
-    };
-    addAddress(stored.defaultRef, stored.defaultPath);
-
-    const laneCapsules = stored.ownerCapsuleId
-      ? [await this.#store.getCapsule(stored.ownerCapsuleId)].filter((capsule) => capsule !== undefined)
-      : await this.#store.listCapsulesForSource(stored.workspaceId, stored.id);
-    if (laneCapsules.length > MAX_SOURCE_RECONCILIATION_CAPSULES) {
-      throw new OpenTofuControllerError("resource_exhausted",
-        `Source reconciliation exceeds ${MAX_SOURCE_RECONCILIATION_CAPSULES} Capsules`,
-        { reason: "source_reconciliation_capsule_limit" });
-    }
-    for (const capsule of laneCapsules) {
-      if (capsule.sourceId !== stored.id || !isLiveSourceLaneCapsule(capsule) ||
-        !capsule.currentStateVersionId) continue;
-      const adopted = await getCapsuleAdoptedSourceSnapshot(this.#store, capsule);
-      if (adopted) addAddress(adopted.ref, adopted.path);
-    }
-
-    const runs: CreateSourceSyncResponse[] = [];
-    const ownership = stored.ownerCapsuleId
-      ? await this.#appOwnership?.getOwnership(stored.ownerCapsuleId) : undefined;
-    const reconciliationActor = ownership?.ownerAccountId;
-    for (const address of addresses.values()) {
-      runs.push(await this.#createSync(stored.id, { intent: "observe", dedupe: true }, address, authority, reconciliationActor));
-    }
-    return runs;
   }
 
   async #createSync(
