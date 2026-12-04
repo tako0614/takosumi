@@ -59,13 +59,13 @@ import {
 import {
   emptyRefreshChainPruneResult,
   isRefreshChainRetentionPhase,
-  MAX_REFRESH_CHAIN_RETENTION_ROWS,
   nextRefreshChainRetentionPhase,
   refreshChainRetentionNow,
   type RefreshChainRetentionPageInput,
   type RefreshChainRetentionPageResult,
   type RefreshChainRetentionPhase,
 } from "./refresh-chain-retention.ts";
+import { assertRefreshChainRetentionPageBounds } from "./refresh-chain-retention-page-admission.ts";
 import { deleteD1RefreshRetentionCandidate } from "./refresh-chain-retention-d1.ts";
 
 export type { D1Database, D1ExecResult, D1PreparedStatement, D1Result, D1Value } from "./d1-binding-types.ts";
@@ -1525,7 +1525,7 @@ export class D1AccountsStore implements AccountsStore {
   async pruneRefreshChainPage(
     input: RefreshChainRetentionPageInput,
   ): Promise<RefreshChainRetentionPageResult> {
-    assertRefreshChainRetentionPageInput(input);
+    assertRefreshChainRetentionPageBounds(input);
     const now = refreshChainRetentionNow(input);
     const phase = input.cursor?.phase ?? "chain_links";
     if (!isRefreshChainRetentionPhase(phase)) {
@@ -1749,26 +1749,6 @@ export class D1AccountsStore implements AccountsStore {
       .prepare("SELECT changes() AS changes")
       .first<{ changes: number }>();
     return Number(row?.changes ?? 0);
-  }
-}
-
-function assertRefreshChainRetentionPageInput(
-  input: RefreshChainRetentionPageInput,
-): void {
-  if (
-    !Number.isSafeInteger(input.limit) ||
-    input.limit <= 0 ||
-    input.limit > MAX_REFRESH_CHAIN_RETENTION_ROWS
-  ) {
-    throw new TypeError(
-      `refresh-chain retention limit must be between 1 and ${MAX_REFRESH_CHAIN_RETENTION_ROWS}`,
-    );
-  }
-  if (
-    !Number.isFinite(input.chainBefore) ||
-    !Number.isFinite(input.consumedCodeBefore)
-  ) {
-    throw new TypeError("refresh-chain retention cutoffs must be finite");
   }
 }
 

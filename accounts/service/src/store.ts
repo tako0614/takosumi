@@ -38,6 +38,7 @@ import {
   MAX_REFRESH_CHAIN_RETENTION_DEPENDENCIES,
   refreshChainRetentionNow,
 } from "./refresh-chain-retention.ts";
+import { assertRefreshChainRetentionPageBounds } from "./refresh-chain-retention-page-admission.ts";
 import type { FinancialSourceRegistration, FinancialSourceReceiptRecord } from "./financial-source-contract.ts";
 import type {
   FinancialSourceParentScope, FinancialSourceParentHead, FinancialSourceParentVector,
@@ -732,7 +733,10 @@ export class InMemoryAccountsStore implements AccountsStore {
   pruneRefreshChainPage(
     input: RefreshChainRetentionPageInput,
   ): RefreshChainRetentionPageResult {
-    assertInMemoryRetentionInput(input);
+    assertRefreshChainRetentionPageBounds(input);
+    if (!IN_MEMORY_RETENTION_PHASES.includes(input.cursor?.phase ?? "chain_links")) {
+      throw new TypeError("invalid in-memory refresh-chain retention phase");
+    }
     const now = refreshChainRetentionNow(input);
     const phase = input.cursor?.phase ?? "chain_links";
     const cursor = decodeInMemoryRetentionCursor(input.cursor?.after);
@@ -1038,29 +1042,6 @@ function decodeInMemoryRetentionCursor(
     throw new TypeError("invalid in-memory refresh-chain retention cursor");
   }
   return { at: Number(parsed[0]), key: parsed[1] };
-}
-
-function assertInMemoryRetentionInput(
-  input: RefreshChainRetentionPageInput,
-): void {
-  if (
-    !Number.isSafeInteger(input.limit) ||
-    input.limit <= 0 ||
-    input.limit > 1_000
-  ) {
-    throw new TypeError(
-      "refresh-chain retention limit must be between 1 and 1000",
-    );
-  }
-  if (
-    !Number.isFinite(input.chainBefore) ||
-    !Number.isFinite(input.consumedCodeBefore)
-  ) {
-    throw new TypeError("refresh-chain retention cutoffs must be finite");
-  }
-  if (!IN_MEMORY_RETENTION_PHASES.includes(input.cursor?.phase ?? "chain_links")) {
-    throw new TypeError("invalid in-memory refresh-chain retention phase");
-  }
 }
 
 function splitRefreshChainAccessKey(

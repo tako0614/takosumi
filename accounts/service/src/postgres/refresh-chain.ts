@@ -26,13 +26,13 @@ import type { RefreshChainPruneResult } from "../store.ts";
 import {
   emptyRefreshChainPruneResult,
   isRefreshChainRetentionPhase,
-  MAX_REFRESH_CHAIN_RETENTION_ROWS,
   nextRefreshChainRetentionPhase,
   refreshChainRetentionNow,
   type RefreshChainRetentionPageInput,
   type RefreshChainRetentionPageResult,
   type RefreshChainRetentionPhase,
 } from "../refresh-chain-retention.ts";
+import { assertRefreshChainRetentionPageBounds } from "../refresh-chain-retention-page-admission.ts";
 import { postgresRefreshRetentionLiveDependencySql } from "./refresh-chain-retention-guards.ts";
 
 type DrizzleQuery = {
@@ -466,7 +466,7 @@ export async function pruneRefreshChainPage(
   client: PostgresQueryClient,
   input: RefreshChainRetentionPageInput,
 ): Promise<RefreshChainRetentionPageResult> {
-  assertRefreshChainRetentionPageInput(input);
+  assertRefreshChainRetentionPageBounds(input);
   const now = refreshChainRetentionNow(input);
   const phase = input.cursor?.phase ?? "chain_links";
   if (!isRefreshChainRetentionPhase(phase)) {
@@ -728,24 +728,4 @@ function requiredRetentionKey(value: string | undefined): string {
     throw new TypeError("incomplete Postgres refresh-chain retention key");
   }
   return value;
-}
-
-function assertRefreshChainRetentionPageInput(
-  input: RefreshChainRetentionPageInput,
-): void {
-  if (
-    !Number.isSafeInteger(input.limit) ||
-    input.limit <= 0 ||
-    input.limit > MAX_REFRESH_CHAIN_RETENTION_ROWS
-  ) {
-    throw new TypeError(
-      `refresh-chain retention limit must be between 1 and ${MAX_REFRESH_CHAIN_RETENTION_ROWS}`,
-    );
-  }
-  if (
-    !Number.isFinite(input.chainBefore) ||
-    !Number.isFinite(input.consumedCodeBefore)
-  ) {
-    throw new TypeError("refresh-chain retention cutoffs must be finite");
-  }
 }
