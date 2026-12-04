@@ -31,11 +31,18 @@ import {
   deriveCapsulePublicOidcClientIdentity,
   derivePublicOidcClientId,
   registerCapsulePublicOidcClient,
-} from "./accounts_oidc_client_registration.ts";
+  PROFILE_CONTRACT_V1,
+  PROFILE_CONTRACT_V2,
+  runtimeOidcClientDerivationParts,
+  type RuntimeBindingProfileContract,
+} from "../shared/runtime-composition/accounts_oidc_client_registration.ts";
+
+export {
+  runtimeOidcClientDerivationParts,
+  type RuntimeBindingProfileContract,
+} from "../shared/runtime-composition/accounts_oidc_client_registration.ts";
 
 const AUTHORITY_CONTRACT = "takosumi.runtime-bindings/v1";
-const PROFILE_CONTRACT_V1 = "takosumi.runtime-binding-profile/v1";
-const PROFILE_CONTRACT_V2 = "takosumi.runtime-binding-profile/v2";
 const BINDING_PATTERN = /^[A-Z][A-Z0-9_]{0,127}$/u;
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 
@@ -391,10 +398,6 @@ interface ResolvedRuntimeBindingMaterialization {
   readonly oidc?: ResolvedRuntimeBindingOidc;
 }
 
-export type RuntimeBindingProfileContract =
-  | typeof PROFILE_CONTRACT_V1
-  | typeof PROFILE_CONTRACT_V2;
-
 type RuntimeBindingProfile = Omit<
   InstallConfigRuntimeBindingMaterialization,
   "contract"
@@ -523,33 +526,6 @@ function generatedSecretDerivationParts(
         scope.scopeRef,
         scope.capsuleId,
         binding,
-      ];
-}
-
-/**
- * Preimage of the Capsule's public OIDC client id.
- *
- * Exported because the run-scoped provider-input lane delivers the SAME
- * bindings for the same profile and must therefore derive the SAME client: a
- * second preimage would register a second client under one Capsule, which the
- * shared Accounts registration refuses outright.
- */
-export function runtimeOidcClientDerivationParts(
-  profileContract: RuntimeBindingProfileContract,
-  scope: { readonly scopeRef: string; readonly capsuleId: string },
-  installConfigId: string,
-): readonly string[] {
-  return profileContract === PROFILE_CONTRACT_V1
-    ? [
-        "takosumi-runtime-oidc-client-v1",
-        scope.scopeRef,
-        scope.capsuleId,
-        installConfigId,
-      ]
-    : [
-        "takosumi-runtime-oidc-client-v2",
-        scope.scopeRef,
-        scope.capsuleId,
       ];
 }
 
