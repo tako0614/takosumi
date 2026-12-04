@@ -1,4 +1,7 @@
 /**
+ * UI-surface reads for the account launcher and its Workspace compatibility
+ * route. Both consume the same resolved launcher protocol.
+ *
  * Account-level launcher (TASK-0118 Phase 9.1): `GET /api/v1/ui-surfaces`
  * lists the UI surface Interfaces of the apps the caller owns or is a member
  * of, without a Workspace. It replaces `GET /api/v1/workspaces/:id/ui-surfaces`.
@@ -20,6 +23,7 @@
  */
 import type { Capsule } from "takosumi-contract/install-configs";
 import type { Interface } from "takosumi-contract";
+import type { Page } from "takosumi-contract/pagination";
 import {
   UI_SURFACE_INTERFACE_TYPE,
   UI_SURFACE_INTERFACE_VERSION,
@@ -56,13 +60,97 @@ function launchable(capsule: Capsule): boolean {
   return capsule.status === "active" || capsule.status === "stale";
 }
 
+function hasResolvedLauncherProtocol(iface: Interface): boolean {
+  return iface.spec.type === UI_SURFACE_INTERFACE_TYPE &&
+    iface.spec.version === UI_SURFACE_INTERFACE_VERSION &&
+    iface.status.phase === "Resolved";
+}
+
 function isLauncherSurface(iface: Interface, capsule: Capsule): boolean {
   return iface.metadata.ownerRef.kind === "Capsule" &&
     iface.metadata.ownerRef.id === capsule.id &&
     iface.metadata.workspaceId === capsule.workspaceId &&
-    iface.spec.type === UI_SURFACE_INTERFACE_TYPE &&
-    iface.spec.version === UI_SURFACE_INTERFACE_VERSION &&
-    iface.status.phase === "Resolved";
+    hasResolvedLauncherProtocol(iface);
+}
+
+type WorkspaceUiSurfaceRead =
+  | { readonly ok: true; readonly page: Promise<Page<Interface>> }
+  | { readonly ok: false; readonly response: Response };
+
+/** Start one candidate-page read after the Workspace route's admission. */
+export function startWorkspaceUiSurfaceRead(
+  operations: Pick<ControlDispatchContext["operations"], "interfaces">,
+  workspaceId: string,
+  url: URL,
+  ctx: Pick<ControlDispatchContext, "session">,
+): WorkspaceUiSurfaceRead {
+  if (!operations.interfaces) return { ok: false, response: controlPlaneUnavailable() };
+  const rawCapsuleId = url.searchParams.get("capsuleId");
+  if (rawCapsuleId !== null && !stringValue(rawCapsuleId)) {
+    return {
+      ok: false,
+      response: errorJson("invalid_request", "capsuleId must be a non-empty string", 400),
+    };
+  }
+  const capsuleId = stringValue(rawCapsuleId ?? undefined);
+  const parsedPage = parseControlPageParams(url);
+  if (!parsedPage.ok) return parsedPage;
+  return {
+    ok: true,
+    page: operations.interfaces.listAuthorizedUiSurfaceCandidatesForPrincipalPage(
+      { workspaceId, phase: "Resolved" },
+      ctx.session.subject,
+      UI_SURFACE_OPEN_PERMISSION,
+      parsedPage.params,
+      capsuleId,
+    ),
+  };
+}
+
+export function workspaceUiSurfaceOwnerIds(items: readonly Interface[]): string[] {
+  return [
+    ...new Set(
+      items
+        .filter((iface) => iface.metadata.ownerRef.kind === "Capsule")
+        .map((iface) => iface.metadata.ownerRef.id),
+    ),
+  ];
+}
+
+export function workspaceUiSurfacePageResponse(
+  workspaceId: string,
+  candidatePage: Page<Interface>,
+  capsules: readonly Capsule[],
+): Response {
+  const capsuleById = new Map(
+    capsules.map((candidate) => [candidate.id, candidate]),
+  );
+  const interfaces = candidatePage.items.flatMap((iface) => {
+    if (iface.metadata.ownerRef.kind === "Capsule") {
+      const owner = capsuleById.get(iface.metadata.ownerRef.id);
+      return owner?.workspaceId === workspaceId &&
+        launchable(owner) &&
+        iface.metadata.workspaceId === workspaceId &&
+        hasResolvedLauncherProtocol(iface)
+        ? [iface]
+        : [];
+    }
+    return [];
+  });
+  // InterfaceService owns current Binding and lifecycle authorization. The
+  // account-plane projection narrows that authorized result to the exact
+  // launcher protocol version; type-specific document/URL safety remains
+  // the dashboard consumer's responsibility.
+  return json(
+    {
+      interfaces,
+      ...(candidatePage.nextCursor
+        ? { nextCursor: candidatePage.nextCursor }
+        : {}),
+    },
+    200,
+    { "cache-control": "no-store" },
+  );
 }
 
 export async function handleAccountUiSurfaces(
