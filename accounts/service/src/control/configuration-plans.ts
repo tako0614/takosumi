@@ -731,47 +731,73 @@ async function finishConfigurationPlan(input: {
   // successor Plan created below is the first completed response, not a replay.
   let replayed = false;
 
-  if (authority.capsule.installConfigId === input.receipt.previousInstallConfigId) {
+  const predecessorIsCurrent =
+    authority.capsule.installConfigId === input.receipt.previousInstallConfigId;
+  if (predecessorIsCurrent) {
     if (!configurationPredecessorMatchesReceipt(authority, input.receipt)) {
       throw configurationIdentityConflict(
         "The Capsule predecessor authority changed before configuration planning resumed.",
       );
     }
-    if (authority.capsule.status === "uninstalled") {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        "The Capsule is scheduled for deletion; cancel the uninstall first.",
-        { reason: "capsule_uninstalled" },
-      );
-    }
+  } else if (authority.capsule.installConfigId === input.target.id) {
     if (
-      authority.capsule.status === "destroyed" ||
-      authority.capsule.status === "disabled" ||
-      (await activeGitRevisionPreparation(
-        input.ctx.operations.gitInstallPlans,
-        authority.capsule,
-        Date.now(),
-      )) !== undefined
+      authority.installConfigDigest !== targetInstallConfigDigest ||
+      authority.executionAuthorityEpoch !== reboundEpoch ||
+      authority.capsule.currentStateGeneration !==
+        input.receipt.previousStateGeneration ||
+      authority.capsule.currentStateVersionId !==
+        input.receipt.previousStateVersionId ||
+      authority.capsule.status !== input.receipt.previousCapsuleStatus ||
+      authority.providerBindingSetAuthorityDigest !==
+        targetBindingAuthorityDigest
     ) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        "The Capsule is not available for configuration planning.",
-        { reason: "capsule_install_config_rebind_busy" },
+      throw configurationIdentityConflict(
+        "The sealed configuration target is current but its execution authority has advanced; refusing a stale Plan.",
       );
     }
-    // The insert-only successor may be analyzed before it becomes current. This
-    // keeps an incompatible target from changing Capsule authority while still
-    // checking the exact module and preserved policy that the Plan will use.
-    const compatibility = await createOrObserveCompatibilityEvidence({
-      ctx: input.ctx,
-      source,
-      sourceSnapshot,
-      installConfigId: input.target.id,
-      modulePath: input.target.modulePath,
-      expectedWorkspaceManagementAuthority,
-      evidence,
-    });
-    assertConfigurationCompatibilityPolicy(compatibility, input.target);
+  } else {
+    throw configurationIdentityConflict(
+      "The Capsule has moved beyond this configuration target; refusing to create a stale Plan.",
+    );
+  }
+
+  if (authority.capsule.status === "uninstalled") {
+    throw new OpenTofuControllerError(
+      "failed_precondition",
+      "The Capsule is scheduled for deletion; cancel the uninstall first.",
+      { reason: "capsule_uninstalled" },
+    );
+  }
+  if (
+    authority.capsule.status === "destroyed" ||
+    authority.capsule.status === "disabled" ||
+    (await activeGitRevisionPreparation(
+      input.ctx.operations.gitInstallPlans,
+      authority.capsule,
+      Date.now(),
+    )) !== undefined
+  ) {
+    throw new OpenTofuControllerError(
+      "failed_precondition",
+      "The Capsule is not available for configuration planning.",
+      { reason: "capsule_install_config_rebind_busy" },
+    );
+  }
+  // The insert-only successor may be analyzed before it becomes current. This
+  // keeps an incompatible target from changing Capsule authority while still
+  // checking the exact module and preserved policy that the Plan will use.
+  const compatibility = await createOrObserveCompatibilityEvidence({
+    ctx: input.ctx,
+    source,
+    sourceSnapshot,
+    installConfigId: input.target.id,
+    modulePath: input.target.modulePath,
+    expectedWorkspaceManagementAuthority,
+    evidence,
+  });
+  assertConfigurationCompatibilityPolicy(compatibility, input.target);
+
+  if (predecessorIsCurrent) {
     // A persisted successor can outlive an acknowledgement failure before the
     // Capsule CAS. Re-run the complete connection/provider preflight on every
     // predecessor recovery, immediately before that CAS, so a connection that
@@ -814,60 +840,9 @@ async function finishConfigurationPlan(input: {
         "The Capsule execution authority epoch did not advance with its configuration target.",
       );
     }
-  } else if (authority.capsule.installConfigId === input.target.id) {
-    if (
-      authority.installConfigDigest !== targetInstallConfigDigest ||
-      authority.executionAuthorityEpoch !== reboundEpoch ||
-      authority.capsule.currentStateGeneration !==
-        input.receipt.previousStateGeneration ||
-      authority.capsule.currentStateVersionId !==
-        input.receipt.previousStateVersionId ||
-      authority.capsule.status !== input.receipt.previousCapsuleStatus ||
-      authority.providerBindingSetAuthorityDigest !==
-        targetBindingAuthorityDigest
-    ) {
-      throw configurationIdentityConflict(
-        "The sealed configuration target is current but its execution authority has advanced; refusing a stale Plan.",
-      );
-    }
-    if (authority.capsule.status === "uninstalled") {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        "The Capsule is scheduled for deletion; cancel the uninstall first.",
-        { reason: "capsule_uninstalled" },
-      );
-    }
-    if (
-      authority.capsule.status === "destroyed" ||
-      authority.capsule.status === "disabled" ||
-      (await activeGitRevisionPreparation(
-        input.ctx.operations.gitInstallPlans,
-        authority.capsule,
-        Date.now(),
-      )) !== undefined
-    ) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        "The Capsule is not available for configuration planning.",
-        { reason: "capsule_install_config_rebind_busy" },
-      );
-    }
-    const compatibility = await createOrObserveCompatibilityEvidence({
-      ctx: input.ctx,
-      source,
-      sourceSnapshot,
-      installConfigId: input.target.id,
-      modulePath: input.target.modulePath,
-      expectedWorkspaceManagementAuthority,
-      evidence,
-    });
-    assertConfigurationCompatibilityPolicy(compatibility, input.target);
+  } else {
     planCapsule = authority.capsule;
     executionAuthorityEpoch = authority.executionAuthorityEpoch;
-  } else {
-    throw configurationIdentityConflict(
-      "The Capsule has moved beyond this configuration target; refusing to create a stale Plan.",
-    );
   }
 
   const planRunId = await createFreshPlanRun({
