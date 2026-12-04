@@ -28,8 +28,8 @@ import { type MessageKey, t } from "../../i18n/index.ts";
 import { Badge, Button, Checkbox, Spinner } from "../../components/ui/index.ts";
 import { fetchFailedMessage, friendlyError } from "../../lib/error-copy.ts";
 import { createLastGoodValue } from "../../lib/resource-read.ts";
+import { formatUsdMicros } from "../../lib/billing-format.ts";
 import {
-  formatUsdMicros,
   readRunCost,
   runCostDisplayHasContent,
   runCostDisplayState,
