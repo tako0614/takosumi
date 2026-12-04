@@ -973,6 +973,7 @@ const RULES: readonly BoundaryRule[] = [
       path === "dashboard/src/lib/control-transport.ts" ||
       path === "dashboard/src/lib/control-api-error.ts" ||
       path === "dashboard/src/lib/source-snapshot-wait.ts" ||
+      path === "dashboard/src/lib/git-revision-plan.ts" ||
       path === "scripts/smoke-platform-control-plane.ts",
     patterns: [
       /(?:this\.)?message\.(?:includes|startsWith|endsWith|match|search)\s*\(/,
