@@ -54,6 +54,7 @@ import {
 
 import {
   InterfaceServiceError,
+  hasUnownedCapsuleOutput,
   validateCapsuleInterfaceBlueprints,
   materializeCapsuleBlueprintInputs,
   normalizeSpec,
@@ -70,6 +71,12 @@ import {
   requireText,
   assertOnlyKeys,
 } from "./blueprint_validation.ts";
+import {
+  normalizeInterfaceListFilter,
+  projectAuthorizedInterfacePage,
+  queryAuthorizedInterfacePageAcrossPartitions,
+  readAuthorizedInterfacePage,
+} from "./runtime_catalog.ts";
 export { InterfaceServiceError, validateCapsuleInterfaceBlueprints } from "./blueprint_validation.ts";
 export type { InterfaceServiceErrorCode } from "./blueprint_validation.ts";
 
@@ -1242,43 +1249,7 @@ export class InterfaceService {
   }
 
   list(filter: InterfaceListFilter): Promise<readonly Interface[]> {
-    return this.#stores.interfaces.list(this.#normalizeListFilter(filter));
-  }
-
-  #normalizeListFilter(filter: InterfaceListFilter): InterfaceListFilter {
-    const workspaceId = requireText(filter.workspaceId, "workspaceId");
-    if (filter.type !== undefined) validateToken(filter.type, "type");
-    if (filter.ownerId !== undefined && filter.ownerIds !== undefined) {
-      throw new InterfaceServiceError(
-        "invalid_argument",
-        "ownerId and ownerIds are mutually exclusive",
-      );
-    }
-    if (filter.ownerIds !== undefined) {
-      if (filter.ownerIds.length > 50) {
-        throw new InterfaceServiceError(
-          "invalid_argument",
-          "ownerIds cannot contain more than 50 entries",
-        );
-      }
-      for (const ownerId of filter.ownerIds) requireText(ownerId, "ownerId");
-    }
-    if (
-      filter.limit !== undefined &&
-      (!Number.isSafeInteger(filter.limit) ||
-        filter.limit < 1 ||
-        filter.limit > 1000)
-    ) {
-      throw new InterfaceServiceError(
-        "invalid_argument",
-        "limit must be an integer between 1 and 1000",
-      );
-    }
-    return {
-      ...filter,
-      workspaceId,
-      ...(filter.type !== undefined ? { type: filter.type.trim() } : {}),
-    };
+    return this.#stores.interfaces.list(normalizeInterfaceListFilter(filter));
   }
 
   /**
@@ -1388,7 +1359,8 @@ export class InterfaceService {
     params: PageParams,
     consumer?: InterfaceRuntimeConsumer,
   ): Promise<Page<Interface>> {
-    return await this.#listAuthorizedPage(
+    return await readAuthorizedInterfacePage(
+      this.#stores,
       filter,
       subjectId,
       permission,
@@ -1411,7 +1383,8 @@ export class InterfaceService {
     params: PageParams,
     capsuleId?: string,
   ): Promise<Page<Interface>> {
-    return await this.#listAuthorizedPage(
+    return await readAuthorizedInterfacePage(
+      this.#stores,
       filter,
       subjectId,
       permission,
@@ -1419,43 +1392,6 @@ export class InterfaceService {
       true,
       capsuleId,
     );
-  }
-
-  async #listAuthorizedPage(
-    filter: InterfaceListFilter,
-    subjectId: string,
-    permission: string,
-    params: PageParams,
-    uiSurfaceCandidates: boolean,
-    capsuleId?: string,
-    consumer?: InterfaceRuntimeConsumer,
-  ): Promise<Page<Interface>> {
-    if (consumer) requireText(consumer.capsuleId, "consumer.capsuleId");
-    const normalizedFilter = this.#normalizeListFilter({
-      ...filter,
-      limit: undefined,
-    });
-    const normalizedSubject = requireText(subjectId, "subjectId");
-    validatePermissionToken(permission, "permission");
-    const normalizedPermission = permission.trim();
-    const normalizedCapsuleId =
-      capsuleId === undefined ? undefined : requireText(capsuleId, "capsuleId");
-    const page = await this.#stores.authorized.listPage({
-      filter: normalizedFilter,
-      subjectId: normalizedSubject,
-      permission: normalizedPermission,
-      params,
-      ...(uiSurfaceCandidates ? { uiSurfaceCandidates: true } : {}),
-      ...(normalizedCapsuleId ? { capsuleId: normalizedCapsuleId } : {}),
-      ...(consumer ? { consumer } : {}),
-    });
-    return {
-      ...page,
-      items: page.items.filter(
-        (iface) =>
-          !hasUnownedCapsuleOutput(iface.metadata.ownerRef, iface.spec),
-      ),
-    };
   }
 
   /**
@@ -1472,27 +1408,15 @@ export class InterfaceService {
     params: PageParams,
     consumer: InterfaceRuntimeConsumer,
   ): Promise<Page<Interface>> {
-    requireText(consumer.capsuleId, "consumer.capsuleId");
-    if (filter.type !== undefined) validateToken(filter.type, "type");
-    const normalizedSubject = requireText(subjectId, "subjectId");
-    validatePermissionToken(permission, "permission");
-    const page = await this.#stores.authorized.listPage({
-      filter: {
-        ...filter,
-        ...(filter.type !== undefined ? { type: filter.type.trim() } : {}),
-      },
-      subjectId: normalizedSubject,
-      permission: permission.trim(),
+    const page = await queryAuthorizedInterfacePageAcrossPartitions(
+      this.#stores,
+      filter,
+      subjectId,
+      permission,
       params,
       consumer,
-    });
-    return {
-      ...page,
-      items: page.items.filter(
-        (iface) =>
-          !hasUnownedCapsuleOutput(iface.metadata.ownerRef, iface.spec),
-      ),
-    };
+    );
+    return projectAuthorizedInterfacePage(page);
   }
 
   /**
@@ -2781,7 +2705,7 @@ export class InterfaceService {
   async listForHost(
     filter: InterfaceListFilter,
   ): Promise<readonly Interface[]> {
-    const normalized = this.#normalizeListFilter(filter);
+    const normalized = normalizeInterfaceListFilter(filter);
     return await this.#stores.interfaces.list(normalized);
   }
 
@@ -3547,17 +3471,6 @@ function assertOwnedCapsuleOutputs(
       "capsule_output inputs must belong to the Interface's owning Capsule",
     );
   }
-}
-
-function hasUnownedCapsuleOutput(
-  ownerRef: Interface["metadata"]["ownerRef"],
-  spec: InterfaceSpec,
-): boolean {
-  return Object.values(spec.inputs ?? {}).some(
-    (input) =>
-      input.source === "capsule_output" &&
-      (ownerRef.kind !== "Capsule" || input.capsuleId !== ownerRef.id),
-  );
 }
 
 function normalizeIssueTokenRequest(
