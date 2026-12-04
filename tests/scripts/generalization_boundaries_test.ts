@@ -778,9 +778,14 @@ describe("generalization boundary scanner", () => {
         path: "core/adapters/storage/control-d1/store.ts",
         content: "await db.insert(schema.installationDependencies);",
       },
+      {
+        path: "core/domains/deploy-control/run_transition_storage_projection.ts",
+        content: "return { installationJson };",
+      },
     ]);
 
     expect(violations.map((violation) => violation.ruleId)).toEqual([
+      "retired-logical-storage-alias",
       "retired-logical-storage-alias",
       "retired-logical-storage-alias",
     ]);
