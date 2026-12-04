@@ -13,6 +13,12 @@ import { upstreamOAuthOptionsFromEnvironment } from "../accounts/service/src/ups
 import { OWNER_OPERATION_ENTRYPOINT } from "../accounts/service/src/owner-operation-contract.ts";
 import { APP_OWNERSHIP_MUTATIONS_ENV, parseAppOwnershipMutationsFrozen } from "../accounts/service/src/app-ownership-mutations-freeze.ts";
 import { authStagingOwnerTargetBindingDigest, createAuthStagingOwnerGraphReader, parseAuthStagingOwnerGraphExpectation } from "./auth-staging-owner-graph.ts";
+import {
+  AUTH_STAGING_BOOTSTRAP_ENTRY,
+  AUTH_STAGING_WORKER_ENTRY,
+  buildAuthStagingWorker,
+  assertAuthStagingWorkerOutput,
+} from "./lib/auth-staging-worker-build.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const SHA = /^sha256:[a-f0-9]{64}$/u;
@@ -874,9 +880,11 @@ export async function runAuthStagingRelease(surface: string, argv: readonly stri
   const canonicalBytes = privateFile(options["--canonical-config"]);
   const target = parseAuthStagingTarget(privateJson(targetBytes));
   await assertSelectedSource(target);
-  const entry = surface === "takosumi-auth-staging-bootstrap" ? "staging-bootstrap.ts" : "entry-worker.ts";
-  const build = await Bun.build({ entrypoints: [join(ROOT, "deploy/accounts-cloudflare/src", entry)], target: "browser", format: "esm", external: ["cloudflare:workers"] });
-  if (!build.success || build.outputs.length !== 1) throw new Error("auth_staging_build_failed");
+  const entry = surface === "takosumi-auth-staging-bootstrap"
+    ? AUTH_STAGING_BOOTSTRAP_ENTRY
+    : AUTH_STAGING_WORKER_ENTRY;
+  const build = await buildAuthStagingWorker(ROOT, entry);
+  assertAuthStagingWorkerOutput(build, "auth_staging_build_failed");
   const artifact = new Uint8Array(await build.outputs[0]!.arrayBuffer());
   await assertSelectedSource(target);
   const plan = createAuthStagingPlan(target, new TextDecoder().decode(canonicalBytes), artifact);

@@ -1,13 +1,19 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import {
+  AUTH_STAGING_BOOTSTRAP_ENTRY,
+  AUTH_STAGING_WORKER_ENTRY,
+  buildAuthStagingWorker,
+  assertAuthStagingWorkerOutput,
+} from "./lib/auth-staging-worker-build.ts";
 
 const root = resolve(import.meta.dir, "..");
 const directory = await mkdtemp(join(tmpdir(), "takosumi-auth-stage-build-"));
 try {
-  for (const entry of ["entry-worker.ts", "staging-bootstrap.ts"]) {
-    const result = await Bun.build({ entrypoints: [join(root, "deploy/accounts-cloudflare/src", entry)], target: "browser", format: "esm", external: ["cloudflare:workers"] });
-    if (!result.success || result.outputs.length !== 1) throw new Error(`auth staging build failed: ${entry}`);
+  for (const entry of [AUTH_STAGING_WORKER_ENTRY, AUTH_STAGING_BOOTSTRAP_ENTRY] as const) {
+    const result = await buildAuthStagingWorker(root, entry);
+    assertAuthStagingWorkerOutput(result, `auth staging build failed: ${entry}`);
     const bytes = new Uint8Array(await result.outputs[0]!.arrayBuffer());
     const path = join(directory, `${entry}.mjs`);
     await writeFile(path, bytes);
