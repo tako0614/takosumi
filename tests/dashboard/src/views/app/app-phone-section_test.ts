@@ -19,6 +19,7 @@ const launchLink = read("lib/app-launch-link.ts");
 const appUi = read("views/app/app-ui.tsx");
 const install = read("views/new/InstallView.tsx");
 const run = read("views/runs/RunView.tsx");
+const completedRunLaunch = read("views/runs/run-completed-launch.ts");
 const indexHtml = readFileSync(resolve(root, "../index.html"), "utf8");
 
 describe("use on your phone", () => {
@@ -61,7 +62,8 @@ describe("use on your phone", () => {
     const before = run.slice(0, mount);
     expect(before.lastIndexOf("</Card>")).toBeGreaterThan(before.lastIndexOf("<Card>"));
     // The screen's display name, then the app's name; the section has its own fallback.
-    expect(run.slice(mount, mount + 300)).toContain("completedRunUiSurfaceRead()?.surfaces[0]?.name ?? appName()");
+    expect(run.slice(mount, mount + 300)).toContain('completedRunLaunchName() ?? appName() ?? ""');
+    expect(completedRunLaunch).toContain("name: () => completedRunUiSurfaceRead()?.surfaces[0]?.name");
     expect(section).toContain('t("app.phone.qrAriaUnnamed")');
   });
 
