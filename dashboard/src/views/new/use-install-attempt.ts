@@ -82,8 +82,8 @@ import {
   INSTALL_SCREEN_STAGES,
   overridesForBindings,
   overridesForInterfaceLinks,
+  prepareReplanRequest,
   progressSignature,
-  replanRequest,
   restartRequest,
   reviewSummarySheet,
   retainedBindings,
@@ -1485,20 +1485,13 @@ export function useInstallAttempt(options: InstallAttemptOptions) {
           : refText === undefined ? resolvedVersion() : undefined;
         if (!isCurrent()) return false;
         const ref = selectedLatest?.commit ?? refText ?? plan.source.ref;
-        const keepAutomaticConnections = (ref || "HEAD") === plan.source.ref;
-        const request = replanRequest(plan, {
+        const { request, keepAutomaticConnections } = prepareReplanRequest(plan, {
           name,
           ref,
-          ...(retained ? { modulePath: retained.modulePath } : {}),
-          providerBindings: reviewed
-            ? reviewed.connections
-              .filter(({ autoSelected }) => keepAutomaticConnections || autoSelected !== true)
-              .map(({ displayName: _label, autoSelected: _automatic, ...binding }) => binding)
-            : retained ? retainedBindings(rows, keepAutomaticConnections) : (plan.options.providerBindings ?? []),
-          ...(reviewed || linkedRows.length > 0 || plan.options.interfaceLinks !== undefined
-            ? { interfaceLinks: reviewed ? reviewed.interfaces.map(({ requirementKey, choice }) => ({ requirementKey, choice }))
-              : retained ? retainedInterfaceLinks(linkedRows, plan.options.interfaceLinks) : plan.options.interfaceLinks }
-            : {}),
+          retained,
+          reviewed,
+          rows,
+          linkedRows,
         });
         if (plan.phase !== "discarded" && replanDiscarded !== plan.id) {
           const discarded = await discardInstallAttempt(plan, wait, isCurrent);
