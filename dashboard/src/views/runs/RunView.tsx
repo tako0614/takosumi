@@ -38,7 +38,6 @@ import {
   ControlApiIndeterminateError,
   cancelRun,
   createApplyRun,
-  extractRunId,
   getCapsule,
   getInstallConfig,
   getRun,
@@ -1089,15 +1088,15 @@ function Inner(props: { readonly session: SessionRecord }) {
       changeCounts().delete > 0 ||
       !changeCountsKnown());
 
-  const finishApply = async (envelope: unknown, attempt: ApplyAttempt) => {
+  const finishApply = async (applyRun: Run, attempt: ApplyAttempt) => {
     if (!ownsApply(attempt)) return;
     applyRecovery.clearUnconfirmed();
     setNeedsConfirm(false);
     setApplied(true);
     clearWorkspaceProjectionCaches(attempt.plan.workspaceId);
     if (isRouting()) return;
-    const applyRunId = extractRunId(envelope);
-    if (applyRunId && applyRunId !== attempt.plan.id) {
+    const applyRunId = applyRun.id;
+    if (typeof applyRunId === "string" && applyRunId && applyRunId !== attempt.plan.id) {
       navigate(applyRunHref(applyRunId));
       return;
     }
@@ -1107,10 +1106,10 @@ function Inner(props: { readonly session: SessionRecord }) {
     const attempt = unconfirmedApply();
     if (!attempt) return;
     const recovered = await recoverApply(attempt);
-    if (recovered) await finishApply({ run: recovered }, attempt);
+    if (recovered) await finishApply(recovered, attempt);
   });
   const deploy = createAction(async (confirmedReview?: boolean) => {
-    let envelope: unknown;
+    let applyRun: Run;
     const currentRun = runLatest();
     if (!currentRun || currentRun.id !== runId() || !currentRun.capsuleId ||
       !currentRun.workspaceId || !isReviewRun(currentRun) || unconfirmedApply() || stalePlan() || heldUninstallApp(currentRun)) return;
@@ -1126,11 +1125,11 @@ function Inner(props: { readonly session: SessionRecord }) {
       return;
     }
     try {
-      envelope = await createApplyRun(currentRun, {
+      applyRun = (await createApplyRun(currentRun, {
         timeoutMs: APPLY_REQUEST_TIMEOUT_MS,
         isCurrent: () => ownsApply(attempt),
         beforeDispatch: guardRunDispatch,
-      });
+      })).run;
     } catch (error) {
       if (error === leavingReview || !ownsApply(attempt)) return;
       if (currentRun.type === "plan" && error instanceof ControlApiError && error.isApplyStateConflict) {
@@ -1142,9 +1141,9 @@ function Inner(props: { readonly session: SessionRecord }) {
       const recovered = await recoverApply(attempt);
       if (!ownsApply(attempt)) return;
       if (!recovered) throw error;
-      envelope = { run: recovered };
+      applyRun = recovered;
     }
-    await finishApply(envelope, attempt);
+    await finishApply(applyRun, attempt);
   });
 
   const { confirm } = useConfirmDialog();
