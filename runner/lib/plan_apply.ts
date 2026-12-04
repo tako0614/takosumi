@@ -1,6 +1,6 @@
 // runner/lib/plan_apply.ts
 //
-// Plan / apply / destroy / compatibility-check pipelines + generated-root workspace.
+// Plan / apply / destroy pipelines + generated-root workspace.
 //
 // Pure code-motion out of runner/entrypoint.ts (P3 god-file split). No
 // behavior change; see runner/entrypoint.ts for the re-exported public surface.
@@ -9,9 +9,7 @@ import {
   mkdir,
   open,
   readFile,
-  realpath,
   rm,
-  stat,
   writeFile,
 } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
@@ -26,20 +24,12 @@ import type {
   CommandContext,
   PlanResponseOptions,
   SourceBuildConfig,
-  TerraformTreeProviderScan,
 } from "./types.ts";
-import {
-  CAPSULE_COMPATIBILITY_MAX_FILES,
-  CAPSULE_COMPATIBILITY_MAX_FILE_BYTES,
-  CAPSULE_COMPATIBILITY_MAX_TOTAL_BYTES,
-} from "./constants.ts";
 import {
   isRecord,
   recordField,
   stringField,
   digestBytes,
-  digestFileIfExists,
-  assertPathInsideRoot,
   assertDirectory,
   assertRealPathInsideSourceRoot,
   resolveModulePath,
@@ -62,12 +52,11 @@ import {
 import {
   commandContextFromRequest,
   prepareProviderCredentialFiles,
-  buildPhaseEnv,
-  assertCommandEnvHasNoProviderCredentials,
 } from "./credentials.ts";
 import { ensureSourceAvailable, gitRevParseHead } from "./source_sync.ts";
 import {
   writePlanJsonArtifact,
+  readDependencyLockIfPresent,
   readProviderLockfileBytes,
   providerLockfilePath,
   restoredProviderLockfilePath,
@@ -107,7 +96,6 @@ import {
   plannedOutputsFromPlanJson,
 } from "./providers.ts";
 import { runSourceBuild } from "./source_build.ts";
-import { enterCommandPhaseHome } from "./phase_home.ts";
 
 export async function runPlan(
   runId: string,
@@ -1030,222 +1018,6 @@ export async function materializeGeneratedRootFromFiles(
     await writeFile(join(workspace.generatedRootDir, name), content);
   }
   await writeModuleInfo(workspace, workspace.generatedRootDir);
-}
-
-export async function runCompatibilityCheck(
-  runId: string,
-  request: unknown,
-  signal?: AbortSignal,
-  mirrorOnly = false,
-): Promise<JsonRecord> {
-  const phase = await enterCommandPhaseHome(signal);
-  try {
-    return await runCompatibilityCheckInPhase(runId, request, signal, phase.home.env, mirrorOnly);
-  } finally {
-    await phase.cleanup();
-  }
-}
-
-async function runCompatibilityCheckInPhase(
-  runId: string,
-  request: unknown,
-  signal: AbortSignal | undefined,
-  phaseEnv: { readonly HOME: string; readonly XDG_CONFIG_HOME: string },
-  mirrorOnly: boolean,
-): Promise<JsonRecord> {
-  const workspace = workspaceForRun(runId);
-  await assertDirectory(workspace.sourceRoot, "source root");
-  const modulePath = compatibilityModulePath(request);
-  const moduleRoot = resolveModulePath(workspace.sourceRoot, modulePath);
-  await assertDirectory(moduleRoot, "compatibility module root");
-  const context: CommandContext = {
-    env: { ...buildPhaseEnv(), ...phaseEnv },
-    ...(signal ? { signal } : {}),
-  };
-  assertCommandEnvHasNoProviderCredentials(context.env, ["HOME", "XDG_CONFIG_HOME"]);
-  const preInitProviderScan =
-    await requiredProviderSourcesFromTerraformTree(moduleRoot);
-  if (!preInitProviderScan.complete) {
-    const diagnostic = preInitProviderScan.diagnostics.find(
-      (entry) => entry.fatal,
-    );
-    throw new Error(
-      diagnostic?.message ??
-        "compatibility provider scan did not complete before credential-free init",
-    );
-  }
-  const timer = new RunnerPhaseTimer();
-  const providerInit = await prepareStrictProviderMirrorInit(
-    workspace,
-    context,
-    mirrorOnly ? preInitProviderScan.providers : [],
-    mirrorOnly ? { requireMirror: true } : undefined,
-  );
-  const commandContext = providerInit?.commandContext ?? context;
-  const tfDataDir = commandContext.env.TF_DATA_DIR?.trim() || ".terraform";
-  const [priorStatePresent, terraformDataDirPresent] = await Promise.all([
-    pathExists(join(moduleRoot, "terraform.tfstate")),
-    pathExists(resolve(moduleRoot, tfDataDir)),
-  ]);
-  const init = await timer.measure("tofu_init", () =>
-    withProviderPluginCacheInitLock(providerInit, () =>
-      runOpenTofuCommand(["tofu", "init", "-input=false", "-no-color"], {
-        cwd: moduleRoot,
-        context: commandContext,
-      }),
-      preInitProviderScan,
-      priorStatePresent,
-      terraformDataDirPresent,
-    ),
-  );
-  if (init.exitCode !== 0) {
-    return withPhaseTimings(
-      commandFailurePayload(
-        runId,
-        "compatibility_check",
-        init,
-        commandContext,
-        "init",
-      ),
-      timer,
-    );
-  }
-  const postInitProviderScan =
-    await requiredProviderSourcesFromTerraformTree(moduleRoot);
-  const dependencyLockText = await readDependencyLockIfPresent(moduleRoot);
-  assertProviderSetStableAfterInit(
-    preInitProviderScan,
-    postInitProviderScan,
-    dependencyLockText,
-  );
-  const files = await readCapsuleCompatibilityFiles(
-    moduleRoot,
-    workspace.sourceRoot,
-    postInitProviderScan,
-  );
-  const providerLockDigest = await digestFileIfExists(
-    join(moduleRoot, ".terraform.lock.hcl"),
-  );
-  return withPhaseTimings(
-    {
-      runId,
-      action: "compatibility_check",
-      status: "succeeded",
-      exitCode: 0,
-      files,
-      ...(providerLockDigest ? { providerLockDigest } : {}),
-      stdout: redactRunnerOutput(init.stdout, commandContext.redactionValues),
-      stderr: redactRunnerOutput(init.stderr, commandContext.redactionValues),
-    },
-    timer,
-  );
-}
-
-export function compatibilityModulePath(request: unknown): string | undefined {
-  const source = recordField(request, "source");
-  return isRecord(source) ? stringField(source, "modulePath") : undefined;
-}
-
-export async function readCapsuleCompatibilityFiles(
-  sourceRoot: string,
-  repositoryRoot = sourceRoot,
-  configurationScan?: TerraformTreeProviderScan,
-): Promise<readonly { readonly path: string; readonly text: string }[]> {
-  const root = await realpath(sourceRoot);
-  const repository = await realpath(repositoryRoot);
-  const scan =
-    configurationScan ??
-    (await requiredProviderSourcesFromTerraformTree(root));
-  if (!scan.complete) {
-    throw new Error("compatibility OpenTofu configuration scan did not complete");
-  }
-  const out: { path: string; text: string }[] = [...scan.files];
-  let totalBytes = out.reduce(
-    (total, file) => total + new TextEncoder().encode(file.text).byteLength,
-    0,
-  );
-  const dependencyLockText = await readDependencyLockIfPresent(root);
-  if (dependencyLockText !== undefined) {
-    const lockBytes = new TextEncoder().encode(dependencyLockText).byteLength;
-    if (lockBytes > CAPSULE_COMPATIBILITY_MAX_FILE_BYTES) {
-      throw new Error(
-        `compatibility source file .terraform.lock.hcl exceeds ${CAPSULE_COMPATIBILITY_MAX_FILE_BYTES} bytes`,
-      );
-    }
-    if (out.length >= CAPSULE_COMPATIBILITY_MAX_FILES) {
-      throw new Error(
-        `compatibility source files exceed ${CAPSULE_COMPATIBILITY_MAX_FILES} files`,
-      );
-    }
-    totalBytes += lockBytes;
-    if (totalBytes > CAPSULE_COMPATIBILITY_MAX_TOTAL_BYTES) {
-      throw new Error(
-        `compatibility source files exceed ${CAPSULE_COMPATIBILITY_MAX_TOTAL_BYTES} bytes`,
-      );
-    }
-    out.unshift({ path: ".terraform.lock.hcl", text: dependencyLockText });
-  }
-
-  // Store listings are discovery pointers only. The repository-owned install
-  // presentation contract lives at this well-known path and must be read from
-  // the same immutable SourceSnapshot as the OpenTofu module. Keep it separate
-  // from executable authority: compatibility analysis ignores non-.tf files,
-  // while the control plane may consume this bounded JSON document only for
-  // display text and icons.
-  const metadataRelativePath = ".well-known/tcs.json";
-  const metadataPath = resolve(repository, metadataRelativePath);
-  try {
-    const resolvedMetadataPath = await realpath(metadataPath);
-    assertPathInsideRoot(
-      repository,
-      resolvedMetadataPath,
-      "repository install metadata",
-    );
-    const info = await stat(resolvedMetadataPath);
-    if (!info.isFile()) return out;
-    if (info.size > CAPSULE_COMPATIBILITY_MAX_FILE_BYTES) {
-      throw new Error(
-        `repository install metadata ${metadataRelativePath} exceeds ${CAPSULE_COMPATIBILITY_MAX_FILE_BYTES} bytes`,
-      );
-    }
-    if (out.length >= CAPSULE_COMPATIBILITY_MAX_FILES) {
-      throw new Error(
-        `compatibility source files exceed ${CAPSULE_COMPATIBILITY_MAX_FILES} files`,
-      );
-    }
-    totalBytes += info.size;
-    if (totalBytes > CAPSULE_COMPATIBILITY_MAX_TOTAL_BYTES) {
-      throw new Error(
-        `compatibility source files exceed ${CAPSULE_COMPATIBILITY_MAX_TOTAL_BYTES} bytes`,
-      );
-    }
-    out.push({
-      path: metadataRelativePath,
-      text: await readFile(resolvedMetadataPath, "utf8"),
-    });
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error
-        ? String((error as { readonly code?: unknown }).code)
-        : "";
-    if (code !== "ENOENT") throw error;
-  }
-  return out;
-}
-
-async function readDependencyLockIfPresent(
-  moduleDir: string,
-): Promise<string | undefined> {
-  try {
-    return await readFile(join(moduleDir, ".terraform.lock.hcl"), "utf8");
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error
-        ? String((error as { readonly code?: unknown }).code)
-        : "";
-    if (code === "ENOENT") return undefined;
-    throw error;
-  }
 }
 
 /**

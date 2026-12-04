@@ -55,6 +55,22 @@ export function restoredProviderLockfilePath(workspace: RunWorkspace): string {
   return join(workspace.root, "restored-provider-lockfile.hcl");
 }
 
+/** Read optional module dependency lock text for post-init provider checks. */
+export async function readDependencyLockIfPresent(
+  moduleDir: string,
+): Promise<string | undefined> {
+  try {
+    return await readFile(join(moduleDir, ".terraform.lock.hcl"), "utf8");
+  } catch (error) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { readonly code?: unknown }).code)
+        : "";
+    if (code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 /**
  * Reads one runner-private provider lockfile through a bounded, no-follow file
  * descriptor. This intentionally applies only to the lockfile relay/capture
