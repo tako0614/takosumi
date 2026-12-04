@@ -18,6 +18,10 @@ const controlApiSource = readFileSync(
   resolve(here, "../../../../../dashboard/src/lib/control-api.ts"),
   "utf8",
 );
+const runReadModelsSource = readFileSync(
+  resolve(here, "../../../../../dashboard/src/lib/run-source-read-models.ts"),
+  "utf8",
+);
 const providerConnectionSource = readFileSync(
   resolve(here, "../../../../../dashboard/src/lib/run-provider-connections.ts"),
   "utf8",
@@ -46,13 +50,13 @@ describe("Run review ProviderConnection evidence", () => {
     expect(controlApiSource).toContain(
       "ProviderResolution as ContractProviderResolution",
     );
-    expect(controlApiSource).toContain(
+    expect(runReadModelsSource).toContain(
       "readonly providerResolutions?: readonly ProviderResolution[]",
     );
-    expect(controlApiSource).toContain(
+    expect(runReadModelsSource).toContain(
       "readonly runEnvironmentEvidenceDigest?: string",
     );
-    expect(controlApiSource).toContain("readonly redactionProfileId?: string");
+    expect(runReadModelsSource).toContain("readonly redactionProfileId?: string");
   });
 
   test("keeps ProviderConnection evidence available but folded behind review details", () => {
@@ -87,7 +91,7 @@ describe("Run review ProviderConnection evidence", () => {
   });
 
   test("shows public plan resources as the reviewable resource list", () => {
-    expect(controlApiSource).toContain(
+    expect(runReadModelsSource).toContain(
       "readonly planResources?: readonly RunPlanResource[]",
     );
     expect(runViewSource).toContain(
