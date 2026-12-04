@@ -1237,15 +1237,22 @@ describe("generalization boundary scanner", () => {
         content: 'if (error.message.includes("Source still syncing")) return retry;',
       },
       {
+        path: "dashboard/src/lib/git-revision-plan.ts",
+        content: 'if (error.message.includes("revision is pending")) return retry;',
+      },
+      {
         path: "scripts/smoke-platform-control-plane.ts",
         content:
           'if (error.message.startsWith("cloudflare resource preflight failed:")) return retry;',
       },
     ]);
 
-    expect(violations).toHaveLength(8);
+    expect(violations).toHaveLength(9);
     expect(violations.map((violation) => violation.path)).toContain(
       "dashboard/src/lib/source-snapshot-wait.ts",
+    );
+    expect(violations.map((violation) => violation.path)).toContain(
+      "dashboard/src/lib/git-revision-plan.ts",
     );
     expect(new Set(violations.map((violation) => violation.ruleId))).toEqual(
       new Set(["control-error-message-inference"]),
