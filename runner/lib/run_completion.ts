@@ -18,6 +18,11 @@ import { dirname, join } from "node:path";
 import { LOCAL_MUTATION_RUN_ID_PATTERN, RUN_ROOT } from "./constants.ts";
 import { digestBytes, isRecord } from "./util.ts";
 import { readModuleDir, workspaceForRun } from "./artifacts.ts";
+import {
+  cacheSuccessfulResult,
+  materializeSuccessfulResult,
+  readCachedSuccessfulResult,
+} from "./local_mutation_result.ts";
 
 type MutationAction = "apply" | "destroy";
 const MAX_RECORD_BYTES = 16 * 1024;
@@ -39,7 +44,7 @@ interface Completion extends Claim {
   readonly providerInstallation?: readonly Record<string, unknown>[];
 }
 
-interface PreparationCompletion {
+export interface PreparationCompletion {
   readonly kind: "takosumi.local-mutation-completion@v2";
   readonly runId: string;
   readonly action: MutationAction;
@@ -86,45 +91,6 @@ interface PreparationOwner {
 }
 
 const runGateTails = new Map<string, Promise<void>>();
-const MAX_SUCCESS_CACHE_ENTRIES = 16;
-const MAX_SUCCESS_CACHE_BYTES = 2 * 1024 * 1024;
-interface CachedSuccess {
-  readonly completion: PreparationCompletion;
-  readonly resultBytes: Uint8Array;
-}
-const successfulResults = new Map<string, CachedSuccess>();
-let successfulResultBytes = 0;
-
-function cacheSuccessfulResult(runId: string, entry: CachedSuccess): void {
-  if (entry.resultBytes.byteLength > MAX_SUCCESS_CACHE_BYTES) return;
-  const existing = successfulResults.get(runId);
-  if (existing) successfulResultBytes -= existing.resultBytes.byteLength;
-  successfulResults.delete(runId);
-  successfulResults.set(runId, entry);
-  successfulResultBytes += entry.resultBytes.byteLength;
-  while (successfulResults.size > MAX_SUCCESS_CACHE_ENTRIES ||
-    successfulResultBytes > MAX_SUCCESS_CACHE_BYTES) {
-    const oldest = successfulResults.keys().next().value;
-    if (oldest === undefined) break;
-    const removed = successfulResults.get(oldest);
-    if (removed) successfulResultBytes -= removed.resultBytes.byteLength;
-    successfulResults.delete(oldest);
-  }
-}
-
-function successProjection(result: Record<string, unknown>): Record<string, unknown> {
-  return {
-    runId: result.runId,
-    action: result.action,
-    status: "succeeded",
-    exitCode: 0,
-    ...(Array.isArray(result.providerInstallation)
-      ? { providerInstallation: result.providerInstallation }
-      : {}),
-    ...(isRecord(result.outputs) ? { outputs: result.outputs } : {}),
-    ...(typeof result.stderr === "string" ? { stderr: result.stderr } : {}),
-  };
-}
 
 /** Serialize whole same-run HTTP mutations, including body reads and child exit. */
 export async function withLocalMutationGate<T>(
@@ -955,10 +921,11 @@ export async function completeLocalMutation(
       if (!isErrno(error, "ENOENT")) throw error;
     }
   }
-  const projection = successfulV2 && stateDigest ? successProjection(result) : undefined;
-  const resultBytes = projection
-    ? new TextEncoder().encode(JSON.stringify(projection))
+  const materialized = successfulV2 && stateDigest
+    ? materializeSuccessfulResult(result)
     : undefined;
+  const projection = materialized?.projection;
+  const resultBytes = materialized?.resultBytes;
   const resultDigest = resultBytes ? await digestBytes(resultBytes) : undefined;
   const outputDigest = projection
     ? await digestBytes(new TextEncoder().encode(JSON.stringify(projection.outputs ?? {})))
@@ -1053,7 +1020,7 @@ export async function localMutationSuccessReadbackResponse(
     epochText !== String(completion.epoch) ||
     completion.attemptDigest !== await digestBytes(new TextEncoder().encode(attemptId)))
     return indeterminate();
-  const cached = successfulResults.get(completion.runId);
+  const cached = readCachedSuccessfulResult(completion.runId);
   if (!cached || JSON.stringify(cached.completion) !== JSON.stringify(completion) ||
     !completion.resultDigest || !completion.outputDigest || !completion.stateDigest ||
     await digestBytes(cached.resultBytes) !== completion.resultDigest)
