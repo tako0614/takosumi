@@ -1,7 +1,7 @@
 import { isInterfaceInvocationSource, isInterfaceInvocationProvenance, type InterfaceInvocationSource, type InterfaceInvocationProvenance } from "../../../contract/internal-interface-invocation-source.ts";
-import { INTERFACE_APP_DATA_DELIVERY, INTERFACE_APP_DATA_SCOPE, INTERFACE_APP_DATA_CONTRACT,
+import { INTERFACE_APP_DATA_DELIVERY, INTERFACE_APP_DATA_SCOPE,
   isInterfaceAppDataAuthority, type InterfaceAppDataAuthority } from "takosumi-contract/interfaces";
-import type { AppAccess, AppAccessResolver } from "takosumi-contract/app-access";
+import type { AppAccessResolver } from "takosumi-contract/app-access";
 import type { AppOwnershipStore } from "../app-ownership/store.ts";
 import type { InstallConfig } from "takosumi-contract/install-configs";
 import type {
@@ -77,6 +77,7 @@ import {
   queryAuthorizedInterfacePageAcrossPartitions,
   readAuthorizedInterfacePage,
 } from "./runtime_catalog.ts";
+import { createAppDataAuthorityReader } from "./app_data_authority.ts";
 export { InterfaceServiceError, validateCapsuleInterfaceBlueprints } from "./blueprint_validation.ts";
 export type { InterfaceServiceErrorCode } from "./blueprint_validation.ts";
 
@@ -346,8 +347,7 @@ export type InterfaceBindingServiceMaterialization =
 
 export class InterfaceService {
   readonly #stores: InterfaceStores;
-  readonly #appAccess?: AppAccessResolver;
-  readonly #appOwnership?: Pick<AppOwnershipStore, "getOwnership">;
+  readonly #appDataAuthority: ReturnType<typeof createAppDataAuthorityReader>;
   readonly #capsules?: InterfaceServiceOptions["capsules"];
   readonly #linkApprovalPolicy: InterfaceLinkApprovalPolicy;
   readonly #captureLinkWriteAuthority?: InterfaceServiceOptions["captureLinkWriteAuthority"];
@@ -369,9 +369,17 @@ export class InterfaceService {
 
   constructor(options: InterfaceServiceOptions) {
     this.#stores = options.stores;
-    this.#appAccess = options.appAccess;
-    this.#appOwnership = options.appOwnership;
+    const appAccess = options.appAccess;
+    const appOwnership = options.appOwnership;
     this.#capsules = options.capsules;
+    this.#appDataAuthority = createAppDataAuthorityReader({
+      appAccess,
+      appOwnership,
+      capsules: this.#capsules,
+      getLinks: () => this.#stores.links,
+      bindingLinkActive: (binding, iface, permission) =>
+        this.#bindingLinkActive(binding, iface, permission),
+    });
     this.#captureLinkWriteAuthority = options.captureLinkWriteAuthority;
     this.#linkApprovalPolicy = options.linkApprovalPolicy ?? new SameWorkspaceInterfaceLinkApprovalPolicy();
     this.#resolver = options.resolver ?? new LiteralInterfaceInputResolver();
@@ -849,7 +857,7 @@ export class InterfaceService {
     let approval = await this.#linkApprovalPolicy.evaluate({ consumerWorkspaceId: input.workspaceId, providerWorkspaceId: iface.metadata.workspaceId, requestedBy });
     const providerApp = { capsuleId: iface.metadata.ownerRef.id, workspaceId: iface.metadata.workspaceId };
     const appDataConsent = input.requirement.delivery.type === INTERFACE_APP_DATA_DELIVERY
-      ? await this.#appDataProviderConsent(providerApp.capsuleId, requestedBy) : undefined;
+      ? await this.#appDataAuthority.readProviderConsent(providerApp.capsuleId, requestedBy) : undefined;
     if (input.requirement.delivery.type === INTERFACE_APP_DATA_DELIVERY &&
       (!suppliedFence?.mayApproveProvider || !appDataConsent)) approval = undefined;
     if (approval && suppliedFence?.mayApproveProvider && !(await suppliedFence.mayApproveProvider(providerApp))) {
@@ -914,7 +922,7 @@ export class InterfaceService {
       // keeps the current link, as without approval.
       if (approvalRestsOnCaller && next.state === "active" &&
         (!(await suppliedFence!.mayApproveProvider!(providerApp)) ||
-          (appDataConsent !== undefined && (await this.#appDataProviderConsent(providerApp.capsuleId, requestedBy))?.providerOwnershipEpoch !== appDataConsent.providerOwnershipEpoch))) {
+          (appDataConsent !== undefined && (await this.#appDataAuthority.readProviderConsent(providerApp.capsuleId, requestedBy))?.providerOwnershipEpoch !== appDataConsent.providerOwnershipEpoch))) {
         if (liveCurrent || preparedSubjects.length > 0) {
           throw new InterfaceServiceError("interface_link_approval_required", "The provider app must approve this Interface link; the current link is kept. Remove the current link and select the provider again to send an approval request to the provider app's owner and members");
         }
@@ -1044,7 +1052,7 @@ export class InterfaceService {
     const approvedPermissions = decision === "approve" ? approvedLinkPermissions(link, input.approvedPermissions) : [];
     const decidedBy = actor?.actorAccountId ?? "system";
     const appDataConsent = decision === "approve" && link.deliveryType === INTERFACE_APP_DATA_DELIVERY
-      ? await this.#appDataProviderConsent(providerCapsuleId, decidedBy) : undefined;
+      ? await this.#appDataAuthority.readProviderConsent(providerCapsuleId, decidedBy) : undefined;
     if (decision === "approve" && link.deliveryType === INTERFACE_APP_DATA_DELIVERY && !appDataConsent) {
       throw new InterfaceServiceError("failed_precondition", "Provider app-data approval authority is unavailable");
     }
@@ -1057,7 +1065,7 @@ export class InterfaceService {
     // The fences again after the caller's authority was re-checked: an
     // uninstall scheduled meanwhile must not be approved into.
     await this.#assertLinkAwaitsDecision(link);
-    if (appDataConsent && (await this.#appDataProviderConsent(providerCapsuleId, decidedBy))?.providerOwnershipEpoch !== appDataConsent.providerOwnershipEpoch) {
+    if (appDataConsent && (await this.#appDataAuthority.readProviderConsent(providerCapsuleId, decidedBy))?.providerOwnershipEpoch !== appDataConsent.providerOwnershipEpoch) {
       throw new InterfaceServiceError("conflict", "Provider app-data approval authority changed");
     }
     if (!(await this.#stores.links.compareAndSet(next, link.generation, authority))) throw new InterfaceServiceError("conflict", "Interface link changed concurrently");
@@ -1608,7 +1616,7 @@ export class InterfaceService {
       throw new InterfaceServiceError("failed_precondition", "Authenticated app-data member context is unavailable");
     }
     const appDataAuthority = appDataRequested
-      ? await this.#currentAppDataAuthority(iface, binding, permission, principal.consumer!.capsuleId, appDataPrincipal!.accountSubject)
+      ? await this.#appDataAuthority.readCurrentAuthority(iface, binding, permission, principal.consumer!.capsuleId, appDataPrincipal!.accountSubject)
       : undefined;
     if (capturedSource && (!isInterfaceInvocationSource(capturedSource) || appDataRequested ||
       capturedSource.subjectId !== subjectId || capturedSource.capsuleId !== principal.consumer?.capsuleId)) {
@@ -1735,7 +1743,7 @@ export class InterfaceService {
       }
     }
     if (appDataAuthority) {
-      const currentAuthority = await this.#currentAppDataAuthority(currentInterface, currentBinding!, permission,
+      const currentAuthority = await this.#appDataAuthority.readCurrentAuthority(currentInterface, currentBinding!, permission,
         principal.consumer!.capsuleId, appDataPrincipal!.accountSubject);
       if (await stableJsonDigest(currentAuthority) !== await stableJsonDigest(appDataAuthority)) {
         throw new InterfaceServiceError("conflict", "App-data authorization changed during credential issuance");
@@ -1863,7 +1871,7 @@ export class InterfaceService {
       }
       if (input.appDataAuthority) {
         if (!isInterfaceAppDataAuthority(input.appDataAuthority) || !input.accountSubject || !bindingCurrent || !binding) return false;
-        const current = await this.#currentAppDataAuthority(iface, binding, input.permission,
+        const current = await this.#appDataAuthority.readCurrentAuthority(iface, binding, input.permission,
           input.appDataAuthority.consumer_capsule_id, input.accountSubject);
         if (await stableJsonDigest(current) !== await stableJsonDigest(input.appDataAuthority)) return false;
       }
@@ -1875,56 +1883,6 @@ export class InterfaceService {
     } catch {
       return false;
     }
-  }
-
-  async #verifiedAppAccess(capsuleId: string, accountSubject: string): Promise<AppAccess | undefined> {
-    if (!this.#appOwnership || !this.#appAccess || !this.#capsules) return undefined;
-    const before = await this.#appOwnership.getOwnership(capsuleId);
-    const access = await this.#appAccess.resolveAppAccess(accountSubject, capsuleId);
-    const after = await this.#appOwnership.getOwnership(capsuleId);
-    const capsule = await this.#capsules.getCapsule(capsuleId);
-    if (!before || !after || !access || capsule.id !== capsuleId || before.capsuleId !== capsuleId || after.capsuleId !== capsuleId ||
-      !["active", "stale"].includes(capsule.status) || (capsule.uninstall && capsule.uninstall.phase !== "cancelled") ||
-      before.managementState !== "active" || after.managementState !== "active" ||
-      before.ownerAccountId !== after.ownerAccountId || before.ownershipEpoch !== after.ownershipEpoch ||
-      access.capsuleId !== capsuleId || access.ownerAccountId !== after.ownerAccountId ||
-      access.ownershipEpoch !== after.ownershipEpoch || !Number.isSafeInteger(after.ownershipEpoch) || after.ownershipEpoch < 0 ||
-      (access.role !== "owner" && access.role !== "member")) return undefined;
-    return access;
-  }
-
-  async #appDataProviderConsent(providerCapsuleId: string, accountSubject: string): Promise<{
-    readonly contract: typeof INTERFACE_APP_DATA_CONTRACT; readonly providerOwnershipEpoch: number;
-  } | undefined> {
-    const access = await this.#verifiedAppAccess(providerCapsuleId, accountSubject);
-    return access ? { contract: INTERFACE_APP_DATA_CONTRACT, providerOwnershipEpoch: access.ownershipEpoch } : undefined;
-  }
-
-  async #currentAppDataAuthority(iface: Interface, binding: InterfaceBinding, permission: string,
-    consumerCapsuleId: string, accountSubject: string): Promise<InterfaceAppDataAuthority> {
-    const deny = (): never => { throw new InterfaceServiceError("not_found", "App-data authority not found"); };
-    if (!this.#appAccess || !this.#appOwnership || !this.#capsules || iface.metadata.ownerRef.kind !== "Capsule" ||
-      binding.spec.delivery.type !== INTERFACE_APP_DATA_DELIVERY) return deny();
-    const source = binding.metadata.materializedFrom;
-    if (source?.source !== "capsule_required_interface" || !source.linkId || source.capsuleId !== consumerCapsuleId) return deny();
-    const link = await this.#stores.links.getCurrent({ consumerCapsuleId, requirementKey: source.requirementKey });
-    if (!link || link.id !== source.linkId || link.state !== "active" || !link.approval ||
-      link.deliveryType !== INTERFACE_APP_DATA_DELIVERY || link.providerInterfaceId !== iface.metadata.id ||
-      link.providerCapsuleId !== iface.metadata.ownerRef.id ||
-      !(await this.#bindingLinkActive(binding, iface, permission))) return deny();
-    const access = await this.#verifiedAppAccess(consumerCapsuleId, accountSubject);
-    const provider = await this.#appOwnership.getOwnership(iface.metadata.ownerRef.id);
-    const consent = link.approval.appDataAuthority;
-    if (!access || !provider || provider.capsuleId !== iface.metadata.ownerRef.id || provider.managementState !== "active" ||
-      !Number.isSafeInteger(provider.ownershipEpoch) || provider.ownershipEpoch < 0 ||
-      consent?.contract !== INTERFACE_APP_DATA_CONTRACT || consent.providerOwnershipEpoch !== provider.ownershipEpoch) return deny();
-    const namespace = await stableJsonDigest({ contract: INTERFACE_APP_DATA_CONTRACT,
-      consumerCapsuleId, providerInterfaceId: iface.metadata.id });
-    return { contract: INTERFACE_APP_DATA_CONTRACT, namespace_id: `appd_${namespace.slice("sha256:".length)}`,
-      consumer_capsule_id: consumerCapsuleId, provider_capsule_id: iface.metadata.ownerRef.id,
-      ownership_epoch: access.ownershipEpoch, provider_ownership_epoch: provider.ownershipEpoch, app_role: access.role, interface_link_id: link.id,
-      interface_link_generation: link.generation, interface_binding_generation: binding.metadata.generation,
-      interface_generation: iface.metadata.generation };
   }
 
   async update(
