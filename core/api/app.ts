@@ -24,7 +24,7 @@ import { disabledInventoryResponse } from "./inventory_response.ts";
 import { constantTimeEqualsString } from "../shared/constant_time.ts";
 import {
   type ReadinessRouteProbes,
-  registerReadinessRoutes,
+  mountReadinessRoutes,
 } from "./readiness_routes.ts";
 import {
   type DeployControlInternalRouteDependencies,
@@ -35,7 +35,7 @@ import {
   type PrivateRunFileRouteDependencies,
 } from "./private_run_file_routes.ts";
 import {
-  registerMetricsRoutes,
+  mountMetricsRoutes,
   type RegisterMetricsRoutesOptions,
 } from "./metrics_routes.ts";
 import {
@@ -159,7 +159,7 @@ export async function createApiApp(
           "(with observability) was not supplied",
       );
     }
-    registerMetricsRoutes(app, options.metricsRouteOptions);
+    mountMetricsRoutes(app, options.metricsRouteOptions);
   }
 
   if (interfaceRoutesMounted) {
@@ -173,7 +173,7 @@ export async function createApiApp(
   }
 
   if (readinessRoutesMounted) {
-    registerReadinessRoutes(app, {
+    mountReadinessRoutes(app, {
       probes: options.readinessRouteProbes ?? createDefaultReadinessProbes(),
     });
   }

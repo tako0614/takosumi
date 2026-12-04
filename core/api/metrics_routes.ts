@@ -82,6 +82,14 @@ export function registerMetricsRoutes(
   options: RegisterMetricsRoutesOptions,
 ): void {
   registerApiErrorHandler(app);
+  mountMetricsRoutes(app, options);
+}
+
+/** Mounts the routes on an app that already owns its error handling. */
+export function mountMetricsRoutes(
+  app: HonoApp,
+  options: RegisterMetricsRoutesOptions,
+): void {
   app.get(TAKOSUMI_METRICS_PATH, async (c) => {
     const expected = options.getScrapeToken?.();
     if (!expected) {
