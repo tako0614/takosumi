@@ -4,9 +4,12 @@ import { getCapsuleAdoptedSourceSnapshot, type CapsuleSourceRevisionReader } fro
 import { OpenTofuControllerError } from "./errors.ts";
 import { MAX_SOURCE_RECONCILIATION_CAPSULES } from "./source_sync_settlement.ts";
 
-export type OwnedSourceLaneStore = CapsuleSourceRevisionReader & {
+export type SourceLaneReader = CapsuleSourceRevisionReader & {
   getCapsule(id: string): Promise<Capsule | undefined>;
   listCapsulesForSource(workspaceId: string, sourceId: string): Promise<readonly Capsule[]>;
+};
+
+export type OwnedSourceLaneStore = SourceLaneReader & {
   writeSourceConfiguration(input: SourceConfigurationWriteInput): Promise<SourceConfigurationWriteResult>;
 };
 
@@ -43,14 +46,18 @@ async function soleLiveReferencingCapsule(
   source: StoredSource,
 ): Promise<Capsule | undefined> {
   const capsules = await store.listCapsulesForSource(source.workspaceId, source.id);
-  if (capsules.length > MAX_SOURCE_RECONCILIATION_CAPSULES) {
+  assertSourceReconciliationCapsuleCount(capsules.length);
+  const live = capsules.filter((capsule) => capsule.status !== "destroyed");
+  if (live.length > 1) return undefined;
+  return live[0];
+}
+
+export function assertSourceReconciliationCapsuleCount(count: number): void {
+  if (count > MAX_SOURCE_RECONCILIATION_CAPSULES) {
     throw new OpenTofuControllerError("resource_exhausted",
       `Source reconciliation exceeds ${MAX_SOURCE_RECONCILIATION_CAPSULES} Capsules`,
       { reason: "source_reconciliation_capsule_limit" });
   }
-  const live = capsules.filter((capsule) => capsule.status !== "destroyed");
-  if (live.length > 1) return undefined;
-  return live[0];
 }
 
 export function isLiveSourceLaneCapsule(capsule: Capsule): boolean {
