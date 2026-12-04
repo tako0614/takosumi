@@ -292,7 +292,6 @@ import type {
 } from "../module_variable_materializer.ts";
 import {
   createCapsuleInterfaceMaterializationIntent,
-  createRestoredCapsuleInterfaceMaterializationIntent,
   pinCapsuleInterfaceBlueprints,
   type PlanPinnedCapsuleInterfaceMaterialization,
 } from "../interface_materialization_intent.ts";
@@ -306,6 +305,7 @@ import {
   readRestoreInterfaceMaterializationIntent,
   requireRestoreOutputSnapshot,
 } from "./restore_source_snapshot.ts";
+import { buildRestoreStateCommit, projectRestoredArtifacts } from "./restore_settlement.ts";
 import {
   runtimeSecretFileRetirementProfileDigest,
   type RuntimeSecretFileBundle,
@@ -5413,28 +5413,16 @@ export class RunEngine {
         "runner did not confirm service-data restore",
       );
     }
-    const restoredState: StateVersion = {
-      id: this.#newId("state"),
-      workspaceId: capsule.workspaceId,
-      capsuleId: capsule.id,
+    const { restoredState, restoredOutput } = projectRestoredArtifacts({
+      capsule,
       environment,
-      generation: nextGeneration,
-      // The DB row points at the immutable operation artifact attested by the
-      // runner. `stateRef` above is only the host-allocated logical target
-      // coordinate and is intentionally not used as the physical artifact ref.
-      stateRef: restoreResult.state.stateRef,
-      digest: restoreResult.state.digest,
-      createdByRunId: run.id,
-      createdAt: now,
-    };
-    const restoredOutput: Output | undefined = sourceOutput
-      ? {
-          ...sourceOutput,
-          id: this.#newId("out"),
-          stateGeneration: nextGeneration,
-          createdAt: now,
-        }
-      : undefined;
+      nextGeneration,
+      restoreResult,
+      run,
+      sourceOutput,
+      now,
+      newId: (prefix) => this.#newId(prefix),
+    });
     const previousOutput = capsule.currentOutputId
       ? await this.#store.getOutput(capsule.currentOutputId)
       : undefined;
@@ -5447,42 +5435,19 @@ export class RunEngine {
       finishedAt: now,
     };
     signal.throwIfAborted();
-    const committed = await this.#store.commitRestoredState({
-      stateVersion: restoredState,
-      ...(restoredOutput ? { output: restoredOutput } : {}),
-      capsulePatch: {
-        id: capsule.id,
-        patch: {
-          currentStateVersionId: restoredState.id,
-          currentStateGeneration: nextGeneration,
-          currentOutputId: restoredOutput?.id,
-          status: "stale",
-          updatedAt: now,
-        },
-        guard: {
-          currentStateVersionId: capsule.currentStateVersionId,
-          currentStateGeneration: capsule.currentStateGeneration,
-          status: capsule.status,
-        },
-      },
-      restoreRunTerminal: completed,
-      restoreRunLeaseToken: leaseToken,
-      ...(sourceInterfaceMaterializationIntent && restoredOutput
-        ? {
-            interfaceMaterializationReplacement: {
-              sourceIntentId: sourceInterfaceMaterializationIntent.id,
-              intent: createRestoredCapsuleInterfaceMaterializationIntent({
-                restoreRunId: run.id,
-                sourceIntent: sourceInterfaceMaterializationIntent,
-                stateVersionId: restoredState.id,
-                outputId: restoredOutput.id,
-                stateGeneration: nextGeneration,
-                createdAt: now,
-              }),
-            },
-          }
-        : {}),
-    });
+    const committed = await this.#store.commitRestoredState(
+      buildRestoreStateCommit({
+        capsule,
+        restoredState,
+        restoredOutput,
+        nextGeneration,
+        now,
+        completed,
+        leaseToken,
+        sourceInterfaceMaterializationIntent,
+        run,
+      }),
+    );
     if (committed.restoreRunLeaseLost) {
       return (await this.#store.getBackupRun(run.id)) ?? run;
     }
