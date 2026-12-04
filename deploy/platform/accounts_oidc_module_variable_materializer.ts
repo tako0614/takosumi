@@ -18,7 +18,7 @@ import {
   derivePublicOidcClientId,
   registerCapsulePublicOidcClient,
   validateCapsulePublicOidcClientRegistration,
-} from "./accounts_oidc_client_registration.ts";
+} from "../shared/runtime-composition/accounts_oidc_client_registration.ts";
 
 const SUBJECT = /^tsub_[A-Za-z0-9_-]{1,128}$/u;
 const OIDC_SCOPE = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/u;

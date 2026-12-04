@@ -8,10 +8,9 @@
  * invent: they belong to the ONE public OIDC client the Capsule already has
  * under Takosumi Accounts, the same registration the private Takoserver
  * runtime-binding lane resolves. This module is therefore a thin composition of
- * the shared registration code path
- * ({@link ./accounts_oidc_client_registration.ts}) and the shared client-id
- * preimage ({@link ./runtime_binding_materializer.ts}), not a second minting
- * site: both lanes derive the same client id from the same host key, and the
+ * the shared registration and client-id
+ * preimage ({@link ../shared/runtime-composition/accounts_oidc_client_registration.ts}).
+ * Both lanes derive the same client id from the same host key, and the
  * Accounts store refuses a second client under one Capsule anyway.
  *
  * Plan validates the registration read-only and Apply completes it, exactly as
@@ -47,15 +46,13 @@ import {
   registerCapsulePublicOidcClient,
   validateCapsulePublicOidcClientRegistration,
   type CapsuleOidcAccountsLedger,
-} from "./accounts_oidc_client_registration.ts";
-import {
+  PROFILE_CONTRACT_V1,
+  PROFILE_CONTRACT_V2,
   runtimeOidcClientDerivationParts,
   type RuntimeBindingProfileContract,
-} from "./runtime_binding_materializer.ts";
+} from "../shared/runtime-composition/accounts_oidc_client_registration.ts";
 
 const GENERATION_CONTRACT = "takosumi.runtime-input-oidc-generation/v1";
-const PROFILE_CONTRACT_V1 = "takosumi.runtime-binding-profile/v1";
-const PROFILE_CONTRACT_V2 = "takosumi.runtime-binding-profile/v2";
 const SUBJECT = /^tsub_[A-Za-z0-9_-]{1,128}$/u;
 
 export interface RuntimeInputOidcControlLedger {
