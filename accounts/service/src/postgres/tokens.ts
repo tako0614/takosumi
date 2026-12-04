@@ -27,6 +27,9 @@ import {
   personalAccessTokenFromRow,
   type PersonalAccessTokenRow,
   type PostgresQueryClient,
+  runDrizzle,
+  runDrizzleFirst,
+  runDrizzleRows,
   runQuery,
   toDate,
   tokenFromRow,
@@ -34,10 +37,6 @@ import {
 } from "./internal.ts";
 
 type OAuthTokenTable = "oauth_access_tokens" | "oauth_refresh_tokens";
-type DrizzleQuery = {
-  toSQL(): { readonly sql: string; readonly params: readonly unknown[] };
-};
-
 const accountsV1 = pgSchema("accounts_v1");
 
 const authorizationCodes = accountsV1.table("authorization_codes", {
@@ -123,28 +122,6 @@ function oauthTokenTable(table: OAuthTokenTable) {
   return table === "oauth_access_tokens"
     ? oauthAccessTokens
     : oauthRefreshTokens;
-}
-
-async function runDrizzle<T = Record<string, unknown>>(
-  client: PostgresQueryClient,
-  query: DrizzleQuery,
-) {
-  const built = query.toSQL();
-  return await runQuery<T>(client, built.sql, built.params);
-}
-
-async function runDrizzleRows<T>(
-  client: PostgresQueryClient,
-  query: DrizzleQuery,
-): Promise<T[]> {
-  return (await runDrizzle<T>(client, query)).rows;
-}
-
-async function runDrizzleFirst<T>(
-  client: PostgresQueryClient,
-  query: DrizzleQuery,
-): Promise<T | undefined> {
-  return (await runDrizzleRows<T>(client, query))[0];
 }
 
 function authorizationCodeSelection() {

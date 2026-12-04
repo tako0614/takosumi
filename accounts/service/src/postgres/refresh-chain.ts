@@ -19,6 +19,9 @@ import { pgSchema, text, timestamp } from "drizzle-orm/pg-core";
 import {
   hashSecret,
   type PostgresQueryClient,
+  runDrizzle,
+  runDrizzleFirst,
+  runDrizzleRows,
   runQuery,
   toDate,
 } from "./internal.ts";
@@ -34,10 +37,6 @@ import {
 } from "../refresh-chain-retention.ts";
 import { assertRefreshChainRetentionPageBounds } from "../refresh-chain-retention-page-admission.ts";
 import { postgresRefreshRetentionLiveDependencySql } from "./refresh-chain-retention-guards.ts";
-
-type DrizzleQuery = {
-  toSQL(): { readonly sql: string; readonly params: readonly unknown[] };
-};
 
 const accountsV1 = pgSchema("accounts_v1");
 
@@ -96,28 +95,6 @@ const db = drizzle(async () => ({ rows: [] }), {
     oauthRefreshTokens,
   },
 });
-
-async function runDrizzle<T = Record<string, unknown>>(
-  client: PostgresQueryClient,
-  query: DrizzleQuery,
-) {
-  const built = query.toSQL();
-  return await runQuery<T>(client, built.sql, built.params);
-}
-
-async function runDrizzleRows<T>(
-  client: PostgresQueryClient,
-  query: DrizzleQuery,
-): Promise<T[]> {
-  return (await runDrizzle<T>(client, query)).rows;
-}
-
-async function runDrizzleFirst<T>(
-  client: PostgresQueryClient,
-  query: DrizzleQuery,
-): Promise<T | undefined> {
-  return (await runDrizzleRows<T>(client, query))[0];
-}
 
 export async function addRefreshChainLink(
   client: PostgresQueryClient,

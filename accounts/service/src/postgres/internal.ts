@@ -29,6 +29,10 @@ export interface PostgresQueryClient {
   ): Promise<PostgresQueryResult<T>>;
 }
 
+type DrizzleQuery = {
+  toSQL(): { readonly sql: string; readonly params: readonly unknown[] };
+};
+
 export function postgresDrizzle<TSchema extends Record<string, unknown>>(
   client: PostgresQueryClient,
   schema: TSchema,
@@ -71,6 +75,28 @@ export async function runFirst<T>(
   args: readonly unknown[] = [],
 ): Promise<T | undefined> {
   return (await runRows<T>(client, sql, args))[0];
+}
+
+export async function runDrizzle<T = Record<string, unknown>>(
+  client: PostgresQueryClient,
+  query: DrizzleQuery,
+) {
+  const built = query.toSQL();
+  return await runQuery<T>(client, built.sql, built.params);
+}
+
+export async function runDrizzleRows<T>(
+  client: PostgresQueryClient,
+  query: DrizzleQuery,
+): Promise<T[]> {
+  return (await runDrizzle<T>(client, query)).rows;
+}
+
+export async function runDrizzleFirst<T>(
+  client: PostgresQueryClient,
+  query: DrizzleQuery,
+): Promise<T | undefined> {
+  return (await runDrizzleRows<T>(client, query))[0];
 }
 
 export type TimeValue = Date | string | number;
