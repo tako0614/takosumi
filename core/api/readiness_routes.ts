@@ -58,6 +58,14 @@ export function registerReadinessRoutes(
   options: RegisterReadinessRoutesOptions,
 ): void {
   registerApiErrorHandler(app);
+  mountReadinessRoutes(app, options);
+}
+
+/** Mounts the routes on an app that already owns its error handling. */
+export function mountReadinessRoutes(
+  app: HonoApp,
+  options: RegisterReadinessRoutesOptions,
+): void {
   app.get(TAKOSUMI_SERVICE_READINESS_PATHS.ready, async (c) => {
     return await healthResponse(c, options.probes.ready);
   });
