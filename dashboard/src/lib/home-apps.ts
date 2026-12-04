@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js";
 import { sortHomeApps } from "./home-launcher.ts";
-import { getCapsuleAppWithSignal, listAccessibleAppsPage, resetAppOwnershipCache, type AccessibleApp } from "./control-api.ts";
+import { getCapsuleApp, listAccessibleAppsPage, resetAppOwnershipCache, type AccessibleApp } from "./control-api.ts";
 import { currentWorkspaceId, selectAvailableWorkspaceId, setCurrentWorkspaceId } from "./workspace-state.ts";
 import { listWorkspacesCached } from "./workspace-list.ts";
 import { listCapsulesCached } from "./capsule-list.ts";
@@ -106,7 +106,7 @@ function homeAppName(app: HomeApp): string {
 
 /** A summary row can link to its own page. Only an authorized screen can launch an app. */
 async function readScreen(app: HomeApp, signal: AbortSignal): Promise<ScreenRead> {
-  const view = await getCapsuleAppWithSignal(app.id, signal);
+  const view = await getCapsuleApp(app.id, { signal });
   const surfaces = openableScreens(view.screens);
   const state = view.state === "installed" && view.version.updateAvailable ? "update_available" : homeState(view.state);
   return {

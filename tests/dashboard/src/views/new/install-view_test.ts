@@ -133,7 +133,7 @@ describe("attempt-driven install page", () => {
 
   test("a reopened review asks the app where it stands before offering the apply", () => {
     const review = between(sheet, "function PlanReview(", "export function InstallScreen(");
-    expect(review).toContain("getCapsuleAppWithSignal(capsuleId, undefined, { isCurrent: current })");
+    expect(review).toContain("getCapsuleApp(capsuleId, { isCurrent: current })");
     expect(review).toContain("getRun(candidateId, { isCurrent: current })");
     expect(review.indexOf("<Show\n        when={!entry.loading}")).toBeLessThan(review.indexOf("<InstallExecution"));
     expect(review).toContain('app.applied && app.state === "installed" ? "complete" : "manage"');

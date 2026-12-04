@@ -64,7 +64,8 @@ import {
   getCapsule,
   getAppConnectionChoices,
   resetAppOwnershipCache,
-  getCapsuleAppWithSignal,
+  getCapsuleApp,
+  type CapsuleAppReadOptions,
   getCapsuleConfigurationContext,
   getCapsuleProviderBindingSet,
   getCapsuleUsageSummary,
@@ -220,17 +221,10 @@ type AppManageProps = {
 };
 
 type AppConfigurationContext = Awaited<ReturnType<typeof getCapsuleConfigurationContext>>;
-type AppReadOptions = {
-  readonly signal?: AbortSignal;
-  readonly isCurrent?: () => boolean;
-  readonly cache?: "no-store";
-  readonly workspaceId?: string;
-  readonly retryTransient?: true;
-};
-type AppReadTrigger = AbortSignal | AppReadOptions;
+type AppReadTrigger = AbortSignal | CapsuleAppReadOptions;
 
 type AppManagementReads = {
-  readonly readOptions: (id: string, trigger?: AppReadTrigger | boolean) => AppReadOptions & { readonly isCurrent: () => boolean };
+  readonly readOptions: (id: string, trigger?: AppReadTrigger | boolean) => CapsuleAppReadOptions & { readonly isCurrent: () => boolean };
   readonly context: Resource<AppConfigurationContext>;
   readonly contextLatest: Accessor<AppConfigurationContext | undefined>;
   readonly refetchContext: ResourceActions<AppConfigurationContext | undefined, AppReadTrigger>["refetch"];
@@ -280,7 +274,7 @@ export default function AppManagePage(props: AppManageProps): JSX.Element {
     capsuleId,
     (id, { refetching }) => {
       const options = readOptions(id, refetching);
-      return getCapsuleAppWithSignal(id, options.signal, options);
+      return getCapsuleApp(id, options);
     },
   );
   // Retain a view through transport failures while the app is still readable.
