@@ -1,10 +1,8 @@
 import type { AccountsStore } from "./store.ts";
 import type { IdentityContextContinuation } from "./identity-context-state.ts";
 import { assertIdentityContextPlanning } from "./identity-context.ts";
-import {
-  consumedProofReceipts,
-  readIdentityMergeBrowserBindingHash,
-} from "./identity-merge.ts";
+import { readIdentityMergeBrowserBindingHash } from "./identity-merge-binding.ts";
+import { consumedProofReceipts } from "./identity-merge-proof-policy.ts";
 import { readCredentialUnlinkBrowserSession } from "./identity-unlink.ts";
 const stageOrigin = "https://auth-staging.takos.jp";
 export function identityContextContinuationPath(url: URL): string | undefined {
