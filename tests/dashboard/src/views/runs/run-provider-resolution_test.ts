@@ -10,6 +10,10 @@ const runViewSource = readFileSync(
   resolve(here, "../../../../../dashboard/src/views/runs/RunView.tsx"),
   "utf8",
 );
+const completedRunLaunchSource = readFileSync(
+  resolve(here, "../../../../../dashboard/src/views/runs/run-completed-launch.ts"),
+  "utf8",
+);
 const controlApiSource = readFileSync(
   resolve(here, "../../../../../dashboard/src/lib/control-api.ts"),
   "utf8",
@@ -306,18 +310,19 @@ describe("Run review ProviderConnection evidence", () => {
   });
 
   test("keeps launch URLs Interface-owned instead of inferring them from run state or outputs", () => {
-    expect(runViewSource).not.toContain("listDeployments");
+    expect(runViewSource + completedRunLaunchSource).not.toContain("listDeployments");
     expect(runViewSource).toContain("listCapsuleActivity");
-    expect(runViewSource).not.toContain("launchUrlFromDeployment");
-    expect(runViewSource).toContain("listAuthorizedUiSurfaces");
-    expect(runViewSource).not.toContain("refreshSession");
-    expect(runViewSource).toContain("capsuleId: id");
+    expect(runViewSource + completedRunLaunchSource).not.toContain("launchUrlFromDeployment");
+    expect(completedRunLaunchSource).toContain("listAuthorizedUiSurfaces");
+    expect(runViewSource + completedRunLaunchSource).not.toContain("refreshSession");
+    expect(completedRunLaunchSource).toContain("capsuleId: id");
     expect(runViewSource).toContain("completedRunLaunchUrl");
-    expect(runViewSource).toContain(
+    expect(completedRunLaunchSource).toContain(
       "Runtime launch surfaces are Interface-owned",
     );
-    expect(runViewSource).not.toContain("publicUrlFromOutputs");
-    expect(runViewSource).toContain("completedRunUiSurfaces.error");
+    expect(runViewSource + completedRunLaunchSource).not.toContain("publicUrlFromOutputs");
+    expect(completedRunLaunchSource).toContain("completedRunUiSurfaces.error");
+    expect(runViewSource).toContain("<Show when={completedRunLaunchNotice()}>");
     expect(runViewSource).toContain('t("apps.openApp")');
     expect(runViewSource).toContain('target="_blank"');
     expect(runViewSource).toContain('rel="noreferrer noopener"');

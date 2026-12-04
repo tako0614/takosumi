@@ -903,6 +903,7 @@ const RULES: readonly BoundaryRule[] = [
       path === "dashboard/src/views/new/use-install-attempt.ts" ||
       path === "dashboard/src/views/new/InstallView.tsx" ||
       path === "dashboard/src/views/runs/RunView.tsx" ||
+      path === "dashboard/src/views/runs/run-completed-launch.ts" ||
       path === "dashboard/src/views/runs/run-apply-recovery.ts" ||
       path === "core/domains/deploy-control/projection.ts" ||
       path === "core/domains/deploy-control/projection_run.ts" ||
