@@ -42,7 +42,7 @@ import {
   activityAttributionLookupBound,
   attributeActivityEvents,
   createActivityAttributionLookups,
-} from "./app-authorization.ts";
+} from "./activity-attribution.ts";
 import { resolveAccountAppScope } from "./app-scope.ts";
 import { ACTIVITY_PARTITION_LIMIT } from "../../../../core/domains/activity/mod.ts";
 import {
