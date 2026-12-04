@@ -172,29 +172,101 @@ export class D1IdentityRecordRepository implements IdentityRecordRepository {
   }
   async commitReviewedRecoveryApproval(input: ReviewedRecoveryApprovalMutation): Promise<boolean> {
     await this.initialize();
-    const {record:r,pointer:p}=input,a=r.approval;
-    const ref={operationId:a.operationId,recoveryId:a.recoveryId,reviewedApprovalRef:a.reviewedApprovalRef,approvalDigest:r.approvalDigest};
-    const params:Array<string|number>=[];const bind=(v:string|number)=>{params.push(v);return "?";};
-    let guard=`EXISTS(SELECT 1 FROM ${table} o WHERE o.bucket='identity_merge_operations' AND o.key=${bind(a.operationId)} AND json_extract(o.document,'$.revision')=${bind(a.operationRevision)} AND json_extract(o.document,'$.sourceSubject')=${bind(a.sourceAccountId)} AND json_extract(o.document,'$.targetSubject')=${bind(a.targetAccountId)} AND json_extract(o.document,'$.contextPlan.planDigest')=${bind(a.planDigest)} AND json_extract(o.document,'$.consentAt') IS NOT NULL AND json_extract(o.document,'$.status') ${a.mode==="abort-before-active"?"IN ('proved','reconciled','quarantined')":"='quarantined'"})`;
-    for(const [subject,generation]of [[a.sourceAccountId,a.sourceIdentityGeneration],[a.targetAccountId,a.targetIdentityGeneration]]as const){guard+=` AND EXISTS(SELECT 1 FROM ${table} l WHERE l.bucket='identity_merge_locks' AND l.key=${bind(subject)} AND json_extract(l.document,'$.operationId')=${bind(a.operationId)}) AND COALESCE((SELECT json_extract(g.document,'$.generation') FROM ${table} g WHERE g.bucket='authentication_generations' AND g.key=${bind(subject)}),0)=${bind(generation)}`;}
-    for(const [subject,canonical]of [[a.sourceAccountId,a.mode==="abort-before-active"?a.sourceAccountId:a.targetAccountId],[a.targetAccountId,a.targetAccountId]]as const)guard+=` AND COALESCE((SELECT json_extract(c.document,'$.targetSubject') FROM ${table} c WHERE c.bucket='canonical_accounts' AND c.key=${bind(subject)}),${bind(subject)})=${bind(canonical)}`;
-    guard+=` AND NOT EXISTS(SELECT 1 FROM ${table} h WHERE h.bucket='${reviewedApprovalBucket}' AND h.key=${bind(r.approvalDigest)} AND json(h.document)<>${bind(canonicalOwnerJson(r))})`;
-    const refKey=reviewedApprovalRefKey(a);
-    guard+=` AND NOT EXISTS(SELECT 1 FROM ${table} f WHERE f.bucket='${reviewedApprovalRefBucket}' AND f.key=${bind(refKey)} AND json(f.document)<>${bind(canonicalOwnerJson(ref))})`;
-    if(input.expectedApprovalDigest!==undefined)guard+=` AND EXISTS(SELECT 1 FROM ${table} h WHERE h.bucket='${reviewedApprovalBucket}' AND h.key=${bind(input.expectedApprovalDigest)} AND json_extract(h.document,'$.decisionDigest')=${bind(r.decisionDigest)} AND json_extract(h.document,'$.approval.createdAt')<${bind(a.createdAt)})`;
-    const newRecordGuard=`${guard} AND NOT EXISTS(SELECT 1 FROM ${table} h WHERE h.bucket='${reviewedApprovalBucket}' AND h.key=?) AND NOT EXISTS(SELECT 1 FROM ${table} f WHERE f.bucket='${reviewedApprovalRefBucket}' AND f.key=?)`;
-    const newParams=[...params,r.approvalDigest,refKey];
-    const first=input.expectedApprovalDigest===undefined
-      ?this.db.prepare(`INSERT OR IGNORE INTO ${table}(bucket,key,document,updated_at) SELECT '${reviewedApprovalCurrentBucket}',?,?,? WHERE ${newRecordGuard}`).bind(a.operationId,canonicalOwnerJson(p),p.updatedAt,...newParams)
-      :this.db.prepare(`UPDATE ${table} SET document=?,updated_at=? WHERE bucket='${reviewedApprovalCurrentBucket}' AND key=? AND json_extract(document,'$.approvalDigest')=? AND json_extract(document,'$.revision')=? AND json_extract(document,'$.operationId')=? AND ${newRecordGuard}`).bind(canonicalOwnerJson(p),p.updatedAt,a.operationId,input.expectedApprovalDigest,p.revision-1,a.operationId,...newParams);
-    const claim=`EXISTS(SELECT 1 FROM ${table} c WHERE c.bucket='${reviewedApprovalCurrentBucket}' AND c.key=? AND json_extract(c.document,'$.mutationId')=?) AND changes()=1`;
-    const statements=[first,
-      this.db.prepare(`INSERT OR IGNORE INTO ${table}(bucket,key,document,updated_at) SELECT '${reviewedApprovalBucket}',?,?,? WHERE ${claim}`).bind(r.approvalDigest,canonicalOwnerJson(r),p.updatedAt,a.operationId,p.mutationId),
-      this.db.prepare(`INSERT OR IGNORE INTO ${table}(bucket,key,document,updated_at) SELECT '${reviewedApprovalRefBucket}',?,?,? WHERE ${claim}`).bind(refKey,canonicalOwnerJson(ref),p.updatedAt,a.operationId,p.mutationId),
+    const { record, pointer } = input;
+    const approval = record.approval;
+    const ref = {
+      operationId: approval.operationId,
+      recoveryId: approval.recoveryId,
+      reviewedApprovalRef: approval.reviewedApprovalRef,
+      approvalDigest: record.approvalDigest,
+    };
+
+    const operationParams = [
+      approval.operationId,
+      approval.operationRevision,
+      approval.sourceAccountId,
+      approval.targetAccountId,
+      approval.planDigest,
     ];
-    const result=await this.db.batch(statements);
-    if(Number(result[0]?.meta?.changes??0)===1)return true;
-    const replay=await this.db.prepare(`SELECT c.key FROM ${table} c WHERE c.bucket='${reviewedApprovalCurrentBucket}' AND c.key=? AND json_extract(c.document,'$.approvalDigest')=? AND json_extract(c.document,'$.revision')=? AND json_extract(c.document,'$.operationId')=? AND EXISTS(SELECT 1 FROM ${table} h WHERE h.bucket='${reviewedApprovalBucket}' AND h.key=? AND json(h.document)=?) AND EXISTS(SELECT 1 FROM ${table} f WHERE f.bucket='${reviewedApprovalRefBucket}' AND f.key=? AND json(f.document)=?) AND ${guard}`).bind(a.operationId,r.approvalDigest,p.revision,a.operationId,r.approvalDigest,canonicalOwnerJson(r),refKey,canonicalOwnerJson(ref),...params).first<{key:string}>();
+    const eligibility: Array<{ sql: string; params: readonly (string | number)[] }> = [
+      {
+        sql: `EXISTS(SELECT 1 FROM ${table} o WHERE o.bucket='identity_merge_operations' AND o.key=? AND json_extract(o.document,'$.revision')=? AND json_extract(o.document,'$.sourceSubject')=? AND json_extract(o.document,'$.targetSubject')=? AND json_extract(o.document,'$.contextPlan.planDigest')=? AND json_extract(o.document,'$.consentAt') IS NOT NULL AND json_extract(o.document,'$.status') ${approval.mode === "abort-before-active" ? "IN ('proved','reconciled','quarantined')" : "='quarantined'"})`,
+        params: operationParams,
+      },
+    ];
+    for (const [subject, generation] of [
+      [approval.sourceAccountId, approval.sourceIdentityGeneration],
+      [approval.targetAccountId, approval.targetIdentityGeneration],
+    ] as const) {
+      eligibility.push({
+        sql: `EXISTS(SELECT 1 FROM ${table} l WHERE l.bucket='identity_merge_locks' AND l.key=? AND json_extract(l.document,'$.operationId')=?) AND COALESCE((SELECT json_extract(g.document,'$.generation') FROM ${table} g WHERE g.bucket='authentication_generations' AND g.key=?),0)=?`,
+        params: [subject, approval.operationId, subject, generation],
+      });
+    }
+    for (const [subject, canonical] of [
+      [approval.sourceAccountId, approval.mode === "abort-before-active" ? approval.sourceAccountId : approval.targetAccountId],
+      [approval.targetAccountId, approval.targetAccountId],
+    ] as const) {
+      eligibility.push({
+        sql: `COALESCE((SELECT json_extract(c.document,'$.targetSubject') FROM ${table} c WHERE c.bucket='canonical_accounts' AND c.key=?),?)=?`,
+        params: [subject, subject, canonical],
+      });
+    }
+
+    eligibility.push({
+      sql: `NOT EXISTS(SELECT 1 FROM ${table} h WHERE h.bucket='${reviewedApprovalBucket}' AND h.key=? AND json(h.document)<>?)`,
+      params: [record.approvalDigest, canonicalOwnerJson(record)],
+    });
+    const refKey = reviewedApprovalRefKey(approval);
+    eligibility.push({
+      sql: `NOT EXISTS(SELECT 1 FROM ${table} f WHERE f.bucket='${reviewedApprovalRefBucket}' AND f.key=? AND json(f.document)<>?)`,
+      params: [refKey, canonicalOwnerJson(ref)],
+    });
+    if (input.expectedApprovalDigest !== undefined) {
+      eligibility.push({
+        sql: `EXISTS(SELECT 1 FROM ${table} h WHERE h.bucket='${reviewedApprovalBucket}' AND h.key=? AND json_extract(h.document,'$.decisionDigest')=? AND json_extract(h.document,'$.approval.createdAt')<?)`,
+        params: [input.expectedApprovalDigest, record.decisionDigest, approval.createdAt],
+      });
+    }
+    const eligible = eligibility.map(({ sql }) => sql).join(" AND ");
+    const eligibilityParams = eligibility.flatMap(({ params }) => params);
+
+    // Claim the current pointer only when both new history keys are absent.
+    const freshGuard = `${eligible} AND NOT EXISTS(SELECT 1 FROM ${table} h WHERE h.bucket='${reviewedApprovalBucket}' AND h.key=?) AND NOT EXISTS(SELECT 1 FROM ${table} f WHERE f.bucket='${reviewedApprovalRefBucket}' AND f.key=?)`;
+    const freshParams = [...eligibilityParams, record.approvalDigest, refKey];
+    const writePointer = input.expectedApprovalDigest === undefined
+      ? this.db.prepare(
+        `INSERT OR IGNORE INTO ${table}(bucket,key,document,updated_at) SELECT '${reviewedApprovalCurrentBucket}',?,?,? WHERE ${freshGuard}`,
+      ).bind(approval.operationId, canonicalOwnerJson(pointer), pointer.updatedAt, ...freshParams)
+      : this.db.prepare(
+        `UPDATE ${table} SET document=?,updated_at=? WHERE bucket='${reviewedApprovalCurrentBucket}' AND key=? AND json_extract(document,'$.approvalDigest')=? AND json_extract(document,'$.revision')=? AND json_extract(document,'$.operationId')=? AND ${freshGuard}`,
+      ).bind(
+        canonicalOwnerJson(pointer), pointer.updatedAt, approval.operationId,
+        input.expectedApprovalDigest, pointer.revision - 1, approval.operationId, ...freshParams,
+      );
+
+    // Write history only when this batch claimed the pointer.
+    const claim = `EXISTS(SELECT 1 FROM ${table} c WHERE c.bucket='${reviewedApprovalCurrentBucket}' AND c.key=? AND json_extract(c.document,'$.mutationId')=?) AND changes()=1`;
+    const statements = [
+      writePointer,
+      this.db.prepare(
+        `INSERT OR IGNORE INTO ${table}(bucket,key,document,updated_at) SELECT '${reviewedApprovalBucket}',?,?,? WHERE ${claim}`,
+      ).bind(record.approvalDigest, canonicalOwnerJson(record), pointer.updatedAt, approval.operationId, pointer.mutationId),
+      this.db.prepare(
+        `INSERT OR IGNORE INTO ${table}(bucket,key,document,updated_at) SELECT '${reviewedApprovalRefBucket}',?,?,? WHERE ${claim}`,
+      ).bind(refKey, canonicalOwnerJson(ref), pointer.updatedAt, approval.operationId, pointer.mutationId),
+    ];
+    const result = await this.db.batch(statements);
+    if (Number(result[0]?.meta?.changes ?? 0) === 1) return true;
+
+    // A missed claim can still be an exact replay of already committed history.
+    const replay = await this.db.prepare(
+      `SELECT c.key FROM ${table} c WHERE c.bucket='${reviewedApprovalCurrentBucket}' AND c.key=? AND json_extract(c.document,'$.approvalDigest')=? AND json_extract(c.document,'$.revision')=? AND json_extract(c.document,'$.operationId')=? AND EXISTS(SELECT 1 FROM ${table} h WHERE h.bucket='${reviewedApprovalBucket}' AND h.key=? AND json(h.document)=?) AND EXISTS(SELECT 1 FROM ${table} f WHERE f.bucket='${reviewedApprovalRefBucket}' AND f.key=? AND json(f.document)=?) AND ${eligible}`,
+    ).bind(
+      approval.operationId, record.approvalDigest, pointer.revision, approval.operationId,
+      record.approvalDigest, canonicalOwnerJson(record), refKey, canonicalOwnerJson(ref),
+      ...eligibilityParams,
+    ).first<{ key: string }>();
     return !!replay;
   }
 
