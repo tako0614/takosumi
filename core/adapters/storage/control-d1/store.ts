@@ -11,6 +11,12 @@ import {
 } from "../../../domains/connections/store.ts";
 import type { StoredSecretBlob } from "../../../shared/sealed-material.ts";
 import {
+  projectRunTransitionHeartbeat,
+  runTransitionHeartbeatColumns,
+  runTransitionLeaseColumns,
+  runTransitionStorageKinds,
+} from "../../../domains/deploy-control/run_transition_storage_projection.ts";
+import {
   assertWorkspaceBillingBindingRecord,
   assertWorkspaceBillingClaim,
   assertWorkspaceBillingIntent,
@@ -3475,14 +3481,7 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
     const appOwnershipPhysical = input.setLeaseToken !== undefined &&
       (input.kind === "plan" || input.kind === "apply")
       ? await this.#v77Column("capsules", "owner_account_id") : false;
-    const types =
-      input.kind === "plan"
-        ? [RUN_KIND_PLAN, "destroy_plan", "drift_check"]
-        : input.kind === "apply"
-          ? [RUN_KIND_APPLY, "destroy_apply"]
-          : input.kind === "source_sync"
-            ? [RUN_KIND_SOURCE_SYNC]
-            : [RUN_KIND_RESTORE];
+    const types = runTransitionStorageKinds(input);
     const drainSettlement = input.expectDrainSettlement;
     if (
       input.kind === "source_sync" &&
@@ -3492,21 +3491,10 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
       const current = await this.getSourceSyncRun(input.id);
       return { won: false, ...(current ? { run: current } : {}) };
     }
-    const heartbeatAt = input.heartbeatAt ?? input.run.heartbeatAt;
-    const candidate: PlanRun | ApplyRun | SourceSyncRun | Run =
-      input.clearHeartbeat
-        ? stripRunHeartbeat(input.run)
-        : heartbeatAt === undefined
-          ? input.run
-          : ({ ...input.run, heartbeatAt } as
-              PlanRun | ApplyRun | SourceSyncRun | Run);
+    const { candidate, heartbeatAt } = projectRunTransitionHeartbeat(input);
     const persisted: PlanRun | ApplyRun | SourceSyncRun | Run =
       publicStoredRun(candidate);
-    const leaseSet: { leaseToken?: string | null } = input.clearLeaseToken
-      ? { leaseToken: null }
-      : input.setLeaseToken !== undefined
-        ? { leaseToken: input.setLeaseToken }
-        : {};
+    const leaseSet = runTransitionLeaseColumns(input);
     // A new lease is a fresh admission and must observe the authoritative Run
     // row's Workspace and its stored original management tuple in the same
     // conditional UPDATE. Heartbeat/finalizer transitions without
@@ -3710,11 +3698,7 @@ export class CloudflareD1OpenTofuControlStore implements OpenTofuControlStore {
       .set({
         status: persisted.status,
         runJson,
-        ...(input.clearHeartbeat
-          ? { heartbeatAt: null }
-          : heartbeatAt === undefined
-            ? {}
-            : { heartbeatAt }),
+        ...runTransitionHeartbeatColumns(input, heartbeatAt),
         ...leaseSet,
       })
       .where(
@@ -14964,14 +14948,6 @@ function capsuleInterfaceMaterializationIntentFromD1Row(
     ...(row.completedAt ? { completedAt: row.completedAt } : {}),
     ...(row.deadLetteredAt ? { deadLetteredAt: row.deadLetteredAt } : {}),
   };
-}
-
-function stripRunHeartbeat<R extends PlanRun | ApplyRun | SourceSyncRun | Run>(
-  run: R,
-): R {
-  const { heartbeatAt, ...withoutHeartbeat } = run;
-  void heartbeatAt;
-  return withoutHeartbeat as R;
 }
 
 // -- run-kind discriminators ---------------------------------------------------

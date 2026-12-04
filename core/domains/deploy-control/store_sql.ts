@@ -11,6 +11,12 @@ import {
 } from "../connections/store.ts";
 import type { StoredSecretBlob } from "../../shared/sealed-material.ts";
 import {
+  projectRunTransitionHeartbeat,
+  runTransitionHeartbeatColumns,
+  runTransitionLeaseColumns,
+  runTransitionStorageKinds,
+} from "./run_transition_storage_projection.ts";
+import {
   assertWorkspaceBillingBindingRecord,
   assertWorkspaceBillingClaim,
   assertWorkspaceBillingIntent,
@@ -2666,28 +2672,10 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
               : await this.getBackupRun(input.id);
       return { won: false, ...(currentRun ? { run: currentRun } : {}) };
     }
-    const kinds =
-      input.kind === "plan"
-        ? [...RUN_KINDS_PLAN, "drift_check"]
-        : input.kind === "apply"
-          ? [...RUN_KINDS_APPLY]
-          : input.kind === "source_sync"
-            ? [RUN_KIND_SOURCE_SYNC]
-            : [RUN_KIND_RESTORE];
+    const kinds = runTransitionStorageKinds(input);
     const drainSettlement = input.expectDrainSettlement;
-    const heartbeatAt = input.heartbeatAt ?? input.run.heartbeatAt;
-    const persisted: PlanRun | ApplyRun | SourceSyncRun | Run =
-      input.clearHeartbeat
-        ? stripRunHeartbeat(input.run)
-        : heartbeatAt === undefined
-          ? input.run
-          : ({ ...input.run, heartbeatAt } as
-              PlanRun | ApplyRun | SourceSyncRun | Run);
-    const leaseSet: { leaseToken?: string | null } = input.clearLeaseToken
-      ? { leaseToken: null }
-      : input.setLeaseToken !== undefined
-        ? { leaseToken: input.setLeaseToken }
-        : {};
+    const { candidate: persisted, heartbeatAt } = projectRunTransitionHeartbeat(input);
+    const leaseSet = runTransitionLeaseColumns(input);
     const requireStoredManagementAuthority =
       input.requireStoredManagementAuthority === true;
     const requireCurrentPlanBase = input.requireCurrentPlanBase === true;
@@ -2968,11 +2956,7 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
           runJson: input.kind === "plan" || input.kind === "apply"
             ? runJsonPreservingAuditEvents(runForWrite as PlanRun | ApplyRun)
             : runJsonPreservingManagementAuthority(runForWrite as StoredRunRecord),
-          ...(input.clearHeartbeat
-            ? { heartbeatAt: null }
-            : heartbeatAt === undefined
-              ? {}
-              : { heartbeatAt }),
+          ...runTransitionHeartbeatColumns(input, heartbeatAt),
           ...leaseSet,
         })
         .where(
@@ -13269,14 +13253,6 @@ function capsuleValues(capsule: Capsule) {
     createdAt: normalized.createdAt,
     updatedAt: normalized.updatedAt,
   };
-}
-
-function stripRunHeartbeat<R extends PlanRun | ApplyRun | SourceSyncRun | Run>(
-  run: R,
-): R {
-  const { heartbeatAt, ...withoutHeartbeat } = run;
-  void heartbeatAt;
-  return withoutHeartbeat as R;
 }
 
 // --- tx-aware upserts -------------------------------------------------------
