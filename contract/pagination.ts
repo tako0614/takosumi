@@ -125,22 +125,7 @@ export function pageSorted<T extends PageCursor>(
   sorted: readonly T[],
   params: PageParams,
 ): Page<T> {
-  const limit = clampPageLimit(params.limit);
-  const cursor = decodeCursor(params.cursor);
-  const start = cursor
-    ? sorted.findIndex(
-        (row) =>
-          row.createdAt > cursor.createdAt ||
-          (row.createdAt === cursor.createdAt && row.id > cursor.id),
-      )
-    : 0;
-  const from = start === -1 ? sorted.length : start;
-  const window = sorted.slice(from, from + limit);
-  const hasMore = from + limit < sorted.length;
-  const last = window[window.length - 1];
-  return hasMore && last !== undefined
-    ? { items: window, nextCursor: encodeCursor(last) }
-    : { items: window };
+  return pageSortedBy(sorted, params, identityKeyset);
 }
 
 /**
@@ -152,12 +137,7 @@ export function pageFromProbe<T extends PageCursor>(
   rows: readonly T[],
   limit: number,
 ): Page<T> {
-  if (rows.length <= limit) return { items: rows };
-  const items = rows.slice(0, limit);
-  const last = items[items.length - 1];
-  return last !== undefined
-    ? { items, nextCursor: encodeCursor(last) }
-    : { items };
+  return pageFromProbeBy(rows, limit, identityKeyset);
 }
 
 /**
@@ -168,6 +148,10 @@ export function pageFromProbe<T extends PageCursor>(
  * `{ createdAt, id }` token while the underlying row keeps its own field name.
  */
 export type KeysetOf<T> = (row: T) => PageCursor;
+
+function identityKeyset(row: PageCursor): PageCursor {
+  return row;
+}
 
 /**
  * Like {@link pageSorted} but for rows whose keyset column is exposed through a
