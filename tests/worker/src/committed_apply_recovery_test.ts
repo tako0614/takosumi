@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { CloudflareContainerOpenTofuRunner } from "../../../worker/src/container_runner.ts";
-import { dispatchRunOwnerWithApplyReceipts, registerRunOwnerApplyReceiptReader } from "../../../worker/src/committed_apply_recovery.ts";
+import { bindRunOwnerDispatch } from "../../../worker/src/committed_apply_recovery.ts";
 import type { CloudflareWorkerEnv } from "../../../worker/src/bindings.ts";
 import { OpenTofuController, RUN_HEARTBEAT_STALE_MS, applyExpectedGuardFromPlanRun, type OpenTofuApplyJob } from "../../../core/domains/deploy-control/mod.ts";
 import { RunEnvResolver } from "../../../core/domains/deploy-control/run_env_resolver.ts";
@@ -87,9 +87,9 @@ async function fixture(failure = false, afterWorkerUpdate = false, missingOutput
     },
   };
   const operations = { dispatchQueuedRun: controller.dispatchQueuedRun.bind(controller) };
-  registerRunOwnerApplyReceiptReader(operations, runner);
-  const dispatch = () => dispatchRunOwnerWithApplyReceipts(operations, { action: "apply", runId: run.id, workspaceId: run.workspaceId }, { deadlineAt: Date.now() + 5_000 });
-  return { store, run, runner, controller, operations, job, dispatch,
+  const dispatchOwnedRun = bindRunOwnerDispatch({ operations }, runner);
+  const dispatch = () => dispatchOwnedRun({ action: "apply", runId: run.id, workspaceId: run.workspaceId }, { deadlineAt: Date.now() + 5_000 });
+  return { store, run, runner, controller, job, dispatch, dispatchOwnedRun,
     setPhase: (value: string) => { phase = value; }, setStatus: (value: string) => { status = value; }, setMalformed: () => { malformed = true; }, setResponseStatus: (value: number) => { responseStatus = value; },
     setMutate: (fn: typeof mutate) => { mutate = fn; }, setRelease: (fn: typeof release) => { release = fn; },
     counts: () => ({ calls, reads, inspections }),
@@ -212,7 +212,7 @@ test("completed unreadable/mismatched receipt holds the original Run without cla
     const mint = spyOn(RunCredentialBroker.prototype, "mintRunCredentials");
     const apply = spyOn(f.runner, "apply");
     try {
-      if (kind === "deadline") await dispatchRunOwnerWithApplyReceipts(f.operations, { action: "apply", runId: f.run.id, workspaceId: f.run.workspaceId }, { deadlineAt: deadline });
+      if (kind === "deadline") await f.dispatchOwnedRun({ action: "apply", runId: f.run.id, workspaceId: f.run.workspaceId }, { deadlineAt: deadline });
       else await f.dispatch();
       expect(JSON.stringify(await f.store.getApplyRun(f.run.id))).toBe(saved);
       expect((await f.store.getCapsule(f.run.capsuleId!))?.currentStateGeneration).toBe(0);
@@ -305,9 +305,9 @@ test("Core selects the configured executor, never a persisted/default observer's
     artifactReferenceAllocator: new ObjectKeyArtifactReferenceAllocator(), executionEvidenceAuthority: FIXTURE_EXECUTION_EVIDENCE_AUTHORITY,
   });
   const operations = { dispatchQueuedRun: controller.dispatchQueuedRun.bind(controller) };
-  registerRunOwnerApplyReceiptReader(operations, f.runner);
+  const dispatchOwnedRun = bindRunOwnerDispatch({ operations }, f.runner);
   try {
-    await dispatchRunOwnerWithApplyReceipts(operations, { action: "apply", runId: f.run.id, workspaceId: f.run.workspaceId });
+    await dispatchOwnedRun({ action: "apply", runId: f.run.id, workspaceId: f.run.workspaceId });
     expect(call).toHaveBeenCalledTimes(1); expect(f.counts()).toEqual({ calls: 0, reads: 0, inspections: 0 });
     expect((await f.store.getApplyRun(f.run.id))?.status).toBe("succeeded");
   } finally { call.mockRestore(); }
