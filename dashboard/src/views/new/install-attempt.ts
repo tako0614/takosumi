@@ -634,6 +634,43 @@ export function replanRequest(
     : base;
 }
 
+/** Select the answers for a new replacement and retain its ref decision for retry. */
+export function prepareReplanRequest(
+  plan: GitInstallPlan,
+  {
+    name,
+    ref,
+    retained,
+    reviewed,
+    rows,
+    linkedRows,
+  }: {
+    readonly name: string;
+    readonly ref: string;
+    readonly retained: Pick<ProvideInputs, "modulePath"> | undefined;
+    readonly reviewed: Pick<GitInstallPlanReviewSummary, "connections" | "interfaces"> | undefined;
+    readonly rows: readonly GitInstallPlanConnectionRequirement[];
+    readonly linkedRows: readonly GitInstallPlanInterfaceRequirement[];
+  },
+): { readonly request: CreateGitInstallAttemptRequest; readonly keepAutomaticConnections: boolean } {
+  const keepAutomaticConnections = (ref || "HEAD") === plan.source.ref;
+  const request = replanRequest(plan, {
+    name,
+    ref,
+    ...(retained ? { modulePath: retained.modulePath } : {}),
+    providerBindings: reviewed
+      ? reviewed.connections
+        .filter(({ autoSelected }) => keepAutomaticConnections || autoSelected !== true)
+        .map(({ displayName: _label, autoSelected: _automatic, ...binding }) => binding)
+      : retained ? retainedBindings(rows, keepAutomaticConnections) : (plan.options.providerBindings ?? []),
+    ...(reviewed || linkedRows.length > 0 || plan.options.interfaceLinks !== undefined
+      ? { interfaceLinks: reviewed ? reviewed.interfaces.map(({ requirementKey, choice }) => ({ requirementKey, choice }))
+        : retained ? retainedInterfaceLinks(linkedRows, plan.options.interfaceLinks) : plan.options.interfaceLinks }
+      : {}),
+  });
+  return { request, keepAutomaticConnections };
+}
+
 // --- Following the coordinator -----------------------------------------------------
 
 /**
