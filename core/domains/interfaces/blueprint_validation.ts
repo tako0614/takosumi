@@ -2,6 +2,7 @@ import type {
   CapsuleInterfaceBlueprint,
   CapsuleInterfaceBlueprintInput,
   CreateInterfaceBindingRequest,
+  Interface,
   InterfaceInput,
   InterfaceSpec,
   JsonObject,
@@ -214,6 +215,17 @@ export function materializeCapsuleBlueprintInputs(
     );
   }
   return materialized;
+}
+
+export function hasUnownedCapsuleOutput(
+  ownerRef: Interface["metadata"]["ownerRef"],
+  spec: InterfaceSpec,
+): boolean {
+  return Object.values(spec.inputs ?? {}).some(
+    (input) =>
+      input.source === "capsule_output" &&
+      (ownerRef.kind !== "Capsule" || input.capsuleId !== ownerRef.id),
+  );
 }
 
 export function normalizeSpec(spec: InterfaceSpec): InterfaceSpec {
