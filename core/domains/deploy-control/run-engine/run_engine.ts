@@ -292,14 +292,21 @@ import type {
   CapsuleModuleVariableMaterializer,
 } from "../module_variable_materializer.ts";
 import {
-  capsuleInterfaceMaterializationIntentId,
   createCapsuleInterfaceMaterializationIntent,
   createRestoredCapsuleInterfaceMaterializationIntent,
   pinCapsuleInterfaceBlueprints,
-  restoredCapsuleInterfaceMaterializationIntentId,
-  type CapsuleInterfaceMaterializationIntent,
   type PlanPinnedCapsuleInterfaceMaterialization,
 } from "../interface_materialization_intent.ts";
+import {
+  assertRecoveryRestoreSource,
+  assertRestoreSourceVersion,
+  assertRestoreSourceVersionId,
+  assertRestoreWithoutSourceIntent,
+  latestOutputAtGeneration,
+  projectRestoreSourceSnapshot,
+  readRestoreInterfaceMaterializationIntent,
+  requireRestoreOutputSnapshot,
+} from "./restore_source_snapshot.ts";
 import {
   runtimeSecretFileRetirementProfileDigest,
   type RuntimeSecretFileBundle,
@@ -318,7 +325,6 @@ import type {
   OpenTofuDestroyResult,
   OpenTofuPlanResult,
   OpenTofuRestoreResult,
-  OpenTofuRestoreSourceState,
   OpenTofuRunner,
   OpenTofuRunnerExecutorRegistry,
   PrivateRunFileDispatch,
@@ -1531,19 +1537,6 @@ function lifecycleActionsForPlan(
   return actions;
 }
 
-function latestOutputAtGeneration(
-  outputs: readonly Output[],
-  stateGeneration: number,
-): Output | undefined {
-  return outputs
-    .filter((snapshot) => snapshot.stateGeneration === stateGeneration)
-    .sort(
-      (left, right) =>
-        right.createdAt.localeCompare(left.createdAt) ||
-        right.id.localeCompare(left.id),
-    )[0];
-}
-
 function assertRestoreRunnerResult(
   result: OpenTofuRestoreResult | undefined,
   runId: string,
@@ -1583,21 +1576,6 @@ function assertRestoreRunnerResult(
       { reason: "restore_acknowledgement_invalid" },
     );
   }
-}
-
-function restoreSourceStateFromStateVersion(
-  state: StateVersion,
-): OpenTofuRestoreSourceState {
-  return {
-    stateVersionId: state.id,
-    workspaceId: state.workspaceId,
-    capsuleId: state.capsuleId,
-    environment: state.environment,
-    generation: state.generation,
-    stateRef: state.stateRef,
-    digest: state.digest,
-    createdByRunId: state.createdByRunId,
-  };
 }
 
 async function stateVersionIdForApplyRun(applyRunId: string): Promise<string> {
@@ -5472,21 +5450,6 @@ export class RunEngine {
     }
   }
 
-  async #assertRecoveryRestoreSource(capsule: Capsule, state: StateVersion): Promise<void> {
-    const recoveryStateId = await stateVersionIdForRecoveryRun(state.createdByRunId);
-    const recoveryRun = await this.#store.getStateRecoveryRun(state.createdByRunId);
-    // The canonical recovery id also identifies a deleted creator. Do not
-    // silently reclassify an orphaned recovery as a legacy Apply state.
-    if (!recoveryRun && state.id !== recoveryStateId) return;
-    if (state.id !== recoveryStateId ||
-      !await recoveryPlanForStateVersion(this.#store, capsule, state)) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        "restore source recovery lineage is missing or changed",
-      );
-    }
-  }
-
   async #completeRestoreRun(
     run: Run,
     leaseToken: string,
@@ -5531,99 +5494,35 @@ export class RunEngine {
     assertCapsuleAcceptsOperation(capsule, "restore");
     const environment =
       run.environment ?? backup.environment ?? capsule.environment;
-    // Restore provenance is an exact StateVersion identity, never a
-    // generation-only lookup.  Generation numbers are scoped cursors and a
-    // stale/replayed run must not be allowed to select another row that merely
-    // happens to have the same generation.
-    if (
-      typeof run.restoredFromStateVersionId !== "string" ||
-      run.restoredFromStateVersionId.trim() === ""
-    ) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        "restore run is missing its exact source StateVersion identity",
-      );
-    }
+    assertRestoreSourceVersionId(run);
     const source = await this.#store.getStateVersion(
       run.restoredFromStateVersionId,
     );
-    if (
-      !source ||
-      source.id !== run.restoredFromStateVersionId ||
-      source.workspaceId !== capsule.workspaceId ||
-      source.capsuleId !== capsule.id ||
-      source.environment !== environment ||
-      source.generation !== run.restoreStateGeneration ||
-      typeof source.stateRef !== "string" ||
-      source.stateRef.trim() === "" ||
-      typeof source.digest !== "string" ||
-      source.digest.trim() === "" ||
-      typeof source.createdByRunId !== "string" ||
-      source.createdByRunId.trim() === ""
-    ) {
-      throw new OpenTofuControllerError(
-        "failed_precondition",
-        `exact restore source StateVersion ${run.restoredFromStateVersionId} is missing or changed before dispatch`,
-      );
-    }
-    await this.#assertRecoveryRestoreSource(capsule, source);
-    const sourceState = restoreSourceStateFromStateVersion(source);
-    // Bind the read-only authority to the selected StateVersion id, rather
-    // than closing over its first read. Restore adapters must re-read this
-    // exact row immediately before writing a target artifact so a source
-    // update, deletion, or store outage fails closed.
-    const sourceAuthority = {
-      readExact: async () => {
-        const exact = await this.#store.getStateVersion(source.id);
-        if (exact) await this.#assertRecoveryRestoreSource(capsule, exact);
-        return exact ? restoreSourceStateFromStateVersion(exact) : undefined;
-      },
-    };
+    assertRestoreSourceVersion(run, capsule, environment, source);
+    await assertRecoveryRestoreSource(this.#store, capsule, source);
+    const { sourceState, sourceAuthority } = projectRestoreSourceSnapshot(this.#store, capsule, source);
     const sourceInterfaceMaterializationIntent =
-      await this.#interfaceMaterializationIntentForState(source);
+      await readRestoreInterfaceMaterializationIntent(this.#store, source);
     if (!sourceInterfaceMaterializationIntent && capsule.currentStateVersionId) {
       const currentState = await this.#store.getStateVersion(
         capsule.currentStateVersionId,
       );
-      const currentIntent = currentState
-        ? await this.#interfaceMaterializationIntentForState(currentState)
-        : undefined;
-      if (currentIntent) {
-        throw new OpenTofuControllerError(
-          "failed_precondition",
-          "restore_interface_snapshot_missing: the selected StateVersion has no exact durable Interface declaration; run a fresh Apply before restoring it",
-        );
-      }
+      assertRestoreWithoutSourceIntent(
+        currentState
+          ? await readRestoreInterfaceMaterializationIntent(this.#store, currentState)
+          : undefined,
+      );
     }
     const sourceOutput = sourceInterfaceMaterializationIntent
-      ? await this.#store.getOutput(
-          sourceInterfaceMaterializationIntent.outputId,
+      ? requireRestoreOutputSnapshot(
+          await this.#store.getOutput(sourceInterfaceMaterializationIntent.outputId),
+          sourceInterfaceMaterializationIntent,
+          source,
         )
       : latestOutputAtGeneration(
           await this.#store.listOutputs(capsule.id),
           source.generation,
         );
-    if (sourceInterfaceMaterializationIntent) {
-      if (!sourceOutput) {
-        throw new OpenTofuControllerError(
-          "failed_precondition",
-          "restore_interface_output_missing: the selected Interface declaration has no exact Output snapshot; run a fresh Apply",
-        );
-      }
-      if (
-        sourceOutput.id !== sourceInterfaceMaterializationIntent.outputId ||
-        sourceOutput.workspaceId !== sourceInterfaceMaterializationIntent.workspaceId ||
-        sourceOutput.capsuleId !== sourceInterfaceMaterializationIntent.capsuleId ||
-        sourceOutput.stateGeneration !==
-          sourceInterfaceMaterializationIntent.stateGeneration ||
-        sourceOutput.stateGeneration !== source.generation
-      ) {
-        throw new OpenTofuControllerError(
-          "failed_precondition",
-          "restore_interface_output_mismatch: the exact Output snapshot does not match its durable Interface declaration",
-        );
-      }
-    }
     const restoreServiceData = run.restoreServiceData === true;
     const restoreProfile = await this.#requireRunnerProfile(
       this.#defaultRunnerProfileId,
@@ -5830,33 +5729,6 @@ export class RunEngine {
       },
     });
     return completed;
-  }
-
-  async #interfaceMaterializationIntentForState(
-    state: StateVersion,
-  ): Promise<CapsuleInterfaceMaterializationIntent | undefined> {
-    const candidateIds = [
-      capsuleInterfaceMaterializationIntentId(state.createdByRunId),
-      restoredCapsuleInterfaceMaterializationIntentId(state.createdByRunId),
-    ];
-    for (const id of candidateIds) {
-      const intent =
-        await this.#store.getCapsuleInterfaceMaterializationIntent(id);
-      if (!intent) continue;
-      if (
-        intent.workspaceId !== state.workspaceId ||
-        intent.capsuleId !== state.capsuleId ||
-        intent.stateVersionId !== state.id ||
-        intent.stateGeneration !== state.generation
-      ) {
-        throw new OpenTofuControllerError(
-          "failed_precondition",
-          "restore_interface_snapshot_mismatch: the durable Interface declaration does not match its StateVersion",
-        );
-      }
-      return intent;
-    }
-    return undefined;
   }
 
   /**
