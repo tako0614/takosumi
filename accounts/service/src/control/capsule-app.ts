@@ -23,7 +23,6 @@ import {
   CAPSULE_APP_VIEW_KIND,
   type CapsuleAppIncompleteSection,
   type CapsuleAppLink,
-  type CapsuleAppLinkedApp,
   type CapsuleAppLinkHealth,
   type CapsuleAppLinks,
   type CapsuleAppRunSummary,
@@ -81,6 +80,7 @@ import {
   type CapsuleAppConnectionIssue,
   type CapsuleAppLatestRun,
 } from "../../../../core/domains/capsules/app_view.ts";
+import { linkedAppDisplay, safeImageUrl, text } from "./app-display.ts";
 
 /** Screen candidate pages read for one app view (100 screens per page). */
 const APP_SCREEN_PAGE_LIMIT = 5;
@@ -278,13 +278,14 @@ export async function readCapsuleAppView(
     problems.some((problem) => problem.code === "connection_unavailable") ||
     latestRun?.type === "destroy_plan" || latestRun?.type === "destroy_apply"
   );
+  const readInstallConfigPort = () => ctx.operations.capsules;
   const [version, displays, destroyIds] = await Promise.all([
     readVersion(operations, capsule, {
       source: source.value, adopted: adopted.value, installConfig: installConfig.value,
       onIncomplete: () => incomplete.add("version"),
     }),
     optional(async () => new Map(await Promise.all([...overview.linkedApps.values()].map(async (app) =>
-      [app.id, await linkedAppDisplay(ctx, app)] as const)))),
+      [app.id, await linkedAppDisplay(readInstallConfigPort, app)] as const)))),
     readDestroyIds && needsDestroyIds
       ? optional(() => readDestroyIds.call(operations, capsule, owner))
       : undefined,
@@ -464,19 +465,6 @@ async function readAppOverview(
 }
 
 // --- app links -----------------------------------------------------------------
-
-/** Value-free display metadata of the app at the other end of a link. */
-export async function linkedAppDisplay(ctx: ControlDispatchContext, app: Capsule): Promise<CapsuleAppLinkedApp> {
-  const config = await ctx.operations.capsules.getInstallConfig(app.installConfigId);
-  const iconUrl = safeImageUrl(config.store?.iconUrl);
-  const displayName = installDisplayName(app.name, config);
-  return {
-    capsuleId: app.id,
-    name: app.name,
-    ...(displayName ? { displayName } : {}),
-    ...(iconUrl ? { iconUrl } : {}),
-  };
-}
 
 async function readAppLinks(
   ctx: ControlDispatchContext,
@@ -1025,20 +1013,6 @@ function safeLaunchUrl(value: unknown): string | undefined {
   }
 }
 
-function safeImageUrl(value: unknown): string | undefined {
-  const raw = text(value);
-  if (!raw) return undefined;
-  try {
-    const url = new URL(raw);
-    if (url.protocol !== "https:") return undefined;
-    if (url.username || url.password) return undefined;
-    if (hasCredentialQueryParams(url.searchParams)) return undefined;
-    return url.toString();
-  } catch {
-    return undefined;
-  }
-}
-
 // --- version ---------------------------------------------------------------------
 
 /** Store summaries use the same verified version hint for stale installed apps. */
@@ -1267,10 +1241,6 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
-}
-
-function text(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 function nonNegativeInteger(value: unknown): number | undefined {

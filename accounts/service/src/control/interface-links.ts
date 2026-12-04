@@ -6,7 +6,7 @@ import { InterfaceServiceError, type InterfaceLinkWriteFence } from "../../../..
 import { errorJson, json, methodNotAllowed, readJsonObject } from "../http-helpers.ts";
 import { type ControlDispatchContext, controlPlaneUnavailable } from "./shared.ts";
 import { mayApproveInterfaceProvider, mayDecideInterfaceLinkRequests, requireAppAccess } from "./app-authorization.ts";
-import { linkedAppDisplay } from "./capsule-app.ts";
+import { linkedAppDisplay } from "./app-display.ts";
 
 /** The caller supplies the canonical consumer Capsule; each side authorizes itself. */
 export async function handleCapsuleInterfaceLinks(ctx: ControlDispatchContext, capsule: Capsule, segments: readonly string[], method: string): Promise<Response> {
@@ -177,6 +177,7 @@ function requesterDisplayName(account: { readonly displayName?: string; readonly
 async function projectInterfaceLinkRequests(ctx: ControlDispatchContext, links: readonly InterfaceLink[]): Promise<CapsuleInterfaceLinkRequest[]> {
   if (links.length === 0) return [];
   const consumers = new Map((await ctx.operations.capsules.getCapsulesByIds([...new Set(links.map((link) => link.consumerCapsuleId))])).map((app) => [app.id, app]));
+  const readInstallConfigPort = () => ctx.operations.capsules;
   const displays = new Map<string, ReturnType<typeof linkedAppDisplay>>();
   const accounts = new Map<string, Promise<string | undefined>>();
   const requests = await Promise.all(links.map(async (link): Promise<CapsuleInterfaceLinkRequest | undefined> => {
@@ -184,7 +185,7 @@ async function projectInterfaceLinkRequests(ctx: ControlDispatchContext, links: 
     if (!consumer || consumer.status === "destroyed") return undefined;
     let display = displays.get(consumer.id);
     if (!display) {
-      display = linkedAppDisplay(ctx, consumer);
+      display = linkedAppDisplay(readInstallConfigPort, consumer);
       displays.set(consumer.id, display);
     }
     let requester = accounts.get(link.requestedBy);
