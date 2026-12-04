@@ -18,7 +18,7 @@ import {
   RUN_ROOT,
   RUNNER_START_SERVER_ENV,
 } from "./lib/constants.ts";
-import { ensureCustodyDirectory } from "./lib/run_completion.ts";
+import { ensureCustodyDirectory } from "./lib/local_mutation_custody_files.ts";
 import {
   acquireRunRootOwnership,
   adoptRunRootOwnershipFromStdin,
