@@ -53,9 +53,11 @@ export { commandContextFromRequest, buildPhaseEnv } from "./lib/credentials.ts";
 export {
   assertRunnerPolicyForRequest,
   requiredProviderSourcesFromTerraformText,
-  resourceChangesFromPlanJson,
-  plannedOutputsFromPlanJson,
 } from "./lib/providers.ts";
+export {
+  plannedOutputsFromPlanJson,
+  resourceChangesFromPlanJson,
+} from "./lib/plan_json_projection.ts";
 export { safeRunId } from "./lib/util.ts";
 export type { CommandContext } from "./lib/types.ts";
 
