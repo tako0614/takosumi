@@ -2366,18 +2366,16 @@ async function listLegacyInstalledApps(workspaceId?: string, firstPage?: Record<
 /** The view kind this dashboard build understands. */
 const CAPSULE_APP_VIEW_KIND = "takosumi.capsule-app@v1";
 
-/** Reads the server-computed view of one installed app. */
-export function getCapsuleApp(capsuleId: string): Promise<CapsuleAppView> {
-  return getCapsuleAppWithSignal(capsuleId);
-}
+/** Scope and optional retry policy for one installed app projection read. */
+export type CapsuleAppReadOptions = ControlReadScope & {
+  readonly workspaceId?: string;
+  readonly retryTransient?: true;
+};
 
-export async function getCapsuleAppWithSignal(
+/** Reads the server-computed view of one installed app. */
+export async function getCapsuleApp(
   capsuleId: string,
-  signal?: AbortSignal,
-  options: Pick<ControlReadScope, "isCurrent" | "cache"> & {
-    readonly workspaceId?: string;
-    readonly retryTransient?: true;
-  } = {},
+  options: CapsuleAppReadOptions = {},
 ): Promise<CapsuleAppView> {
   let responseStatus: number | undefined;
   const path = `${BASE}/capsules/${encodeURIComponent(capsuleId)}/app`;
@@ -2391,15 +2389,15 @@ export async function getCapsuleAppWithSignal(
     if (!body) throw new ControlApiError(502, "invalid_capsule_app_response", "App read returned an invalid response.");
     return body;
   };
-  const body = await withControlDeadline("App read", { signal, ...options }, (scope) =>
+  const body = await withControlDeadline("App read", { signal: undefined, ...options }, (scope) =>
     options.retryTransient
       ? retryTransientControlRead(scope, () => read({ ...scope, cache: "no-store" }), resolveGitPlanPollCadence(undefined))
       : read(scope),
   ).catch((failure: unknown) => {
-    throwIfReadRetired({ signal, ...options });
+    throwIfReadRetired({ signal: undefined, ...options });
     throw clientRejectionOnDeadline(responseStatus, failure) ?? failure;
   });
-  throwIfReadRetired({ signal, ...options });
+  throwIfReadRetired({ signal: undefined, ...options });
   const app = body.app;
   if (
     !isRecord(app) ||

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { setImmediate as realSetImmediate } from "node:timers";
 import { appUninstallRecoveryConnections, appUninstallRecoveryMode, readUninstallPreflight } from "../../../../../dashboard/src/lib/capsule-uninstall.ts";
-import { ControlApiError, createCapsuleDestroyRecoveryPlan, extractRunId, getCapsuleAppWithSignal, getCapsuleProviderBindingSet, isRevisionAlreadyCurrent, listProviderConnectionsWithSignal, resetAppOwnershipCache } from "../../../../../dashboard/src/lib/control-api.ts";
+import { ControlApiError, createCapsuleDestroyRecoveryPlan, extractRunId, getCapsuleApp, getCapsuleProviderBindingSet, isRevisionAlreadyCurrent, listProviderConnectionsWithSignal, resetAppOwnershipCache } from "../../../../../dashboard/src/lib/control-api.ts";
 import { trackSubmittedUninstallReview } from "../../../../../dashboard/src/lib/uninstall-review-hold.ts";
 
 const source = readFileSync(new URL("../../../../../dashboard/src/views/app/AppManagePage.tsx", import.meta.url), "utf8");
@@ -109,7 +109,7 @@ function controller(uninstallMode: "scheduled" | "none" = "scheduled") {
     () => state.capsuleId, () => ({ sourceId: "source" }), state, () => Boolean(state.starting), () => state.owner ? "owner" : undefined, () => state.owner,
     () => state.starting, (value: unknown) => { state.starting = value; }, (value: unknown) => { if (value) state.errors.push(value); }, () => {},
     (value: { planRunId: string }) => { state.review = value; }, () => {}, () => undefined, isRevisionAlreadyCurrent, () => ({ message: "fixture error" }), (key: string) => key, () => {}, ControlApiError,
-    async (options?: { signal?: AbortSignal; isCurrent?: () => boolean }) => { state.reads++; return await getCapsuleAppWithSignal(state.capsuleId, options?.signal, options); },
+    async (options?: { signal?: AbortSignal; isCurrent?: () => boolean }) => { state.reads++; return await getCapsuleApp(state.capsuleId, options); },
     () => ({
       capsuleId: state.capsuleId, workspaceId: state.workspaceId, progress: {},
       uninstall: { mode: uninstallMode, scheduled: { blocked: true } },

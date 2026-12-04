@@ -36,7 +36,7 @@ import {
 import { locale, t, type MessageKey } from "../../i18n/index.ts";
 import { appPageHref } from "../../lib/app-links.ts";
 import { appStateSentence } from "../../lib/app-page.ts";
-import { getCapsuleAppWithSignal, getRun, testConnection } from "../../lib/control-api.ts";
+import { getCapsuleApp, getRun, testConnection } from "../../lib/control-api.ts";
 import { friendlyError } from "../../lib/error-copy.ts";
 import { isImeComposing } from "../../lib/ime.ts";
 import { interfaceLabel } from "../../lib/interface-labels.ts";
@@ -333,7 +333,7 @@ function PlanReview(props: {
       const epoch = ++readEpoch;
       const current = () => !disposed && epoch === readEpoch &&
         props.action.capsuleId === capsuleId && props.action.planRunId === planRunId;
-      const app = await getCapsuleAppWithSignal(capsuleId, undefined, { isCurrent: current });
+      const app = await getCapsuleApp(capsuleId, { isCurrent: current });
       if (!current()) throw new Error(t("installStore.recoveryUnverified"));
       if (app.applied || app.status === "destroyed") {
         const existing = app.applied && app.state === "installed" ? "complete" : "manage";

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { setImmediate as realSetImmediate } from "node:timers";
 import {
   ControlApiError,
-  getCapsuleAppWithSignal,
+  getCapsuleApp,
   getCapsuleConfigurationContext,
   getCurrentResourceInventory,
   getRun,
@@ -300,7 +300,7 @@ const appView = {
 };
 
 test.each([
-  ["app view", `${appPath}/app`, (signal?: AbortSignal) => getCapsuleAppWithSignal(appId, signal)],
+  ["app view", `${appPath}/app`, (signal?: AbortSignal) => getCapsuleApp(appId, { signal })],
   ["settings context", appPath, (signal?: AbortSignal) => getCapsuleConfigurationContext(appId, { signal })],
 ] as const)("%s exposes a retryable error when its GET stalls", async (_name, path, read) => {
   const held = deferred<Response>();
@@ -342,14 +342,14 @@ test("app view body waits are bounded and a later read can open the same app", a
     headers: new Headers({ "content-type": "application/json" }),
     json: () => heldBody.promise,
   } as Response)) as typeof fetch;
-  const outcome = observe(getCapsuleAppWithSignal(appId));
+  const outcome = observe(getCapsuleApp(appId));
   await flushContinuations();
   jest.advanceTimersByTime(30_000);
   await flushContinuations();
   expect(outcome()).toMatchObject({ error: { status: 0, code: "request_timeout" } });
 
   globalThis.fetch = (async () => Response.json({ app: appView })) as typeof fetch;
-  await expect(getCapsuleAppWithSignal(appId)).resolves.toEqual(appView);
+  await expect(getCapsuleApp(appId)).resolves.toEqual(appView);
   heldBody.resolve({ app: { ...appView, state: "uninstalled" } });
   await flushContinuations();
   expect(outcome()).toMatchObject({ error: { status: 0, code: "request_timeout" } });
@@ -361,12 +361,12 @@ test("retiring an app read settles immediately even if fetch ignores abort", asy
   const fetchApp = jest.fn(() => held.promise);
   globalThis.fetch = fetchApp as unknown as typeof fetch;
   const caller = new AbortController();
-  const outcome = observe(getCapsuleAppWithSignal(appId, caller.signal));
+  const outcome = observe(getCapsuleApp(appId, { signal: caller.signal }));
   caller.abort();
   await flushContinuations();
   expect(outcome()).toMatchObject({ error: { name: "AbortError" } });
   expect(jest.getTimerCount()).toBe(0);
-  await expect(getCapsuleAppWithSignal(appId, caller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  await expect(getCapsuleApp(appId, { signal: caller.signal })).rejects.toMatchObject({ name: "AbortError" });
   expect(fetchApp).toHaveBeenCalledTimes(1);
   held.reject(new Error("late fetch rejection"));
   await flushContinuations();
@@ -377,7 +377,7 @@ test("recovering an app read stops at a refusal after a transient gateway failur
     .mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ error: "forbidden" }, { status: 403 }));
   globalThis.fetch = fetchApp as unknown as typeof fetch;
-  const outcome = observe(getCapsuleAppWithSignal(appId, undefined, { retryTransient: true }));
+  const outcome = observe(getCapsuleApp(appId, { retryTransient: true }));
   await flushContinuations();
   expect(fetchApp).toHaveBeenCalledTimes(1);
 
@@ -396,7 +396,7 @@ test("an app recovery read does not dispatch again when its owner leaves during 
   const fetchApp = jest.fn(async () => Response.json({ error: "unavailable" }, { status: 503 }));
   globalThis.fetch = fetchApp as unknown as typeof fetch;
   let current = true;
-  const outcome = observe(getCapsuleAppWithSignal(appId, undefined, { isCurrent: () => current, retryTransient: true }));
+  const outcome = observe(getCapsuleApp(appId, { isCurrent: () => current, retryTransient: true }));
   await flushContinuations();
   expect(fetchApp).toHaveBeenCalledTimes(1);
 
