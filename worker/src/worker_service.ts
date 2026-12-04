@@ -1,4 +1,4 @@
-import { registerRunOwnerApplyReceiptReader } from "./committed_apply_recovery.ts";
+import { bindRunOwnerDispatch, type RunOwnerDispatch } from "./committed_apply_recovery.ts";
 import {
   type CreateTakosumiServiceOptions,
   type CreatedTakosumiService,
@@ -115,50 +115,68 @@ export interface WorkerPrivateRunFilesComposition {
   readonly maxBytes: number;
 }
 
+interface WorkerServiceOptions {
+  readonly identityReconciliationAuthority?: CreateTakosumiServiceOptions["identityReconciliationAuthority"];
+  readonly runnerProfiles?: readonly RunnerProfile[];
+  readonly defaultRunnerProfileId?: string;
+  readonly runnerExecutors?: OpenTofuRunnerExecutorRegistry;
+  /** Host-pinned immutable identities for terminal mutation evidence. */
+  readonly executionEvidenceAuthority?: RunnerHostComposition["executionEvidenceAuthority"];
+  readonly releaseActivator?: ReleaseActivator;
+  readonly enqueueRun?: EnqueueRun;
+  readonly enqueueSourceSync?: EnqueueSourceSync;
+  /** Complete host-installed recipe catalog; defaults at this composition root. */
+  readonly credentialRecipes?: CreateTakosumiServiceOptions["credentialRecipes"];
+  /** Complete host-installed app config set; an empty array disables references. */
+  readonly operatorInstallConfigs?: CreateTakosumiServiceOptions["operatorInstallConfigs"];
+  /** Complete host-installed recipe driver registry. */
+  readonly credentialRecipeDrivers?: CreateTakosumiServiceOptions["credentialRecipeDrivers"];
+  /** Host-declared fixed-id operator Provider Connections. */
+  readonly operatorProviderConnections?: CreateTakosumiServiceOptions["operatorProviderConnections"];
+  /** Complete host-installed Source credential driver registry. */
+  readonly sourceCredentialDrivers?: CreateTakosumiServiceOptions["sourceCredentialDrivers"];
+  /** Host-installed guided connection setup dispatcher. */
+  readonly buildConnectionSetupRequest?: CreateTakosumiServiceOptions["buildConnectionSetupRequest"];
+  /** Complete host-installed OAuth helper registry. */
+  readonly connectionOAuthHelpers?: CreateTakosumiServiceOptions["connectionOAuthHelpers"];
+  /** Local/private control-plane ingress. */
+  readonly mountInternalLedgerRoutes?: boolean;
+  /** Additional host proof for custom/external Interface OAuth resources. */
+  readonly interfaceOAuth2ResourceAuthorizer?: CreateTakosumiServiceOptions["interfaceOAuth2ResourceAuthorizer"];
+  /**
+   * Host authority for the origin a Capsule's Worker is published under.
+   *
+   * Only a binding-delivered `identity.oidc` grant needs it, and only the
+   * host that publishes the Worker knows it: such a grant carries no
+   * repository-declared endpoint, because the origin is assigned after the
+   * upload. Without it those Capsules fail closed at plan rather than
+   * registering a redirect URI for an origin nobody serves.
+   */
+  readonly capsulePublicOrigin?: RuntimeInputCapsulePublicOrigin;
+  /** Explicit host opt-in; absent keeps Cloud private-file routes/grants unmounted. */
+  readonly privateRunFiles?: WorkerPrivateRunFilesComposition;
+}
+
+export interface WorkerRunOwnerService extends CreatedTakosumiService {
+  readonly dispatchOwnedRun: RunOwnerDispatch;
+}
+
+export function createWorkerServiceApp(
+  env: CloudflareWorkerEnv,
+  role: "takosumi-api",
+  options: WorkerServiceOptions,
+  mode: "run-owner",
+): Promise<WorkerRunOwnerService>;
+export function createWorkerServiceApp(
+  env: CloudflareWorkerEnv,
+  role: "takosumi-api",
+  options?: WorkerServiceOptions,
+): Promise<CreatedTakosumiService>;
 export async function createWorkerServiceApp(
   env: CloudflareWorkerEnv,
   role: "takosumi-api",
-  options: {
-    readonly identityReconciliationAuthority?: CreateTakosumiServiceOptions["identityReconciliationAuthority"];
-    readonly runnerProfiles?: readonly RunnerProfile[];
-    readonly defaultRunnerProfileId?: string;
-    readonly runnerExecutors?: OpenTofuRunnerExecutorRegistry;
-    /** Host-pinned immutable identities for terminal mutation evidence. */
-    readonly executionEvidenceAuthority?: RunnerHostComposition["executionEvidenceAuthority"];
-    readonly releaseActivator?: ReleaseActivator;
-    readonly enqueueRun?: EnqueueRun;
-    readonly enqueueSourceSync?: EnqueueSourceSync;
-    /** Complete host-installed recipe catalog; defaults at this composition root. */
-    readonly credentialRecipes?: CreateTakosumiServiceOptions["credentialRecipes"];
-    /** Complete host-installed app config set; an empty array disables references. */
-    readonly operatorInstallConfigs?: CreateTakosumiServiceOptions["operatorInstallConfigs"];
-    /** Complete host-installed recipe driver registry. */
-    readonly credentialRecipeDrivers?: CreateTakosumiServiceOptions["credentialRecipeDrivers"];
-    /** Host-declared fixed-id operator Provider Connections. */
-    readonly operatorProviderConnections?: CreateTakosumiServiceOptions["operatorProviderConnections"];
-    /** Complete host-installed Source credential driver registry. */
-    readonly sourceCredentialDrivers?: CreateTakosumiServiceOptions["sourceCredentialDrivers"];
-    /** Host-installed guided connection setup dispatcher. */
-    readonly buildConnectionSetupRequest?: CreateTakosumiServiceOptions["buildConnectionSetupRequest"];
-    /** Complete host-installed OAuth helper registry. */
-    readonly connectionOAuthHelpers?: CreateTakosumiServiceOptions["connectionOAuthHelpers"];
-    /** Local/private control-plane ingress. */
-    readonly mountInternalLedgerRoutes?: boolean;
-    /** Additional host proof for custom/external Interface OAuth resources. */
-    readonly interfaceOAuth2ResourceAuthorizer?: CreateTakosumiServiceOptions["interfaceOAuth2ResourceAuthorizer"];
-    /**
-     * Host authority for the origin a Capsule's Worker is published under.
-     *
-     * Only a binding-delivered `identity.oidc` grant needs it, and only the
-     * host that publishes the Worker knows it: such a grant carries no
-     * repository-declared endpoint, because the origin is assigned after the
-     * upload. Without it those Capsules fail closed at plan rather than
-     * registering a redirect URI for an origin nobody serves.
-     */
-    readonly capsulePublicOrigin?: RuntimeInputCapsulePublicOrigin;
-    /** Explicit host opt-in; absent keeps Cloud private-file routes/grants unmounted. */
-    readonly privateRunFiles?: WorkerPrivateRunFilesComposition;
-  } = {},
+  options: WorkerServiceOptions = {},
+  mode?: "run-owner",
 ): Promise<CreatedTakosumiService> {
   const billingComposition = workerBillingComposition(env);
   const runtimeEnv = cloudflareRuntimeEnv(env, role);
@@ -499,8 +517,12 @@ export async function createWorkerServiceApp(
     ...(backupArtifactStore ? { serviceDataBackupRunner: opentofuRunner } : {}),
     ...(releaseActivator ? { releaseActivator } : {}),
   });
-  registerRunOwnerApplyReceiptReader(service.operations, opentofuRunner);
   ownNotificationOperations = service.operations;
+  if (mode === "run-owner") {
+    return Object.assign(service, {
+      dispatchOwnedRun: bindRunOwnerDispatch(service, opentofuRunner),
+    });
+  }
   return service;
 }
 

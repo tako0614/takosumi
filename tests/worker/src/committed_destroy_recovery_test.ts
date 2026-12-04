@@ -27,10 +27,7 @@ import {
 } from "../../../core/domains/deploy-control/store.ts";
 import { REFERENCE_CREDENTIAL_RECIPE_COMPOSITION } from "../../../providers/registry.ts";
 import type { CloudflareWorkerEnv } from "../../../worker/src/bindings.ts";
-import {
-  dispatchRunOwnerWithApplyReceipts,
-  registerRunOwnerApplyReceiptReader,
-} from "../../../worker/src/committed_apply_recovery.ts";
+import { bindRunOwnerDispatch } from "../../../worker/src/committed_apply_recovery.ts";
 import { CloudflareContainerOpenTofuRunner } from "../../../worker/src/container_runner.ts";
 import {
   FIXTURE_CLOUDFLARE_MIRROR_EVIDENCE,
@@ -295,9 +292,9 @@ async function fixture(options: {
     executionEvidenceCommit: { destroyed: true, stateVersionId },
   };
   const operations = { dispatchQueuedRun: controller.dispatchQueuedRun.bind(controller) };
-  registerRunOwnerApplyReceiptReader(operations, runner);
-  const dispatch = () => dispatchRunOwnerWithApplyReceipts(
-    operations, { action: "apply", runId: run.id, workspaceId: run.workspaceId }, { deadlineAt: Date.now() + 5_000 },
+  const dispatchOwnedRun = bindRunOwnerDispatch({ operations }, runner);
+  const dispatch = () => dispatchOwnedRun(
+    { action: "apply", runId: run.id, workspaceId: run.workspaceId }, { deadlineAt: Date.now() + 5_000 },
   );
   providerFetch.mockClear();
   const makeReceiptAvailable = () => {
