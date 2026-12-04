@@ -15,7 +15,16 @@ import type {
   IdentityMergeSessionRequirement,
 } from "./identity-state.ts";
 import { identityRecordsEqual } from "./hosted-identity-records.ts";
-import { sha256Text } from "./encoding.ts";
+import {
+  identityMergeAddressDigest,
+  identityMergeBrowserBindingHash,
+  mergeBrowserCookie,
+  readMergeBrowserCookie,
+} from "./identity-merge-binding.ts";
+export {
+  identityMergeAddressDigest,
+  readIdentityMergeBrowserBindingHash,
+} from "./identity-merge-binding.ts";
 import {
   IdentityMergeConflict,
   consumedProofReceipts,
@@ -34,7 +43,6 @@ import {
 
 const basePath = "/api/v1/account/identity-merges";
 const unlinkPath = "/api/v1/account/identity-credentials/unlink";
-const mergeBrowserCookie = "__Host-takosumi-merge-browser";
 const policyVersion = "takosumi.hosted-identity-merge@v1";
 
 /** Private constructor evidence. Never accepted from an HTTP request or stored
@@ -637,7 +645,7 @@ export async function handleIdentityMergeRequest(input: {
   let browserBindingHash =
     input.browserBindingHash ||
     (browserCookie
-      ? await sha256Text(`merge-browser:${browserCookie}`)
+      ? await identityMergeBrowserBindingHash(browserCookie)
       : undefined);
   let cookieHeader: string | undefined;
   if (
@@ -648,7 +656,7 @@ export async function handleIdentityMergeRequest(input: {
     const value = [...crypto.getRandomValues(new Uint8Array(32))]
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("");
-    browserBindingHash = await sha256Text(`merge-browser:${value}`);
+    browserBindingHash = await identityMergeBrowserBindingHash(value);
     cookieHeader = `${mergeBrowserCookie}=${value}; Path=/; Max-Age=300; Secure; HttpOnly; SameSite=Lax`;
   }
   try {
@@ -845,9 +853,6 @@ function freshSession(
     authTime: time,
   };
 }
-export function identityMergeAddressDigest(address: string): Promise<string> {
-  return sha256Text(`identity-merge-address:${address}`);
-}
 function completeAcknowledgements(
   operation: IdentityMergeOperation,
   ack: IdentityMergeAcknowledgements | undefined,
@@ -892,23 +897,6 @@ function publicOperation(operation: IdentityMergeOperation): unknown {
     consented: !!operation.consentAt,
     expiresAt: operation.expiresAt,
   };
-}
-
-function readMergeBrowserCookie(request: Request): string | undefined {
-  const values = (request.headers.get("cookie") ?? "")
-    .split(";")
-    .map((v) => v.trim())
-    .filter((v) => v.startsWith(`${mergeBrowserCookie}=`));
-  if (values.length !== 1) return undefined;
-  const value = values[0]!.slice(mergeBrowserCookie.length + 1);
-  return /^[a-f0-9]{64}$/.test(value) ? value : undefined;
-}
-
-export async function readIdentityMergeBrowserBindingHash(
-  request: Request,
-): Promise<string | undefined> {
-  const value = readMergeBrowserCookie(request);
-  return value ? await sha256Text(`merge-browser:${value}`) : undefined;
 }
 
 function readHostedOwnershipCookie(request: Request): string | undefined {

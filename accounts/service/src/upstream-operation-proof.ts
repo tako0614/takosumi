@@ -6,7 +6,7 @@ import { buildUpstreamAuthorizationUrl } from "./upstream.ts";
 import { assertSocialLoginScopes, assertVerifiedSocialProvider } from "./upstream-verification.ts";
 import { base64UrlEncodeBytes, sha256Text } from "./encoding.ts";
 import { hostedIssuerSessionId } from "./hosted-oidc-profile.ts";
-import { identityMergeAddressDigest, readIdentityMergeBrowserBindingHash } from "./identity-merge.ts";
+import { identityMergeAddressDigest, readIdentityMergeBrowserBindingHash } from "./identity-merge-binding.ts";
 import { normalizeMergeEmail } from "./identity-state.ts";
 import { json, readJsonObject, withOAuthNoStoreHeaders } from "./http-helpers.ts";
 
