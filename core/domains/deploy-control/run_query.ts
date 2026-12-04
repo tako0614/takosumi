@@ -33,11 +33,14 @@ import type {
 import {
   type OpenTofuControlStore,
   type RecoverableOpenTofuRunListOptions,
-  type RunListPosition,
   type StoredRunRecord,
 } from "./store.ts";
 import { applyRunRunnerUsagePending } from "./run_finalization.ts";
-import { storedRunRecordTimestamp } from "./run_timestamp.ts";
+import {
+  projectRunListPage,
+  readRunListCursor,
+  type RunListPage,
+} from "./run_list_page.ts";
 import { OpenTofuControllerError, requireNonEmptyString } from "./errors.ts";
 import {
   planRunAwaitsApproval,
@@ -150,26 +153,15 @@ export class RunQueryService {
     workspaceId: string,
     options: { readonly limit?: number; readonly cursor?: string } = {},
     viewer?: AppListViewer,
-  ): Promise<{ readonly runs: readonly Run[]; readonly nextCursor?: string }> {
+  ): Promise<RunListPage> {
     requireNonEmptyString(workspaceId, "workspaceId");
-    const after = options.cursor === undefined
-      ? undefined
-      : decodeRunListCursor(options.cursor);
+    const after = readRunListCursor(options);
     const page = await this.#store.listRunsByWorkspacePage(workspaceId, {
       ...(options.limit !== undefined ? { limit: options.limit } : {}),
       ...(after ? { after } : {}),
     }, viewer);
     const runs = await this.#projectStoredRuns(page.rows);
-    const last = page.rows.at(-1);
-    return {
-      runs,
-      ...(page.hasMore && last
-        ? { nextCursor: encodeRunListCursor({
-            createdAtMillis: storedRunRecordTimestamp(last),
-            id: last.id,
-          }) }
-        : {}),
-    };
+    return projectRunListPage(page, runs);
   }
 
   /**
@@ -186,12 +178,10 @@ export class RunQueryService {
       readonly types?: readonly RunType[];
       readonly planRunId?: string;
     },
-  ): Promise<{ readonly runs: readonly Run[]; readonly nextCursor?: string }> {
+  ): Promise<RunListPage> {
     requireNonEmptyString(capsuleId, "capsuleId");
     requireNonEmptyString(options.workspaceId, "workspaceId");
-    const after = options.cursor === undefined
-      ? undefined
-      : decodeRunListCursor(options.cursor);
+    const after = readRunListCursor(options);
     const page = await this.#store.listRunsByCapsulePage(capsuleId, {
       workspaceId: options.workspaceId,
       ...(options.limit !== undefined ? { limit: options.limit } : {}),
@@ -200,16 +190,7 @@ export class RunQueryService {
       ...(options.planRunId !== undefined ? { planRunId: options.planRunId } : {}),
     });
     const runs = await this.#projectStoredRuns(page.rows);
-    const last = page.rows.at(-1);
-    return {
-      runs,
-      ...(page.hasMore && last
-        ? { nextCursor: encodeRunListCursor({
-            createdAtMillis: storedRunRecordTimestamp(last),
-            id: last.id,
-          }) }
-        : {}),
-    };
+    return projectRunListPage(page, runs);
   }
 
   async listRecoverableOpenTofuRuns(
@@ -433,46 +414,6 @@ export class RunQueryService {
    */
   planAwaitsApproval(planRun: PlanRun): Promise<boolean> {
     return Promise.resolve(planRunAwaitsApproval(planRun));
-  }
-}
-
-function encodeRunListCursor(position: RunListPosition): string {
-  const bytes = new TextEncoder().encode(JSON.stringify({
-    v: 1,
-    createdAtMillis: position.createdAtMillis,
-    id: position.id,
-  }));
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
-}
-
-function decodeRunListCursor(cursor: string): RunListPosition {
-  const invalid = (): never => {
-    throw new OpenTofuControllerError(
-      "invalid_argument",
-      "run list cursor is invalid",
-    );
-  };
-  if (cursor.length > 2048 || !/^[A-Za-z0-9_-]+$/u.test(cursor)) return invalid();
-  try {
-    const base64 = cursor.replaceAll("-", "+").replaceAll("_", "/");
-    const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
-    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-    const value = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
-    if (!value || typeof value !== "object") return invalid();
-    const record = value as Record<string, unknown>;
-    if (
-      record.v !== 1 ||
-      typeof record.createdAtMillis !== "number" ||
-      !Number.isSafeInteger(record.createdAtMillis) ||
-      typeof record.id !== "string" ||
-      record.id.length === 0 ||
-      record.id.length > 256
-    ) return invalid();
-    return { createdAtMillis: record.createdAtMillis, id: record.id };
-  } catch {
-    return invalid();
   }
 }
 
