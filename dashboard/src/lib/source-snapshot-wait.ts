@@ -1,5 +1,5 @@
 import { ControlApiError } from "./control-api-error.ts";
-import type { Run, RunLogs, SourceSnapshot } from "./control-api.ts";
+import type { Run, RunLogs, SourceSnapshot } from "./run-source-read-models.ts";
 
 export interface SourceSnapshotWaitProgress {
   readonly elapsedMs: number;
