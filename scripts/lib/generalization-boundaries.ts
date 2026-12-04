@@ -471,6 +471,7 @@ const RULES: readonly BoundaryRule[] = [
       path === "core/domains/backups/mod.ts" ||
       path === "core/domains/deploy-control/store.ts" ||
       path === "core/domains/deploy-control/store_sql.ts" ||
+      path === "core/domains/deploy-control/interface-materialization-postgres-reads.ts" ||
       path === CONTROL_D1_STORE_PATH,
     patterns: [
       /\b(?:installationDependencies|providerEnvBindingSets|runsInputs|producerInstallationId|consumerInstallationId|fromSpaceId|toSpaceId|installationJson|installationName)\b/,

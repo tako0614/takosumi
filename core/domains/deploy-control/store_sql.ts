@@ -441,6 +441,11 @@ import {
   validateIdentityCommit,
 } from "../identity-reconciliation/store.ts";
 import { registerIdentityControlStorage } from "../identity-reconciliation/storage-identity.ts";
+import {
+  decodePostgresInterfaceMaterializationIntent,
+  selectPostgresDeadLetteredInterfaceMaterializationIntents,
+  selectPostgresInterfaceMaterializationIntent,
+} from "./interface-materialization-postgres-reads.ts";
 
 /** Discriminator stored in the single `runs` table (§27). */
 // §27 runs.type values. Destroy runs persist their own discriminator
@@ -11106,11 +11111,7 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
   async getCapsuleInterfaceMaterializationIntent(
     id: string,
   ): Promise<CapsuleInterfaceMaterializationIntent | undefined> {
-    const rows = await this.#db
-      .select()
-      .from(pgSchema.capsuleInterfaceMaterializationIntents)
-      .where(eq(pgSchema.capsuleInterfaceMaterializationIntents.id, id))
-      .limit(1);
+    const rows = await selectPostgresInterfaceMaterializationIntent(this.#db, id);
     if (!rows[0]) return undefined;
     const intent = capsuleInterfaceMaterializationIntentFromPgRow(rows[0]);
     await validateCapsuleInterfaceMaterializationIntent(intent);
@@ -11124,26 +11125,13 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
     if (typeof workspaceId !== "string" || workspaceId.trim() === "") {
       throw new TypeError("workspaceId is required");
     }
-    const rows = await this.#db
-      .select()
-      .from(pgSchema.capsuleInterfaceMaterializationIntents)
-      .where(
-        and(
-          eq(
-            pgSchema.capsuleInterfaceMaterializationIntents.workspaceId,
-            workspaceId,
-          ),
-          eq(
-            pgSchema.capsuleInterfaceMaterializationIntents.status,
-            "dead_letter",
-          ),
-        ),
-      )
-      .orderBy(
-        desc(pgSchema.capsuleInterfaceMaterializationIntents.deadLetteredAt),
-        desc(pgSchema.capsuleInterfaceMaterializationIntents.id),
-      )
-      .limit(capsuleInterfaceMaterializationFailureListLimit(limit));
+    const rows = await selectPostgresDeadLetteredInterfaceMaterializationIntents(
+      this.#db,
+      "workspaceId",
+      workspaceId,
+      limit,
+      capsuleInterfaceMaterializationFailureListLimit,
+    );
     const intents = rows.map(capsuleInterfaceMaterializationIntentFromPgRow);
     await Promise.all(intents.map(validateCapsuleInterfaceMaterializationIntent));
     return intents;
@@ -11156,26 +11144,13 @@ export class SqlOpenTofuControlStore implements OpenTofuControlStore, SourceOwne
     if (typeof capsuleId !== "string" || capsuleId.trim() === "") {
       throw new TypeError("capsuleId is required");
     }
-    const rows = await this.#db
-      .select()
-      .from(pgSchema.capsuleInterfaceMaterializationIntents)
-      .where(
-        and(
-          eq(
-            pgSchema.capsuleInterfaceMaterializationIntents.capsuleId,
-            capsuleId,
-          ),
-          eq(
-            pgSchema.capsuleInterfaceMaterializationIntents.status,
-            "dead_letter",
-          ),
-        ),
-      )
-      .orderBy(
-        desc(pgSchema.capsuleInterfaceMaterializationIntents.deadLetteredAt),
-        desc(pgSchema.capsuleInterfaceMaterializationIntents.id),
-      )
-      .limit(capsuleInterfaceMaterializationFailureListLimit(limit));
+    const rows = await selectPostgresDeadLetteredInterfaceMaterializationIntents(
+      this.#db,
+      "capsuleId",
+      capsuleId,
+      limit,
+      capsuleInterfaceMaterializationFailureListLimit,
+    );
     const intents = rows.map(capsuleInterfaceMaterializationIntentFromPgRow);
     await Promise.all(intents.map(validateCapsuleInterfaceMaterializationIntent));
     return intents;
@@ -14095,45 +14070,7 @@ async function pgInsertOrAdoptCapsuleInterfaceMaterializationIntent(
 function capsuleInterfaceMaterializationIntentFromPgRow(
   row: typeof pgSchema.capsuleInterfaceMaterializationIntents.$inferSelect,
 ): CapsuleInterfaceMaterializationIntent {
-  return {
-    id: row.id,
-    ...(row.applyRunId ? { applyRunId: row.applyRunId } : {}),
-    ...(row.restoreRunId ? { restoreRunId: row.restoreRunId } : {}),
-    ...(row.sourceIntentId ? { sourceIntentId: row.sourceIntentId } : {}),
-    workspaceId: row.workspaceId,
-    capsuleId: row.capsuleId,
-    installConfigId: row.installConfigId,
-    stateVersionId: row.stateVersionId,
-    outputId: row.outputId,
-    stateGeneration: row.stateGeneration,
-    blueprintsDigest: row.blueprintsDigest,
-    blueprints: parseJson(row.blueprintsJson) as CapsuleInterfaceMaterializationIntent["blueprints"],
-    totalItems: row.totalItems,
-    nextItemIndex: row.nextItemIndex,
-    status: row.status as CapsuleInterfaceMaterializationIntent["status"],
-    attempts: row.attempts,
-    nextRetryAt: row.nextRetryAt,
-    ...(row.leaseToken ? { leaseToken: row.leaseToken } : {}),
-    ...(row.leaseExpiresAt ? { leaseExpiresAt: row.leaseExpiresAt } : {}),
-    ...(row.errorJson
-      ? {
-          error: row.errorJson as NonNullable<
-            CapsuleInterfaceMaterializationIntent["error"]
-          >,
-        }
-      : {}),
-    ...(row.receiptJson
-      ? {
-          receipt: row.receiptJson as NonNullable<
-            CapsuleInterfaceMaterializationIntent["receipt"]
-          >,
-        }
-      : {}),
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-    ...(row.completedAt ? { completedAt: row.completedAt } : {}),
-    ...(row.deadLetteredAt ? { deadLetteredAt: row.deadLetteredAt } : {}),
-  };
+  return decodePostgresInterfaceMaterializationIntent(row, parseJson);
 }
 
 function selectedDriverColumns(query: string): readonly string[] {
