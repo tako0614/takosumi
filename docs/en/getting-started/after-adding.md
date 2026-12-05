@@ -79,16 +79,17 @@ The owner can remove the app under **Uninstall**. If other apps use it, the affe
 are shown. Uninstall removes the resources this app created in the cloud and can lose the
 data inside them.
 
-- **With a grace period:** press **Uninstall** and confirm the dialog to schedule it. The OSS
+- Select **Review removal** to see which resources will be removed. This flow does not export data,
+  so save any data you need first.
+  Complete the required approval and confirmation, then select **Allow and uninstall** to start
+  the removal without a grace period.
+- If **Schedule removal** is available, you can confirm a later removal instead. The OSS
   default is 7 days; the people who run Takosumi can change it. The app and data stay and billing
   continues during that period. **Cancel uninstall** cancels it. At the deadline, Takosumi tries
   to export the data before deleting. An export failure alone does not stop deletion, but it
   stops if the scheduler's authority, an unknown export result, or the deletion plan or apply
   cannot be confirmed safe ([Scheduled deletion](../concepts/scheduled-uninstall.md)).
-- **To remove it immediately:** **Uninstall now** opens a deletion plan. No data is exported.
-  Complete any required approval and confirmation checkbox, then press **Allow and uninstall**
-  to begin deletion. This action appears when there is no grace period or the app is already
-  scheduled for uninstall. It cannot be undone.
+  If the operator sets a zero-day grace period, the option is labeled **Queue automatic removal**.
 
 For an app that has never been applied, confirming **Uninstall** removes it right away.
 If you do not know whether it created cloud resources, check the Run result and current state first.

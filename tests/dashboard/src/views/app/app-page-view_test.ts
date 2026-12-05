@@ -241,15 +241,14 @@ describe("installed app page", () => {
     expect(attention).toContain("appUninstallBanner(app(), props.displayName)");
   });
 
-  test("uninstall is one implementation: grace period stated first and cancellable", () => {
+  test("uninstall offers a reviewed removal and an explicit cancellable reservation", () => {
     expect(page).toContain("await deleteCapsule(inst.id, { isCurrent: () => ownsUninstall(operation) });");
     expect(page).toContain("await cancelCapsuleUninstall(inst.id, uninstallId, scope);");
     expect(page).not.toContain("dependencyWarning");
     expect(page).not.toContain("dependencyCheck");
     expect(page).not.toContain("usedByApps");
-    // The grace days the server reports are shown before anything is scheduled.
-    expect(page).toContain('t("app.uninstall.bodyGrace", { name: displayName(), days: graceDays()! })');
-    expect(page).toContain('t("app.uninstall.confirmGrace", { name: displayName(), days })');
+    expect(page).toContain('t("app.uninstall.scheduleAfter", { days })');
+    expect(page).toContain('"app.uninstall.confirmWithoutGrace" : "app.uninstall.confirmGrace"');
     // Scheduling is confirmed once as a dangerous action; an immediate
     // teardown is a reviewed removal plan, never one click.
     expect(page.match(/await confirm\(/gu)).toHaveLength(1);

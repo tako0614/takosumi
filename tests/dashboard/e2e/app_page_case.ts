@@ -677,7 +677,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       const loadFailed = page.getByRole("heading", { name: "Couldn't load this app", exact: true });
       const retry = page.getByRole("button", { name: "Retry", exact: true });
       await expect(appPage).toHaveAttribute("data-app-section", "danger");
-      await page.getByTestId("app-uninstall").getByRole("button", { name: "Uninstall", exact: true }).click();
+      await page.getByTestId("app-uninstall").getByRole("button", { name: "Schedule removal in 7 days", exact: true }).click();
       await expect(dialog).toBeVisible();
 
       phase = "transient";
@@ -915,7 +915,9 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
             const pending = stored && !reviewReady;
             const latestRun = pending ? pendingPlan : plan;
             return route.fulfill({ json: { app: appView(CAPSULE_ID, "Repository Office", {
-              uninstall: { mode: "none", impact: { usedBy: [] } },
+              uninstall: response === "stalled readback"
+                ? { mode: "none", impact: { usedBy: [] } }
+                : { mode: "scheduled", graceDays: response === "save timeout" ? 0 : 7, impact: { usedBy: [] } },
               ...(stored ? {
                 latestRun,
                 state: pending ? "uninstalling" : "installed",
@@ -940,12 +942,33 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
 
         await page.goto(`/apps/${CAPSULE_ID}`, { waitUntil: "domcontentloaded" });
         await openAppPane(page, "danger");
-        await page.getByTestId("app-uninstall").getByRole("button", { name: "Uninstall now", exact: true }).click();
+        const removal = page.getByTestId("app-uninstall");
+        await expect(removal.getByRole("button", { name: "Schedule removal in 7 days" }))
+          .toHaveCount(response === "lost response" ? 1 : 0);
+        const automatic = removal.getByRole("button", { name: "Queue automatic removal", exact: true });
+        if (response === "save timeout") {
+          await automatic.click();
+          const dialog = page.getByRole("dialog");
+          await expect(dialog).toContainText("on the next cleanup run");
+          await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+          expect(mutations).toEqual([]);
+        }
+        if (response === "lost response") {
+          const viewport = page.viewportSize()!;
+          for (const width of [320, 375, 414, 768]) {
+            await page.setViewportSize({ width, height: viewport.height });
+            await expectNoHorizontalOverflow(page, `Removal options at ${width}px`);
+          }
+          await page.setViewportSize(viewport);
+          expect(mutations).toEqual([]);
+        }
+        await removal.getByRole("button", { name: "Review removal", exact: true }).click();
         const unconfirmed = page.getByTestId("app-uninstall-plan-unconfirmed");
         if (response !== "lost response") {
           // The timed-out save can land after the browser's first automatic readback.
           await expect.poll(() => uncommittedReads).toBe(1);
           await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-state", "installed");
+          if (response === "save timeout") await expect(automatic).toBeDisabled();
           const refresh = unconfirmed.getByRole("button", { name: "Refresh", exact: true });
           if (response === "stalled readback") {
             await expect(refresh).toBeDisabled();
@@ -1023,7 +1046,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
 
       await page.goto(`/apps/${CAPSULE_ID}`, { waitUntil: "domcontentloaded" });
       await openAppPane(page, "danger");
-      await page.getByTestId("app-uninstall").getByRole("button", { name: "Uninstall now", exact: true }).click();
+      await page.getByTestId("app-uninstall").getByRole("button", { name: "Review removal", exact: true }).click();
       await expect.poll(() => appReads).toBe(3);
       await page.locator('[data-problem="review-waiting"]').getByRole("button", { name: "Review", exact: true }).click();
       await expect(page.getByTestId("app-review").getByRole("heading", { name: "What uninstalling removes" })).toBeVisible();
@@ -1067,7 +1090,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
 
       await page.goto(`/apps/${CAPSULE_ID}`, { waitUntil: "domcontentloaded" });
       await openAppPane(page, "danger");
-      const uninstall = page.getByTestId("app-uninstall").getByRole("button", { name: "Uninstall now", exact: true });
+      const uninstall = page.getByTestId("app-uninstall").getByRole("button", { name: "Review removal", exact: true });
       await uninstall.click();
       const refresh = page.getByTestId("app-uninstall-plan-unconfirmed").getByRole("button", { name: "Refresh", exact: true });
       await refresh.click();
@@ -1844,7 +1867,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       expect(detailReads).toEqual([]);
 
       await openAppPane(page, "danger");
-      await expect(app.getByTestId("app-uninstall")).toContainText("Its data stays for 7 days");
+      await expect(app.getByTestId("app-uninstall").getByRole("button", { name: "Schedule removal in 7 days" })).toBeVisible();
       await expect(app.getByTestId("app-uninstall")).not.toContainText("Team Wiki");
       await showAppOverview(page);
       await expect(appOverviewRow(page, "danger")).toBeFocused();
@@ -2939,7 +2962,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       await expect(version.getByTestId("app-review")).toHaveCount(0);
       await showAppOverview(page);
       await openAppPane(page, "danger");
-      await expect(app.getByTestId("app-uninstall").getByRole("button", { name: "Uninstall", exact: true })).toBeEnabled();
+      await expect(app.getByTestId("app-uninstall").getByRole("button", { name: "Review removal", exact: true })).toBeEnabled();
       expect(seenMutations.filter((entry) => entry.endsWith("/apply"))).toHaveLength(1);
 
       // Settings work for an app without a provider binding set; a reviewed
@@ -4131,7 +4154,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
         await expect(problems.locator('[data-problem="connection_unavailable"]')).toHaveCount(1);
         await expect(problems.locator('[data-problem="connection_unavailable"]')).toContainText("has expired");
         const danger = page.getByTestId("app-uninstall");
-        const uninstall = danger.getByRole("button", { name: "Uninstall now", exact: true });
+        const uninstall = danger.getByRole("button", { name: "Review removal", exact: true });
         await expect(uninstall).toBeEnabled();
         await uninstall.click();
         await expect(page.getByTestId("app-review").getByRole("heading", { name: "What uninstalling removes" })).toBeVisible();
@@ -4148,7 +4171,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
         await expect(problems.locator('[data-problem="connection_unavailable"]')).toHaveCount(2);
         const danger = page.getByTestId("app-uninstall");
         if (canScheduleUninstall) {
-          await expect(danger.getByRole("button", { name: "Uninstall", exact: true })).toBeVisible();
+          await expect(danger.getByRole("button", { name: "Schedule removal in 7 days", exact: true })).toBeVisible();
         }
         await danger.getByRole("button", { name: "Choose connection for uninstall" }).click();
         const choices = danger.getByRole("combobox", { name: "Cloudflare" });
@@ -4184,7 +4207,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
         await page.goto(`/apps/${ID}`, { waitUntil: "domcontentloaded" });
         await openAppPane(page, "danger");
         const danger = page.getByTestId("app-uninstall");
-        const uninstall = danger.getByRole("button", { name: "Uninstall now", exact: true });
+        const uninstall = danger.getByRole("button", { name: "Review removal", exact: true });
         const choose = danger.getByRole("button", { name: "Choose connection for uninstall" });
         await uninstall.click();
         await expect(problems.getByRole("alert")).toContainText("An unrelated conflict.");
@@ -4943,7 +4966,7 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       await openAppPane(page, "danger");
       const immediate = page.getByTestId("app-uninstall");
       await expect(immediate.getByRole("button", { name: "Choose connection for uninstall" })).toBeVisible();
-      await expect(immediate.getByRole("button", { name: "Uninstall now", exact: true })).toBeDisabled();
+      await expect(immediate.getByRole("button", { name: "Review removal", exact: true })).toHaveCount(0);
       const immediateChoices = immediate.getByRole("combobox", { name: "Cloudflare" });
       await immediate.getByRole("button", { name: "Choose connection for uninstall" }).click();
       await immediateChoices.selectOption("conn_saved");
@@ -4990,9 +5013,8 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       await expect(app.getByTestId("app-version")).toContainText("Couldn't read its version");
       await showAppOverview(page);
       await openAppPane(page, "danger");
-      // The grace period shows before anything is scheduled, and in the confirmation.
-      await expect(app.getByTestId("app-uninstall")).toContainText("Its data stays for 7 days");
-      await app.getByTestId("app-uninstall").getByRole("button", { name: "Uninstall", exact: true }).click();
+      // The option shows the grace period and confirms timing before scheduling.
+      await app.getByTestId("app-uninstall").getByRole("button", { name: "Schedule removal in 7 days", exact: true }).click();
       await expect(page.getByRole("dialog")).toContainText("keeps its data for 7 days");
       await expect(page.getByRole("dialog")).toContainText("The cloud connection for this uninstall was removed.");
       await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
@@ -5009,7 +5031,8 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       await capture(page, "app-page-updating");
       // Nothing else changes the app while the server applies a change.
       await openAppPane(page, "danger");
-      await expect(app.getByTestId("app-uninstall").getByRole("button", { name: "Uninstall", exact: true })).toBeDisabled();
+      await expect(app.getByTestId("app-uninstall").getByRole("button", { name: "Review removal", exact: true })).toBeDisabled();
+      await expect(app.getByTestId("app-uninstall").getByRole("button", { name: "Schedule removal in 7 days", exact: true })).toBeDisabled();
       await showAppOverview(page);
       await openAppPane(page, "version");
       await expect(app.getByTestId("app-version").getByRole("button", { name: "Check for updates", exact: true })).toBeDisabled();

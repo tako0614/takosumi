@@ -1487,6 +1487,19 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
     const terms = app()?.uninstall;
     return terms?.mode === "scheduled" ? terms.graceDays : undefined;
   };
+  const uninstallScheduleLabel = () => {
+    const days = graceDays();
+    if (days === 0) return t("app.uninstall.scheduleWithoutGrace");
+    return days === undefined ? t("app.uninstall.schedule") : t("app.uninstall.scheduleAfter", { days });
+  };
+  const uninstallImpact = () => {
+    const usedBy = app()?.uninstall.impact?.usedBy;
+    if (!usedBy?.length) return undefined;
+    return t("app.links.uninstallImpact", {
+      apps: usedBy.map((row) => row.otherApp?.displayName?.[locale()] || row.otherApp?.name || row.consumerCapsuleId).join(locale() === "ja" ? "、" : ", "),
+      name: displayName(),
+    });
+  };
   // A removed app has nothing left to manage here. Drop every cached list
   // that still names it — including the account's app list, which this page's
   // role check had just read and Home lists from — and go Home.
@@ -1585,13 +1598,14 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
   };
   const uninstall = async () => {
     const inst = capsule();
-    if (!inst || !isOwner() || uninstallBusy()) return;
+    if (!inst || !isOwner() || uninstallBusy() || sectionError()?.uninstallPlanUnconfirmed) return;
     const selection = uninstallAttempt("schedule", inst);
     const days = graceDays();
     const connectionNotice = uninstallConnectionNotice();
     uninstallConfirmation?.abort();
     const confirmation = new AbortController();
     uninstallConfirmation = confirmation;
+    const messageKey = days === 0 ? "app.uninstall.confirmWithoutGrace" : "app.uninstall.confirmGrace";
     const ok = await confirm({
       signal: confirmation.signal,
       title: t("app.uninstall.confirmTitle"),
@@ -1599,23 +1613,18 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
         !applied()
           ? t("app.uninstall.confirmUnapplied", { name: displayName() })
           : days !== undefined
-            ? t("app.uninstall.confirmGrace", { name: displayName(), days })
+            ? t(messageKey, { name: displayName(), days })
             : t("app.uninstall.confirmMessage", { name: displayName() }),
         connectionNotice ? t(connectionNotice) : undefined,
-        app()?.uninstall.impact?.usedBy.length
-          ? t("app.links.uninstallImpact", {
-              apps: app()!.uninstall.impact.usedBy.map((row) => row.otherApp?.displayName?.[locale()] || row.otherApp?.name || row.consumerCapsuleId).join(locale() === "ja" ? "、" : ", "),
-              name: displayName(),
-            })
-          : undefined,
+        uninstallImpact(),
         app()?.incomplete?.includes("links") ? t("app.links.unreadable") : undefined,
       ].filter(Boolean).join("\n\n"),
-      confirmText: t("app.uninstall.cta"),
+      confirmText: t(applied() ? "app.uninstall.schedule" : "app.uninstall.cta"),
       cancelText: t("common.cancel"),
       danger: true,
     });
     if (uninstallConfirmation === confirmation) uninstallConfirmation = undefined;
-    if (!ok || !ownsUninstall(selection) || uninstallBusy()) return;
+    if (!ok || !ownsUninstall(selection) || uninstallBusy() || sectionError()?.uninstallPlanUnconfirmed) return;
     const operation = { ...selection, epoch: ++uninstallEpoch };
     setUninstallBusy(true);
     setUninstallError(undefined);
@@ -1710,7 +1719,7 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
   const uninstallNow = () => {
     const inst = capsule();
     const latestRun = app()?.latestRun;
-    if (!inst || !isOwner() || uninstallConnectionNotice() || runMutationOutcomeUnknown(latestRun)) return;
+    if (!inst || !isOwner() || uninstallRecovery() || uninstallConnectionNotice() || runMutationOutcomeUnknown(latestRun)) return;
     const pending = pendingUninstallReview();
     if (pending) {
       openRunReview(pending.runId, pending.runType);
@@ -2422,16 +2431,18 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
                   subtitle={
                     view().uninstall.mode === "discard"
                       ? t("app.uninstall.bodyUnapplied", { name: displayName() })
-                      : view().uninstall.mode === "none"
-                        ? t("app.uninstall.bodyImmediate", { name: displayName() })
-                        : graceDays() !== undefined
-                          ? t("app.uninstall.bodyGrace", { name: displayName(), days: graceDays()! })
-                          : t("app.uninstall.body", { name: displayName() })
+                      : t("app.uninstall.bodyImmediate")
                   }
                   testId="app-uninstall"
                 >
                   <Show when={uninstallConnectionNotice()}>
                     {(notice) => <p role="status">{t(notice())}</p>}
+                  </Show>
+                  <Show when={uninstallImpact()}>
+                    {(impact) => <p class="ap-muted">{impact()}</p>}
+                  </Show>
+                  <Show when={view().incomplete?.includes("links")}>
+                    <p class="ap-muted">{t("app.links.unreadable")}</p>
                   </Show>
                   <Show when={appUninstallRecoveryMode(view()) === "unavailable" && uninstallScope()} keyed>
                     {(_scope) => <AppUninstallConnectionRecovery
@@ -2446,18 +2457,20 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
                       <Button variant="secondary" href={uninstallConnectionsHref(capsuleId())}>{t("app.uninstall.viewConnections")}</Button>
                     </Show>
                     <Show
-                      when={view().uninstall.mode !== "none"}
+                      when={view().uninstall.mode === "discard"}
                       fallback={
-                        <Button
-                          variant="danger"
-                          type="button"
-                          busy={starting()?.action === "uninstall_now"}
-                          disabled={reviewBusy() || uninstallBusy() || Boolean(uninstallConnectionNotice()) ||
-                            runMutationOutcomeUnknown(view().latestRun)}
-                          onClick={uninstallNow}
-                        >
-                          {t(pendingUninstallReview() ? "app.uninstall.openLatestReview" : "app.uninstall.now")}
-                        </Button>
+                        <Show when={appUninstallRecoveryMode(view()) !== "unavailable"}>
+                          <Button
+                            variant="danger"
+                            type="button"
+                            busy={starting()?.action === "uninstall_now"}
+                            disabled={reviewBusy() || uninstallBusy() || Boolean(uninstallRecovery()) || Boolean(uninstallConnectionNotice()) ||
+                              runMutationOutcomeUnknown(view().latestRun)}
+                            onClick={uninstallNow}
+                          >
+                            {t(pendingUninstallReview() ? "app.uninstall.openLatestReview" : "app.uninstall.reviewRemoval")}
+                          </Button>
+                        </Show>
                       }
                     >
                       <Button
@@ -2468,6 +2481,17 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
                         onClick={() => void uninstall()}
                       >
                         {t("app.uninstall.cta")}
+                      </Button>
+                    </Show>
+                    <Show when={view().uninstall.mode === "scheduled" && !pendingUninstallReview()}>
+                      <Button
+                        variant="secondary"
+                        type="button"
+                        busy={uninstallBusy()}
+                        disabled={uninstallBusy() || reviewBusy() || Boolean(sectionError()?.uninstallPlanUnconfirmed)}
+                        onClick={() => void uninstall()}
+                      >
+                        {uninstallScheduleLabel()}
                       </Button>
                     </Show>
                   </div>
