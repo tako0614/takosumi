@@ -149,6 +149,7 @@
 .iv-app-surface > .iv-workbench { width: 100%; border: 0; border-radius: 0; box-shadow: none; background: transparent; padding: 0; }
 .iv-app-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--tg-s-4); align-items: center; margin-bottom: var(--tg-s-5); }
 .iv-app-icon { width: 4.5rem; aspect-ratio: 1; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--tg-line); border-radius: var(--tg-r-xl); background: var(--tg-bg-subtle); font-size: 1.75rem; font-weight: 700; }
+.iv-app-icon:has(> img) { background: transparent; border-color: transparent; }
 .iv-app-icon img { width: 100%; height: 100%; object-fit: cover; }
 .iv-app-monogram { background: var(--tg-accent-soft); color: var(--tg-accent-text); border-color: transparent; }
 .iv-app-intro { display: grid; min-width: 0; gap: var(--tg-s-1); }
