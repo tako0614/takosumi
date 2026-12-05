@@ -472,7 +472,7 @@
 .av-tile:hover {
   transform: translateY(-3px);
 }
-.av-tile:hover .av-tile-icon:not(.av-tile-icon-image) {
+.av-tile:hover .av-tile-icon {
   box-shadow: var(--tg-tile-shadow-hover);
 }
 .av-tile:focus-visible {
@@ -653,7 +653,8 @@
   color: var(--tg-fg);
 }
 /* Keep the artwork's own edge visible, including transparent rounded corners. */
-.av-tile-icon-image {
+.av-tile-icon-image,
+.av-tile:hover .av-tile-icon-image {
   background: transparent;
   box-shadow: none;
   overflow: hidden;

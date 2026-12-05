@@ -5459,6 +5459,9 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       await expect(imageFace).toHaveCSS("box-shadow", "none");
       await office.locator(".av-tile").hover();
       await expect(imageFace).toHaveCSS("box-shadow", "none");
+      const addTile = page.getByTestId("home-apps").getByRole("link", { name: "アプリを探す" });
+      await addTile.hover();
+      await expect(addTile.locator(".av-tile-icon")).toHaveCSS("box-shadow", "none");
       await expect(shared.locator(".av-tile-emoji")).toHaveText("📚");
       await expect(shared.locator("img")).toHaveCount(0);
       await expect(shared.locator(".av-tile-icon")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
