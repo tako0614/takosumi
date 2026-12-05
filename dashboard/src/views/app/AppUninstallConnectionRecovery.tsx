@@ -239,7 +239,7 @@ export default function AppUninstallConnectionRecovery(props: {
               </Show>
             )}</For>
             <Button variant="primary" type="button" busy={checking()} disabled={props.disabled || !replacements()} onClick={review}>
-              {t("app.uninstall.replacementReview")}
+              {t("app.uninstall.reviewRemoval")}
             </Button>
           </Match>
         </Switch>
