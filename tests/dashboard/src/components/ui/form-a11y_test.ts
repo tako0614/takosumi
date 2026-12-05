@@ -119,7 +119,7 @@ describe("dashboard form, spinner, title, and touch-target accessibility", () =>
     expect(appManageSource.match(/headingLevel=\{1\}/gu)?.length).toBe(2);
     expect(appManageSource).toContain('notFound() ? t("app.notFound") : t("app.loadFailedTitle")');
     expect(routeErrorBoundarySource).toContain("headingLevel={1}");
-    expect(appListSource).toContain('<Show when={!showSearch()}>\n              <div class="av-section-head">');
+    expect(appListSource).toContain('<h1 id={titleId}>{t("apps.sectionYours")}</h1>');
 
     // Legal navigation announces the current page and mobile touch targets
     // meet 44px across Legal, Store, Account tips, checkboxes, and toasts.

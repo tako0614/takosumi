@@ -1947,6 +1947,8 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
         await page.setViewportSize({ width, height: 844 });
         await expect(primary).toBeVisible();
         await expectNoHorizontalOverflow(page, `app page with several screens at ${width}px`);
+        const settingsRow = app.getByTestId("app-management").locator('[data-app-section-link="settings"]');
+        expect((await settingsRow.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
       await page.setViewportSize({ width: 1440, height: 900 });
       multipleSurfaces = false;
@@ -5484,9 +5486,9 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       await expect(imageFace).toHaveCSS("box-shadow", "none");
       await office.locator(".av-tile").hover();
       await expect(imageFace).toHaveCSS("box-shadow", "none");
-      const addTile = page.getByTestId("home-apps").getByRole("link", { name: "アプリを探す" });
-      await addTile.hover();
-      await expect(addTile.locator(".av-tile-icon")).toHaveCSS("box-shadow", "none");
+      const findApps = page.getByTestId("home-apps").getByRole("link", { name: "アプリを探す" });
+      await expect(findApps).toHaveAttribute("href", "/new");
+      await expect(page.locator(".av-home-grid").getByRole("link", { name: "アプリを探す" })).toHaveCount(0);
       await expect(shared.locator(".av-tile-emoji")).toHaveText("📚");
       await expect(shared.locator("img")).toHaveCount(0);
       await expect(shared.locator(".av-tile-icon")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
@@ -5513,9 +5515,11 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       expect(appSearches).toEqual(["", "repository", "hanako", "見つからない名前"]);
       expect(reads.filter((request) => /\/capsules\/[^/]+\/app$/u.test(new URL(request).pathname))).toEqual([]);
       await search.blur();
-      for (const width of [320, 390, 768, 1440]) {
+      for (const width of [320, 375, 390, 414, 768, 1440]) {
         await page.setViewportSize({ width, height: 844 });
         await expectNoHorizontalOverflow(page, `Home at ${width}px`);
+        const browseBox = await findApps.boundingBox();
+        expect(browseBox!.height).toBeGreaterThanOrEqual(44);
         const settings = office.getByRole("link", { name: `${PORTABLE_EXPECTATIONS.appName} の設定` });
         const box = await settings.boundingBox();
         expect(box!.height).toBeGreaterThanOrEqual(44);

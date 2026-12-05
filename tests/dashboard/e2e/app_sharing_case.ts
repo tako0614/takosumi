@@ -314,16 +314,29 @@ export function registerAppSharingCases(mode: DashboardE2EMode): void {
     test("Home discovers incoming transfers for a recipient who is not an app member", async ({ page }) => {
       const requests = await accountAs(page, "owner");
       let pending = true;
-      await page.route((url) => url.pathname === "/api/v1/ownership-transfers", (route) => route.fulfill({ json: { ownershipTransfers: pending ? [{
-        transferId: TRANSFER_ID, capsuleId: "cap_not_a_member", fromAccountId: "tsub_hanako0123456789", toAccountId: "sub_portable_e2e", state: "pending",
-      }] : [] } }));
+      let releaseTransfers!: () => void;
+      const delayedTransfers = new Promise<void>((resolve) => { releaseTransfers = resolve; });
+      await page.route((url) => url.pathname === "/api/v1/ownership-transfers", async (route) => {
+        await delayedTransfers;
+        return route.fulfill({ json: { ownershipTransfers: pending ? [{
+          transferId: TRANSFER_ID, capsuleId: "cap_not_a_member", fromAccountId: "tsub_hanako0123456789", toAccountId: "sub_portable_e2e", state: "pending",
+        }] : [] } });
+      });
       await page.route(`**/api/v1/ownership-transfers/${TRANSFER_ID}/accept`, (route) => {
         pending = false;
         return route.fulfill({ json: { transferId: TRANSFER_ID, state: "accepted" } });
       });
-      await page.goto("/", { waitUntil: "domcontentloaded" });
-      await expect(page.locator('input[name="ownership-transfer-id"]')).toHaveCount(0);
       const accept = page.getByRole("button", { name: "所有権を受け取る", exact: true });
+      try {
+        const transferRead = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/v1/ownership-transfers");
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await transferRead;
+        await expect(page.getByTestId("home-app").first()).toBeInViewport();
+        await expect(accept).toHaveCount(0);
+      } finally {
+        releaseTransfers();
+      }
+      await expect(page.locator('input[name="ownership-transfer-id"]')).toHaveCount(0);
       await expect(accept).toBeVisible();
       await accept.click();
       await page.getByRole("dialog").getByRole("button", { name: "所有権を受け取る", exact: true }).click();

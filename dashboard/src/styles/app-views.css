@@ -357,16 +357,51 @@
 /* Section heading above a shelf of tiles ("あなたのアプリ" / "さがす"). Keeps the
    home reading as a library of apps rather than a bare, unlabelled grid. */
 .av-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--tg-s-1) var(--tg-s-3);
   margin: 0 0 var(--tg-s-4);
 }
 .av-section-head h1 {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-family: var(--tg-font-display);
   font-size: var(--tg-page-heading);
   line-height: 1.2;
   font-weight: 680;
   letter-spacing: -0.01em;
   color: var(--tg-fg);
+}
+.av-home-browse {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tg-s-1);
+  min-height: 44px;
+  padding-inline: var(--tg-s-2);
+  border-radius: var(--tg-r-md);
+  color: var(--tg-fg);
+  font-size: var(--tg-fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.av-home-browse:active {
+  background: var(--tg-bg-hi);
+}
+.av-home-browse:focus-visible {
+  outline: 2px solid var(--tg-accent);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .av-home-browse:hover { background: var(--tg-bg-subtle); }
+  .av-tile:hover .av-tile-name { text-decoration: underline; text-underline-offset: 0.18em; }
+}
+@media (max-width: 360px) {
+  .av-section-head h1 { font-size: var(--tg-fs-xl); }
+  .av-home-browse { padding-inline: var(--tg-s-1); }
 }
 .av-home-search {
   position: relative;
@@ -459,13 +494,9 @@
   font-size: inherit;
   text-align: center;
   cursor: pointer;
-  transition: transform var(--tg-dur) var(--tg-ease);
 }
-.av-tile:hover {
-  transform: translateY(-3px);
-}
-.av-tile:hover .av-tile-icon {
-  box-shadow: var(--tg-tile-shadow-hover);
+.av-tile:active {
+  opacity: 0.8;
 }
 .av-tile:focus-visible {
   outline: none;
@@ -489,9 +520,6 @@
   background: var(--tg-tile-face);
   color: var(--tg-fg-muted);
   box-shadow: var(--tg-tile-shadow);
-  transition:
-    transform var(--tg-dur) var(--tg-ease),
-    box-shadow var(--tg-dur) var(--tg-ease);
 }
 .av-tile-icon svg {
   width: 40px;
@@ -554,7 +582,6 @@
  * removed, stopped) keeps its tile, quieter; its tap opens the app page. */
 .av-tile-waiting .av-tile-icon {
   opacity: 0.5;
-  filter: grayscale(0.6);
 }
 .av-tile-waiting .av-tile-name {
   color: var(--tg-fg-muted);
@@ -622,31 +649,8 @@
   aspect-ratio: 1 / 1;
   border-radius: var(--tg-r-xl);
 }
-/* trailing "add service" tile: a quiet dashed placeholder, clearly not an app */
-.av-tile-add .av-tile-icon {
-  background: transparent;
-  border: 1.5px dashed var(--tg-line-strong);
-  box-shadow: none;
-  color: var(--tg-fg-subtle);
-}
-.av-tile-add .av-tile-icon svg {
-  filter: none;
-  stroke-width: 2;
-}
-.av-tile-add .av-tile-name {
-  color: var(--tg-fg-muted);
-}
-.av-tile-add:hover .av-tile-icon {
-  border-color: var(--tg-accent);
-  color: var(--tg-accent);
-  box-shadow: none;
-}
-.av-tile-add:hover .av-tile-name {
-  color: var(--tg-fg);
-}
 /* Keep the artwork's own edge visible, including transparent rounded corners. */
-.av-tile-icon-image,
-.av-tile:hover .av-tile-icon-image {
+.av-tile-icon-image {
   background: transparent;
   box-shadow: none;
   overflow: hidden;
@@ -1107,7 +1111,7 @@
   gap: var(--tg-s-3);
   justify-items: center;
 }
-.av-tile-face, .av-tile-add .av-tile-icon, .av-tile-skel {
+.av-tile-face, .av-tile-skel {
   width: min(100%, 7rem);
 }
 .av-tile { min-width: 0; gap: var(--tg-s-2); padding: var(--tg-s-1); }
@@ -1124,6 +1128,6 @@
 @media (max-width: 640px) {
   .av-home-search { max-width: none; }
   .av-launcher { --home-column-min: 86px; gap: var(--tg-s-2); }
-  .av-tile-face, .av-tile-add .av-tile-icon, .av-tile-skel { width: min(100%, 3.75rem); }
-  .av-home-grid { grid-auto-rows: 12rem; }
+  .av-tile-face, .av-tile-skel { width: min(100%, 3.75rem); }
+  .av-home-grid { grid-auto-rows: 11.5rem; }
 }
