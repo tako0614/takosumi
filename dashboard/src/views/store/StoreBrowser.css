@@ -293,6 +293,10 @@
   color: var(--c-muted);
   box-shadow: var(--tg-tile-shadow, none);
 }
+.tcs-app-icon:has(> img) {
+  background: transparent;
+  box-shadow: none;
+}
 .tcs-app-mono {
   font-family: var(--tg-font-display, inherit);
   font-weight: 700;

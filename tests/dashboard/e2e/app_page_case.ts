@@ -5428,6 +5428,11 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       const brokenIcon = `${baseURL}/__e2e/missing-icon.svg`;
       await page.route(iconUrl, (route) => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#264b69"/><path d="M18 16h28v32H18z" fill="#ffffff"/></svg>' }));
       await page.route(brokenIcon, (route) => route.fulfill({ status: 404, body: "missing" }));
+      await page.route(`**/api/v1/capsules/${CAPSULE_ID}/app`, async (route) => {
+        const response = await route.fetch();
+        const { app } = await response.json();
+        await route.fulfill({ response, json: { app: { ...app, iconUrl } } });
+      });
       const appSearches: string[] = [];
       await page.route("**/api/v1/apps**", async (route) => {
         const query = new URL(route.request().url()).searchParams.get("q") ?? "";
@@ -5449,8 +5454,14 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       await expect(office.locator("img")).toHaveAttribute("src", iconUrl);
       await expect(office.locator("img")).toHaveJSProperty("naturalWidth", 64);
       await expect(office.locator("img")).toHaveAttribute("referrerpolicy", "no-referrer");
+      const imageFace = office.locator(".av-tile-icon");
+      await expect(imageFace).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(imageFace).toHaveCSS("box-shadow", "none");
+      await office.locator(".av-tile").hover();
+      await expect(imageFace).toHaveCSS("box-shadow", "none");
       await expect(shared.locator(".av-tile-emoji")).toHaveText("📚");
       await expect(shared.locator("img")).toHaveCount(0);
+      await expect(shared.locator(".av-tile-icon")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       const search = page.getByRole("searchbox", { name: "アプリを検索" });
       for (const [typed, query, match] of [
         ["  repository  ", "repository", office], ["hanako", "hanako", shared],
@@ -5489,6 +5500,10 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
       await office.getByRole("link", { name: `${PORTABLE_EXPECTATIONS.appName} の設定` }).click();
       await expect(page).toHaveURL(/#settings$/u);
       await expect(page.locator("#settings")).toBeInViewport();
+      const headerFace = page.getByTestId("app-header").locator(".ap-icon");
+      await expect(headerFace.locator("img")).toHaveJSProperty("naturalWidth", 64);
+      await expect(headerFace).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(headerFace).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
       await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-section", "settings");
       await expect(page.getByTestId("app-phone")).not.toBeVisible();
       await showAppOverview(page);

@@ -472,7 +472,7 @@
 .av-tile:hover {
   transform: translateY(-3px);
 }
-.av-tile:hover .av-tile-icon {
+.av-tile:hover .av-tile-icon:not(.av-tile-icon-image) {
   box-shadow: var(--tg-tile-shadow-hover);
 }
 .av-tile:focus-visible {
@@ -652,11 +652,10 @@
 .av-tile-add:hover .av-tile-name {
   color: var(--tg-fg);
 }
-/* surface tile faces: declared image fills the squircle; declared emoji/glyph
-   sits on the colored tile; otherwise the kind glyph (handled by the base). */
+/* Keep the artwork's own edge visible, including transparent rounded corners. */
 .av-tile-icon-image {
-  background: var(--tg-bg-subtle);
-  color: var(--tg-fg-muted);
+  background: transparent;
+  box-shadow: none;
   overflow: hidden;
 }
 .av-tile-image {
