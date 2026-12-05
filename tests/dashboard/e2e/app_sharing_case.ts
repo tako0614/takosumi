@@ -255,7 +255,7 @@ export function registerAppSharingCases(mode: DashboardE2EMode): void {
 
       await page.goto(`/apps/${SHARED_APP}#danger`, { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-section", "danger");
-      await expect(page.getByRole("button", { name: /アンインストール|Uninstall/u })).toHaveCount(0);
+      await expect(page.getByTestId("app-uninstall")).toHaveCount(0);
       await page.getByTestId("app-section-back").click();
       await management.locator('[data-app-section-link="sharing"]').click();
       await sharing.getByRole("button", { name: "共有から退出" }).click();
@@ -304,7 +304,7 @@ export function registerAppSharingCases(mode: DashboardE2EMode): void {
       await expect(sharing.getByRole("button", { name: "共有から退出" })).toHaveCount(0);
       await page.getByTestId("app-section-back").click();
       await page.getByTestId("app-management").locator('[data-app-section-link="danger"]').click();
-      await expect(page.getByTestId("app-uninstall").getByRole("button", { name: "アンインストール", exact: true })).toBeVisible();
+      await expect(page.getByTestId("app-uninstall").getByRole("button", { name: "削除内容を確認", exact: true })).toBeVisible();
       expect(requests.filter((request) => request.method === "POST")).toContainEqual({
         method: "POST",
         path: `/api/v1/ownership-transfers/${TRANSFER_ID}/accept`,
