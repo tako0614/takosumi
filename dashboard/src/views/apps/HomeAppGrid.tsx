@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, type JSX, onCleanup, onMount, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, type JSX, onCleanup, onMount, untrack } from "solid-js";
 import type { HomeApp } from "../../lib/home-apps.ts";
 
 type Position = () => JSX.CSSProperties;
@@ -8,21 +8,22 @@ export default function HomeAppGrid(props: {
   readonly apps: readonly HomeApp[];
   readonly labelId: string;
   readonly render: (app: HomeApp, position: Position) => JSX.Element;
-  readonly footer?: (position: Position) => JSX.Element;
   readonly onVisible: (apps: readonly HomeApp[]) => void;
   readonly onNearEnd: () => void;
 }) {
   let grid!: HTMLUListElement;
   const [viewport, setViewport] = createSignal({ start: 0, end: 16, columns: 1, pitch: 132, gap: 0 });
   const [focusedId, setFocusedId] = createSignal<string>();
-  const count = () => props.apps.length + (props.footer ? 1 : 0);
+  const count = () => props.apps.length;
   const visible = createMemo(() => props.apps.slice(viewport().start, viewport().end), [], {
     equals: (a, b) => a.length === b.length && a.every((app, i) => app === b[i]),
   });
   const positions = createMemo(() => new Map(props.apps.map((app, index) => [app.id, index])));
   const rendered = createMemo(() => {
     const shown = visible();
-    const focused = props.apps.find((app) => app.id === focusedId());
+    const id = focusedId();
+    const focusedIndex = id === undefined ? undefined : positions().get(id);
+    const focused = focusedIndex === undefined ? undefined : props.apps[focusedIndex];
     return focused && !shown.includes(focused)
       ? [...shown, focused].sort((a, b) => (positions().get(a.id) ?? 0) - (positions().get(b.id) ?? 0))
       : shown;
@@ -71,13 +72,10 @@ export default function HomeAppGrid(props: {
       cancelAnimationFrame(frame);
     });
   });
-  createEffect(() => { props.apps; props.footer; schedule(); });
+  createEffect(() => { props.apps; schedule(); });
   createEffect(() => { const apps = visible(); untrack(() => props.onVisible(apps)); });
   return <ul ref={grid} class="av-launcher av-home-grid" aria-labelledby={props.labelId}
     style={{ height: `${height()}px`, "grid-template-columns": `repeat(${viewport().columns}, minmax(0, 1fr))` }} onFocusIn={focusChanged} onFocusOut={focusChanged}>
     <For each={rendered()}>{(app) => props.render(app, () => position(positions().get(app.id) ?? 0))}</For>
-    <Show when={props.footer && viewport().end > props.apps.length}>
-      {props.footer?.(() => position(props.apps.length))}
-    </Show>
   </ul>;
 }

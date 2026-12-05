@@ -54,10 +54,18 @@ function Inner() {
     <>
       <IncomingOwnershipTransfers appNames={names()} onChanged={refresh} />
       <div data-testid="home-apps">
-        <Show when={showSearch()}>
+        <Show when={showSearch() || (home.loading && !firstPage()) || home.error}>
           <div class="av-section-head">
             <h1 id={titleId}>{t("apps.sectionYours")}</h1>
+            <Show when={showSearch()}>
+              <a class="av-home-browse" href="/new">
+                <Plus size={18} aria-hidden="true" />
+                {t("apps.browse")}
+              </a>
+            </Show>
           </div>
+        </Show>
+        <Show when={showSearch()}>
           <div class="av-home-search" role="search" aria-label={t("apps.search")}>
             <Search size={18} aria-hidden="true" />
             <Input
@@ -87,11 +95,6 @@ function Inner() {
         <Switch>
           <Match when={home.loading && !firstPage()}><LauncherSkeleton /></Match>
           <Match when={home.error}>
-            <Show when={!showSearch()}>
-              <div class="av-section-head">
-                <h1 id={titleId}>{t("apps.sectionYours")}</h1>
-              </div>
-            </Show>
             <Toast tone="error">
               {t("common.fetchFailedGeneric")}
               <Button variant="secondary" size="sm" type="button" onClick={() => void refresh()}>{t("common.retry")}</Button>
@@ -127,10 +130,6 @@ function Inner() {
                 onVisible={setVisible}
                 onNearEnd={() => { if (cursor() && !moreFailed() && !home.loading) void loadNext(); }}
                 render={(app, position) => <HomeAppTile position={position} name={names().get(app.id) ?? app.name} app={{ ...app, ...screens().get(app.id)?.detail }} />}
-                footer={!term() ? (position) => <li style={position()}><a class="av-tile av-tile-add" href="/new">
-                  <span class="av-tile-icon" aria-hidden="true"><Plus /></span>
-                  <span class="av-tile-name">{t("apps.browse")}</span>
-                </a></li> : undefined}
               />
               <Show when={loadingMore() || searching()}><p class="av-home-loading" role="status">{t("common.loading")}</p></Show>
             </Show>
