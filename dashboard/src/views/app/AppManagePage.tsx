@@ -2057,7 +2057,8 @@ function AppManageContent({ page: props, reads }: { page: AppManageProps; reads:
                   <h1 id="ap-app-title" tabindex="-1">
                     {displayName()}
                   </h1>
-                  <Show when={view().state !== "installed" || view().primaryAction !== "open"}>
+                  <Show when={(view().state !== "installed" || view().primaryAction !== "open") &&
+                    appStateSentence(view()) !== "app.state.sentence.ready"}>
                     <p class="ap-state" data-testid="app-state-sentence">{t(appStateSentence(view()))}</p>
                   </Show>
                   <Show when={appViewIncomplete(view(), "screens")}>

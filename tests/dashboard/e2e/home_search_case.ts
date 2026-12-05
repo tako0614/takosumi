@@ -265,7 +265,6 @@ export function registerHomeSearchCases(mode: string): void {
         await expect.poll(() => searchPages.length).toBe(pageCount);
         await expect(home.locator(".av-home-loading")).toHaveCount(0);
       }
-      await expect(home.locator(".av-section-head-count")).toHaveText("300");
       expect(searchPages).toEqual(["0", "50", "100", "150", "200", "250"]);
       expect(await home.getByTestId("home-app").count()).toBeLessThanOrEqual(120);
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));

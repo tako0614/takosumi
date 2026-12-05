@@ -357,9 +357,6 @@
 /* Section heading above a shelf of tiles ("あなたのアプリ" / "さがす"). Keeps the
    home reading as a library of apps rather than a bare, unlabelled grid. */
 .av-section-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--tg-s-3);
   margin: 0 0 var(--tg-s-4);
 }
 .av-section-head h1 {
@@ -370,11 +367,6 @@
   font-weight: 680;
   letter-spacing: -0.01em;
   color: var(--tg-fg);
-}
-.av-section-head-count {
-  font-family: var(--tg-font-mono);
-  font-size: var(--tg-fs-xs);
-  color: var(--tg-fg-subtle);
 }
 .av-home-search {
   position: relative;

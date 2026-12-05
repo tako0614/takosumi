@@ -2209,6 +2209,8 @@ export function registerAppPageCases(mode: DashboardE2EMode) {
         return route.fallback();
       });
       await page.goto(`/apps/${CAPSULE_ID}`, { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("app-page")).toHaveAttribute("data-app-state", "installed");
+      await expect(page.getByTestId("app-state-sentence")).toHaveCount(0);
       await openAppPane(page, "version");
       const version = page.getByTestId("app-version");
       await version.getByRole("button", { name: "Check for updates", exact: true }).click();
