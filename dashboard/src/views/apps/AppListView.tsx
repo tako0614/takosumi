@@ -57,9 +57,6 @@ function Inner() {
         <Show when={showSearch()}>
           <div class="av-section-head">
             <h1 id={titleId}>{t("apps.sectionYours")}</h1>
-            <Show when={firstPage() && !cursor()}>
-              <span class="av-section-head-count">{apps().length}</span>
-            </Show>
           </div>
           <div class="av-home-search" role="search" aria-label={t("apps.search")}>
             <Search size={18} aria-hidden="true" />
